@@ -1451,3 +1451,67 @@ Rule 20, for each engine:
   container and the manifests' probes on its paths.
 - **Claude Code**: applied. The same through the mechanics table. The parity test passes, and the coverage test checks
   every guided resolution in both engines.
+
+## Part Q addendum — Stages before the conversion: review and external preparation (2026-11-27)
+
+Two optional agent stages between preparation and conversion, each run by a person from a runbook section in their own
+tool (Claude Code in a terminal, VS Code or Visual Studio, with Claude Code or GitHub Copilot), so the agent can ask
+questions, exactly as the conversion runbook works (`app.engine.stages`, `app.engine.external`).
+
+- **Stages and status.** Per conversion, in order: review, external preparation (only when enabled), conversion. Each has
+  a runbook section and a status in the database (`conversion_stages`): waiting, in progress, completed, refused (with the
+  reason) or skipped (with the reason), versioned, with an activity record for every change. Status comes from evidence,
+  not from the agent: in progress once the section's first step (a PowerShell command) has written the stage's start
+  marker in the worktree (`.conversion-stages/<stage>/STARTED`); completed when its output exists and passes the
+  platform's checks; refused when it fails them. The conversion's own output is a verification of the branch's current
+  head: PROVEN completes it, another verdict refuses it with its reasons. The platform checks when the Conversion tab
+  opens on the repository's machine and on "Check result" (`POST .../conversions/{n}/stages/check`). A stage's output is
+  judged only once every stage before it is completed or skipped. The tab shows the stages and only the current stage's
+  runbook; the conversion's runbook and first messages are held back until the stages before it are completed or
+  skipped. Any stage can be skipped with a reason by the repository's owner, with a version check (`POST
+  .../stages/{stage}/skip`, If-Match). A rescan that prepares the conversion again resets every stage to waiting and
+  empties the stage folder. A conversion prepared before the stages existed (its inputs have no review skill), or one
+  already run when its stages are first made, has its stages before the conversion skipped by the platform, with that
+  reason, so it keeps working as it did (rule 15). The stage folder at the worktree's root is ignored by git through its own `.gitignore`
+  (`*`), written at preparation and never committed, so no marker or output makes the conversion count as run; it is
+  excluded from the verifier's comparison.
+- **Review** (our own skill, `reviewing-the-preparation`, shipped in both engines' inputs: `.github/skills/` and
+  `.claude/skills/`, the same text, not a work item). Driven by `docs/REVIEWING-A-PREPARATION.md`: it mirrors every check
+  that guide names (a test fails when the guide gains one the skill lacks), in terms of the files on the branch. It reads
+  the prepared inputs and the in-scope code and writes one file, `.conversion-stages/review/review.json`: proposed
+  reorders (each move with its reason) and findings (each with evidence). It changes no other file: a change outside its
+  output refuses it. On completion each move is checked, in order, against the hard ordering rules
+  (`app.engine.inputs.reorder`): the project format first; a framework-only removal before that project's bridge or
+  retarget; referenced projects first; the catalog's ordering rules; work items applied together move as one. The
+  accepted moves are applied by rendering both engines again from the one content model (`render.work_items` applies
+  them; each work item's Prerequisites follow), committed as the platform; every move, accepted or rejected with the
+  rule, is recorded in the decision sheet's Ordering ("Changes to this order from the review"). Re-rendered inputs that
+  would fail the secret or self-containedness check refuse the stage. Findings are shown on the Conversion tab, never
+  applied. The verifier reads the last platform commit that wrote the work items (`packages.inputs_commit`).
+- **External preparation** (a skill installed on the machine, configured, never shipped or named in code). Settings in
+  `backend/.env`, all optional: `EXTERNAL_PREPARATION_ENABLED`, `_NAME` (display name), `_PLUGINS` (comma-separated),
+  `_SKILL`, `_PROMPT_FILE` and `EXTERNAL_CONVERSION_PROMPT_FILE`, both prompt files outside every repository and outside
+  RUNS_DIR, read from the files, never stored in `.env` or the database. Its runbook section, built from the preparation
+  prompt file with the platform's paragraph on where to write, follows the review and names no tool-specific step beyond
+  how to invoke the skill, which comes from the prompt, so it works in any tool the plugin supports (Claude Code, GitHub
+  Copilot, Devin). The skill writes only to `.conversion-stages/external/output/`, `COMPLETED.md` last. On completion the
+  output passes the scope check (nothing changed outside its folder), the secret check and the self-containedness check
+  before it is kept: committed by the platform on the branch, for the conversion. The record names the skill, the prompt
+  files' checksums and the time. The conversion runbook gains a section under its display name, built from the conversion
+  prompt file, and Verify offers it as an assistant (`external`; VERIFICATION.md names it; GitHub Copilot's copy of the
+  inputs is the one the verifier reads, the two being the same). Preflight reports, as warnings, whether each configured
+  plugin and the skill are installed: found, not found, or cannot tell, with the places it checked
+  (`python -m app.engine.external check`). Bootstrap never fails because of them.
+- **Verify from the tab.** The route's decorator sat on its payload class since 2026-11-23, so the endpoint built the
+  payload and launched nothing; it decorates the function again.
+
+Rule 20, for each engine:
+
+- **GitHub Copilot**: applied. Its inputs carry the review skill (`.github/skills/reviewing-the-preparation.md`); the
+  review's accepted moves reorder its decision sheet's Ordering and its work items' Prerequisites, and every move is
+  recorded there; its runbook section for the review opens the worktree in VS Code or the solution in Visual Studio.
+- **Claude Code**: applied. The same skill text as a project skill (`.claude/skills/reviewing-the-preparation/SKILL.md`,
+  its own frontmatter); the same moves reorder its plan and its decision sheet, through the one model; its runbook
+  section starts Claude Code at the worktree's root. The parity test covers the skill and passes.
+- **The external tool**: not an engine of ours. Its sections come from the client's prompt files; nothing engine-specific
+  is generated for it.

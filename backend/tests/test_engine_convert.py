@@ -118,6 +118,8 @@ class Runbook(unittest.TestCase):
         headings = [line for line in text.splitlines() if line.startswith("## ") or line.startswith("### ")]
         self.assertEqual(headings, [
             "## Not converted by this track",
+            # The stages before the conversion (app.engine.stages): the review, for each engine.
+            "## Review, with GitHub Copilot", "## Review, with Claude Code",
             "## A. GitHub Copilot", "### A1. Open the solution in Visual Studio",
             "### A2. Open the modernization agent and send the first message", "### A3. Standard replies",
             "### A4. A stuck terminal", "### A5. When the agent stops or reports done", "### A6. Verify",

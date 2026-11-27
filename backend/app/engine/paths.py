@@ -53,19 +53,31 @@ def work_item_dirs(engine: str | None) -> tuple[str, ...]:
 # engines; the verifier reads it.
 DESIGN_DECISIONS = "CONVERSION-DECISIONS.md"
 
+# The stages before the conversion (app.engine.stages): a folder at the worktree's root that git ignores (its own
+# .gitignore holds "*", written by the platform, never committed), with each stage's start marker and output. The
+# external preparation's output, once it passes the platform's checks, is committed by the platform on the branch.
+STAGES_DIR = ".conversion-stages"
+
+# The review skill, the same text for both engines (app.engine.stages): GitHub Copilot's repository skill and Claude
+# Code's project skill. Not a work item: work items are the `applying-` skills.
+REVIEW_SKILL = "reviewing-the-preparation"
+WORK_ITEM_PREFIX = "applying-"
+
 # Excluded from the verifier's diff, impact comparison and re-discovery: inputs and records, not
 # conversion. The same list for every run of every arm, and for both engines.
 EXCLUDED_FROM_COMPARISON = (ENGINE_STATE_DIR + "/", COPILOT_INSTRUCTIONS, SKILLS_DIR + "/", PLATFORM_INPUTS_DIR + "/",
-                            CLAUDE_DIR + "/", DESIGN_DECISIONS)
+                            CLAUDE_DIR + "/", DESIGN_DECISIONS, STAGES_DIR + "/")
 
 
 def is_work_item(path: str) -> bool:
-    """A work item's file: `.github/upgrades/skills/<name>.md` or `.claude/skills/<name>/SKILL.md`."""
+    """A work item's file: `.github/upgrades/skills/applying-<name>.md` or `.claude/skills/applying-<name>/SKILL.md`.
+    The review skill beside them is not one."""
     path = path.replace("\\", "/")
     parts = path.split("/")
     if path.startswith(UPGRADE_SKILLS_DIR + "/"):
-        return len(parts) == 4 and path.endswith(".md")
-    return path.startswith(CLAUDE_SKILLS_DIR + "/") and len(parts) == 4 and parts[3] == "SKILL.md"
+        return len(parts) == 4 and path.endswith(".md") and parts[3].startswith(WORK_ITEM_PREFIX)
+    return (path.startswith(CLAUDE_SKILLS_DIR + "/") and len(parts) == 4 and parts[3] == "SKILL.md"
+            and parts[2].startswith(WORK_ITEM_PREFIX))
 
 
 def work_item_name(path: str) -> str:

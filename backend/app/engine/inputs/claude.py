@@ -244,7 +244,7 @@ def instructions(model: dict, items: list[dict], copilot_instructions: str) -> s
 def render(model: dict, copilot_files: dict[str, str], items: list[dict]) -> dict[str, str]:
     """{path: text} for Claude Code, from GitHub Copilot's rendering of the same model (render.render): its work items,
     addendum, decision sheet and instructions, through the mechanics table. `items`: render.work_items(model)."""
-    from app.engine import paths
+    from app.engine import engines, paths
 
     files: dict[str, str] = {}
     by_name = {}
@@ -254,6 +254,8 @@ def render(model: dict, copilot_files: dict[str, str], items: list[dict]) -> dic
         by_name[entry["name"]] = entry
     for template, (agent, _) in GUIDES.items():
         files[f"{AGENTS_DIR}/{agent}.md"] = guide(template, copilot_files[f"{paths.SKILLS_DIR}/{template}.md"])
+    # The review skill: the same text as GitHub Copilot's, in a project skill's form (it is not a work item).
+    files[skill_path(paths.REVIEW_SKILL)] = rendering.review_skill(engines.CLAUDE)
     files[instructions_path(model)] = instructions(model, items, copilot_files[paths.COPILOT_INSTRUCTIONS])
     files[settings_path(model)] = settings(model)
     files[f"{INPUTS_DIR}/assessment-addendum.md"] = to_claude(copilot_files[f"{paths.PLATFORM_INPUTS_DIR}/assessment-addendum.md"])

@@ -685,6 +685,33 @@ def toolchains() -> None:
                                      f"{m['detail']}")
 
 
+def external_preparation() -> None:
+    """The external preparation (backend/.env EXTERNAL_PREPARATION_*; python -m app.engine.external check): when enabled,
+    whether its settings can be used, and whether each configured plugin and the skill are installed on this machine:
+    found, not found, or cannot tell, with what was checked. Reported as warnings, never failed: bootstrap never stops
+    because of them."""
+    print("External preparation")
+    venv_python = BACKEND / ".venv" / "Scripts" / "python.exe"
+    if not venv_python.exists():
+        note("external preparation", "not checked now: bootstrap installs the backend's environment first")
+        return
+    try:
+        done = subprocess.run([str(venv_python), "-m", "app.engine.external", "check"], cwd=BACKEND, capture_output=True,
+                              text=True, timeout=120, encoding="utf-8", errors="replace")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        note("external preparation", f"not checked now: {type(error).__name__}")
+        return
+    if done.returncode != 0:
+        note("external preparation", r"not checked now: cd backend; .venv\Scripts\python.exe -m app.engine.external check")
+        return
+    for line in done.stdout.splitlines():
+        m = re.match(r"^  (NOTE|WARNING)\s+([^:]+): (.*)$", line)
+        if m and m.group(1) == "WARNING":
+            warn(m.group(2), m.group(3))
+        elif m:
+            note(m.group(2), m.group(3))
+
+
 HEARTBEAT_STALE_SECONDS = 90   # app.heartbeat.STALE
 CLEAR = r"cd backend; .venv\Scripts\python.exe -m app.heartbeat clear"
 
@@ -813,6 +840,7 @@ def main() -> int:
         platform_location(cfg)
         runs_dir(cfg)
         long_paths()
+        external_preparation()
     if not args.no_database:
         database(cfg)
     missing = [what for ok, what, _ in results if not ok]

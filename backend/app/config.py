@@ -99,6 +99,18 @@ class Settings(BaseSettings):
     # engagement for the estate's), newest first. Older ones are pruned; run folders are never touched. Optional.
     results_keep: int = 3
 
+    # External preparation (app.engine.external; 36-COPILOT-ENHANCED-CONVERSION "Stages before the conversion"): a
+    # skill installed on this machine, configured here and never named in code, that a person runs from the Conversion
+    # tab's runbook after the review. All optional; off unless enabled. The display name names it in the UI and the
+    # runbook; the plugins (comma-separated) and the skill are what preflight looks for; the two prompts are read from
+    # files outside every repository, never stored here.
+    external_preparation_enabled: bool = False
+    external_preparation_name: str = ""
+    external_preparation_plugins: str = ""
+    external_preparation_skill: str = ""
+    external_preparation_prompt_file: str = ""
+    external_conversion_prompt_file: str = ""
+
     # The single machine this platform runs on (CLAUDE.md's operating model).
     # A relative `command` or `cwd` in a process-adapter step's adapter_config
     # is resolved against this, never against the backend process's own

@@ -42,12 +42,15 @@ def _platform_commits(root: Path, base: str, tip: str) -> list[str]:
 
 
 def inputs_commit(root: Path, base: str, tip: str) -> str | None:
-    """The platform's commit that wrote the instructions, when the conversion was prepared: the first platform commit
-    after `base` that touches the instructions folder (the package commits before it touch project files only)."""
+    """The platform's commit that wrote the instructions the conversion ran from: the last platform commit after `base`
+    that touches the instructions folder (the package commits before it touch project files only). Usually the one made
+    when the conversion was prepared; after a review whose moves were applied, the one that rendered them again
+    (app.engine.stages), which asks for the same package versions."""
+    found = None
     for sha in _platform_commits(root, base, tip):
         if gitops.git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", sha, "--", *paths.WORK_ITEM_DIRS).strip():
-            return sha
-    return None
+            found = sha
+    return found
 
 
 # A package commit's message (app.conversion.approaches.PackageUpgradeSafe.message): "Bump P a -> b" and "used by

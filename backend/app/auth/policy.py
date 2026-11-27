@@ -55,6 +55,10 @@ RULES: dict[tuple[str, str], str] = {
     ("POST", "/api/repositories/{repository_id}/deletion"): OWNER,
     ("POST", "/api/repositories/{repository_id}/conversions"): OWNER,
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/verify"): OWNER,
+    # The stages before the conversion (app.engine.stages): Check result reads the evidence in its worktree; a skip,
+    # with a reason, is the owner's.
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/check"): OWNER,
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip"): OWNER,
     # Which of its projects its conversions cover: saving prepares an unrun conversion again, on its machine.
     ("PUT", "/api/repositories/{repository_id}/scope"): OWNER,
     # A job on the owner's repository.
@@ -71,6 +75,8 @@ ON_ITS_MACHINE = {
     ("POST", "/api/repositories/{repository_id}/deletion"),
     ("POST", "/api/repositories/{repository_id}/conversions"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/verify"),
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/check"),
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip"),
     ("PUT", "/api/repositories/{repository_id}/scope"),
 }
 

@@ -58,11 +58,16 @@ class EngineParity(unittest.TestCase):
         claude_files = render.render(m, engines.CLAUDE)
         # Work items: the same names, the same text.
         copilot_items = {Path(p).stem: t for p, t in copilot.items() if p.startswith(paths.UPGRADE_SKILLS_DIR + "/")}
-        claude_items = {p.split("/")[2]: t for p, t in claude_files.items() if p.endswith("/SKILL.md")}
+        claude_items = {p.split("/")[2]: t for p, t in claude_files.items() if paths.is_work_item(p)}
         self.assertTrue(copilot_items)
         self.assertEqual(sorted(copilot_items), sorted(claude_items))
         for name, text in copilot_items.items():
             self.assertEqual(claude.neutral(claude._strip_frontmatter(claude_items[name])), claude._strip_frontmatter(text), name)
+        # The review skill: the same text in both, each in its engine's form; it is not a work item.
+        review = claude_files[claude.skill_path(paths.REVIEW_SKILL)]
+        self.assertEqual(claude._strip_frontmatter(review),
+                         claude._strip_frontmatter(copilot[f"{paths.SKILLS_DIR}/{paths.REVIEW_SKILL}.md"]))
+        self.assertFalse(paths.is_work_item(claude.skill_path(paths.REVIEW_SKILL)))
         # Decisions and the addendum: the same, through the mechanics.
         for name in ("decision-sheet.md", "assessment-addendum.md"):
             self.assertEqual(claude.neutral(claude_files[f"{claude.INPUTS_DIR}/{name}"]),
@@ -127,7 +132,7 @@ class ClaudeFiles(unittest.TestCase):
         self.assertIn("## How to run this conversion", text)
         plan = text.split("## How to run this conversion", 1)[1].split("\n## ", 1)[0]
         names = re.findall(r"^\d+\. `(applying-[^`]+)`", plan, re.MULTILINE)
-        self.assertEqual(sorted(names), sorted(p.split("/")[2] for p in self.files if p.endswith("/SKILL.md")))
+        self.assertEqual(sorted(names), sorted(p.split("/")[2] for p in self.files if paths.is_work_item(p)))
         # The ordering: sql-auth-from-secret runs before move-to-secret.
         self.assertLess(names.index("applying-sql-auth-from-secret"), names.index("applying-move-to-secret"))
         self.assertIn("Build with `dotnet build` and test with `dotnet test`", plan)

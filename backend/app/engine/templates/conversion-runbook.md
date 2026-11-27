@@ -7,6 +7,8 @@
 
 Worktree `${worktree}`, branch `${branch}`, from baseline `${base}`. Prepared with ${platform}.
 
+${stages_line}
+
 The conversion is prepared for both assistants: GitHub Copilot (section A) and Claude Code (section B). Use whichever
 is installed on this machine, and follow only its section. The solution this conversion builds and tests is
 `${solution_path}`.

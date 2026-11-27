@@ -510,7 +510,15 @@ engines (36-COPILOT-ENHANCED-CONVERSION Part Q): each conversion says, per engin
 both engines) or not safe to use here (Claude Code under a CLAUDE.md, CLAUDE.local.md or .claude folder, named). Its
 **Assistant** dropdown chooses which engine's first message and runbook it shows, remembered in this browser, since it
 depends on what is installed on this machine. **Verify** asks which assistant did the conversion, defaulting to the one
-shown, and the conversion then says "done with" it. There is no engine to choose for a repository or an engagement. A
+shown (or the external preparation's tool, by its display name, while the repository's machine enables it), and the
+conversion then says "done with" it. Each conversion lists its **stages** (36-COPILOT-ENHANCED-CONVERSION "Stages before
+the conversion"; `StagesSection.tsx`): review, the external preparation when enabled, and conversion, each with its status
+(waiting, in progress, completed, refused with the reason and details, skipped with the reason), **Check result** (the
+platform reads the evidence in the worktree again) and **Skip** with a reason, for the repository's owner or an admin.
+Only the current stage's runbook is shown: the review's for the assistant chosen, or the external preparation's; the
+conversion's first message and runbook appear once the stages before it are completed or skipped. A completed review
+shows its moves, each accepted or rejected with the rule, and its findings with their evidence, for a person to act on;
+none is applied. There is no engine to choose for a repository or an engagement. A
 conversion prepared before both engines says "Prepared for one engine only" and how to add the other (rescan, while it
 has not been run; else start the next conversion). Each conversion lists the untracked files a person left in its
 worktree, which never make it count as run, and says why one counts as run. A preparation that kept a conversion says

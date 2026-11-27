@@ -1,6 +1,6 @@
 import { api, apiUrl } from './client'
 import type { ConversionEngine } from '../types/catalog'
-import type { Conversions, RepositoryConversion } from '../types/conversion'
+import type { ConversionStage, Conversions, RepositoryConversion, StageName } from '../types/conversion'
 
 /** The repository's conversion plan (the newest, or `planId`), its units in
  * order, and the test results before and after. 409 until a plan exists. */
@@ -26,9 +26,25 @@ export function startNextConversion(repositoryId: string) {
 
 /** Verifies a conversion that has been run, as a workflow job, saying which assistant did it (recorded in
  * conversion.json and VERIFICATION.md). 409, with the reason, when refused. */
-export function verifyConversion(repositoryId: string, number: number, assistant: ConversionEngine) {
+export function verifyConversion(repositoryId: string, number: number, assistant: ConversionEngine | string) {
   return api.post<{ job_execution_id: string }>(
     `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/verify`,
     { assistant },
+  )
+}
+
+/** Check result: the platform reads each stage's evidence in the conversion's worktree and moves its status. */
+export function checkConversionStages(repositoryId: string, number: number) {
+  return api.post<{ stages: ConversionStage[]; current_stage: StageName | null }>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/stages/check`,
+  )
+}
+
+/** Skips a stage, with a reason; `version` is the stage's as shown (a skip from a stale copy is refused). */
+export function skipConversionStage(repositoryId: string, number: number, stage: StageName, reason: string, version: number) {
+  return api.post<{ stages: ConversionStage[]; current_stage: StageName | null }>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/stages/${stage}/skip`,
+    { reason },
+    { version },
   )
 }

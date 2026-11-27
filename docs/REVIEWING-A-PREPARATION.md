@@ -17,6 +17,8 @@ repository is converted yet: the engine (GitHub Copilot or Claude Code) does tha
 | What the last preparation did | `<RUNS_DIR>/<engagement>/<repository>/conversions/last-prepare.json`, shown on the Conversion tab |
 | GitHub Copilot's inputs | in the worktree: `.github/copilot-instructions.md`, `.github/upgrades/skills/applying-*.md` (one per work item), `.github/skills/*.md`, `.github/platform-inputs/` (`assessment-addendum.md`, `decision-sheet.md`, `inputs-manifest.json`) |
 | Claude Code's inputs | in the worktree: `.claude/CLAUDE.md` (or `.claude/rules/conversion-instructions.md` where the repository has its own), `.claude/skills/applying-*/SKILL.md`, `.claude/agents/*.md`, `.claude/settings.json` (or `settings.local.json`), `.claude/conversion/` (`assessment-addendum.md`, `decision-sheet.md`) |
+| The review skill, both engines | `.github/skills/reviewing-the-preparation.md` and `.claude/skills/reviewing-the-preparation/SKILL.md`: the same text, not a work item |
+| The stages before the conversion | the Conversion tab (each stage's status, the review's moves and findings); in the worktree, `.conversion-stages/` (ignored by git): each stage's `STARTED` marker, the review's `review/review.json`, the external preparation's `external/output/` |
 
 `RUNS_DIR` is in the owner's `backend\.env`. The worktree and the run folder are on the machine the repository was
 registered on; elsewhere the Conversion tab shows the records as that machine last published them.
@@ -106,6 +108,19 @@ work item's Frameworks section gives the values. A version written into a work i
 A change kept unchanged (stays on Windows, stays on .NET Framework, kept out of the move) has a short work item of its
 own: leave it as it is, change nothing, and record it as left unchanged with the reason it names. It gives no warning.
 
+**The stages before the conversion.** The review skill, `reviewing-the-preparation`, is in both engines' inputs with
+the same text, beside the work items and never one of them (work items are the `applying-` skills). The folder
+`.conversion-stages/` at the worktree's root holds each stage's marker and output; its own `.gitignore` (`*`) keeps it out
+of git, so it never makes the conversion count as run. When a review's moves were applied, the platform rendered both
+engines' inputs again ("Reorder the conversion's work items as its review proposed (do not edit)") and the decision
+sheet's Ordering ends with "Changes to this order from the review": every move, accepted, or rejected with the fixed
+rule it would break (the project format first; a framework-only removal before its project's bridge or retarget;
+referenced projects first; the catalog's ordering rules). Each work item's Prerequisites follow the new order. When the
+external preparation ran, its output is committed by the platform under `.conversion-stages/external/output/` ("Add the
+external preparation's output for the conversion (do not edit)"), after passing the secret, self-containedness and scope
+checks. A move in the order that the Ordering does not record, a rejected move that was applied anyway, or a file the
+review or the external preparation changed outside its folder, is a gap.
+
 **Engagement guidance.** An engagement can add to the master catalog without forking it. A note on a resolution
 appears in that work item's "What to do" after the master guidance, under "**For this engagement:**", with a line
 saying the note is followed where the two disagree; the master text above it is the catalog's current text. The
@@ -174,7 +189,10 @@ conversion. An assembly another chosen resolution replaces (the SSIS runtime, un
 package) is not that item's: the addendum's verdict says "replaced by" the work item that removes it, and the warning
 names only the assemblies left. A warning that asks about a replaced assembly is a gap.
 
-**`RUNBOOK.md`.** It opens by sending GitHub Copilot users to section A and Claude Code users to section B. Section A:
+**`RUNBOOK.md`.** It names the stages first: "Before the conversion" holds the review's section for each engine and,
+when enabled, the external preparation's (built from its preparation prompt file); "The conversion" holds the sections
+below and, when enabled, one under the external tool's display name (built from its conversion prompt file). Each
+section's first step writes its stage's start marker. It opens by sending GitHub Copilot users to section A and Claude Code users to section B. Section A:
 open the solution, send the first message, standard replies, a stuck terminal, when the agent stops, verify. Section B:
 start Claude Code at the worktree's root, send the first message, permission prompts, an interrupted session, check
 each work item was committed, verify. Each says to expect the design questions first when there are any.
@@ -184,6 +202,8 @@ refreshed, kept or failed, with `message` and `details`), and two warnings shown
 (secret values named by reference instead of quoted) and `incomplete` ("Inputs incomplete": each change that has no
 instruction yet, each default answer that would keep something that cannot work on the target, each decision a person
 must make first, and each choice that cannot work with another, such as EF Core in a library on the bridge). A failed preparation is also shown under the repository's header.
+Each stage before the conversion has its status on the Conversion tab (waiting, in progress, completed, refused with the
+reason, skipped with the reason); the review's findings are listed there, never applied.
 
 ## What is absent by design, and not a gap
 

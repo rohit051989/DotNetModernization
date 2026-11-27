@@ -32,7 +32,7 @@ import yaml
 from app.engine import engines, paths
 from app.engine.inputs.collect import SILENT_ITEMS
 
-GENERATOR_VERSION = "1.3.0"
+GENERATOR_VERSION = "1.4.0"
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 ADDENDUM_START = "<!-- platform-assessment-addendum:start -->"
 ADDENDUM_END = "<!-- platform-assessment-addendum:end -->"
@@ -940,6 +940,16 @@ def decision_sheet(model: dict) -> str:
             out.append(f"   with `{w['name']}`: {_md(w['title'])}, in the same task and commit")
     if not plan:
         out.append("- No work item.")
+    moved = reorder_outcomes(model)
+    if moved:
+        from app.engine.inputs import reorder
+
+        out += ["", "### Changes to this order from the review", "",
+                "A review of this preparation proposed these moves. Each was checked against the order's fixed rules "
+                "(the project format first; a framework-only removal before its project's bridge or retarget; "
+                "referenced projects first; the catalog's ordering rules). The order above includes the accepted ones; "
+                "a rejected one names the rule it would break.", ""]
+        out += [f"- {_md(reorder.describe(o))}" for o in moved]
 
     out += ["", "## To supply before deployment", "",
             "Values a default approach needs that nobody has supplied. The conversion references each by name and "
@@ -1225,8 +1235,19 @@ def work_items(model: dict) -> list[dict]:
     a work item on a project's referenced projects before the one on the project itself, then the ordering rules of
     the catalog's descriptions, then the model's order. Changes that run as one unit stay next to each other, and each
     after the first names it (`together_with`): one task and one commit. Each names the earlier work items it follows
-    (`follows`: on the same project or on a project it references, or by an ordering rule).
+    (`follows`: on the same project or on a project it references, or by an ordering rule). The review's accepted
+    moves (`model["reorders"]`, app.engine.inputs.reorder) are applied last, the same for both engines.
     [{name, item, title, phase, together_with, follows}]"""
+    return _plan(model)[0]
+
+
+def reorder_outcomes(model: dict) -> list[dict]:
+    """Every move the review proposed (`model["reorders"]`), accepted or rejected with the rule (reorder.apply); [] when
+    it proposed none."""
+    return _plan(model)[1]
+
+
+def _plan(model: dict) -> tuple[list[dict], list[dict]]:
     items = [i for i in model["items"] if _applies(i)]
     ids = [i["id"] for i in items]
     by_id = {i["id"]: i for i in items}
@@ -1284,6 +1305,13 @@ def work_items(model: dict) -> list[dict]:
             ordered.append(nxt)
             placed.add(nxt)
             todo.remove(nxt)
+    outcomes: list[dict] = []
+    if model.get("reorders"):
+        from app.engine.inputs import reorder
+
+        named = {skill_name(by_id[i]["resolution"]["id"]): lead(i) for i in ids}
+        ordered, outcomes = reorder.apply(ordered, model["reorders"], {
+            "group": named, "phase": phase, "projects": projects, "below": below, "ruled": ruled, "first": first})
 
     out, seen = [], []
     for g in ordered:
@@ -1309,7 +1337,30 @@ def work_items(model: dict) -> list[dict]:
                         "follows": follows})
         seen += [(g, skill_name(by_id[i]["resolution"]["id"]), f"{by_id[i]['resolution']['name']} ({by_id[i]['name']})")
                  for i in members[g]]
-    return out
+    return out, outcomes
+
+
+REVIEW_DESCRIPTION = ("Review this prepared conversion before it is run: read its inputs and the in-scope code, and "
+                      "write proposed reorders of the work items and findings, with evidence, to one output file. Use "
+                      "only when the developer asks for the review; never while converting.")
+
+
+def review_skill(engine: str) -> str:
+    """The review skill (36-COPILOT-ENHANCED-CONVERSION "Stages before the conversion"), the same text for both engines:
+    it reviews both engines' inputs, so nothing in it is one engine's. Only the frontmatter is each engine's own form."""
+    import json
+    import string
+
+    from app.engine import stages
+
+    body = string.Template((TEMPLATES / "review" / f"{paths.REVIEW_SKILL}.md").read_text(encoding="utf-8")).substitute(
+        marker=stages.marker_path(stages.REVIEW), output=stages.REVIEW_OUTPUT)
+    if engines.check(engine) == engines.CLAUDE:
+        head = ["---", f"name: {paths.REVIEW_SKILL}", f"description: {json.dumps(REVIEW_DESCRIPTION)}", "---"]
+    else:
+        head = ["---", f"name: {paths.REVIEW_SKILL}", "description: >", f"  {REVIEW_DESCRIPTION}", "metadata:",
+                "  discovery: lazy", "  traits: .NET | CSharp", "---"]
+    return "\n".join(head) + "\n\n" + body
 
 
 def render(model: dict, engine: str = engines.COPILOT) -> dict[str, str]:
@@ -1333,6 +1384,7 @@ def _copilot(model: dict) -> dict[str, str]:
             model, item, present, by_id, plan.get(item["id"]))
     for template in sorted((TEMPLATES / "skills").glob("*.md")):
         files[f"{paths.SKILLS_DIR}/{template.name}"] = template.read_text(encoding="utf-8")
+    files[f"{paths.SKILLS_DIR}/{paths.REVIEW_SKILL}.md"] = review_skill(engines.COPILOT)
     instructions = (TEMPLATES / "copilot-instructions.md").read_text(encoding="utf-8")
     # Before the attribution at the end: sections of this repository's rules, like the others.
     head, mark, tail = instructions.partition("\n---\n")

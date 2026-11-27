@@ -3252,6 +3252,44 @@ class ConversionResult(Base):
     published_host: Mapped[str | None] = mapped_column(Text)
     published_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
+
+class ConversionStage(Base):
+    """One stage of one conversion (app.engine.stages; 36-COPILOT-ENHANCED-CONVERSION "Stages before the conversion"):
+    review, external preparation (only when enabled) and conversion, in that order. Its status comes from evidence in
+    the conversion's worktree (a start marker, an output file that passes the platform's checks), never from the agent
+    saying so; a skip is a person's, with a reason. Engagement data: deleted with its repository. A preparation that
+    makes the conversion again (`prepared_at` differs from the conversion record's) resets it to waiting."""
+
+    __tablename__ = "conversion_stages"
+    __table_args__ = (
+        UniqueConstraint("repository_id", "conversion_number", "stage", name="uq_conversion_stages_stage"),
+        CheckConstraint("stage IN ('review', 'external', 'conversion')", name="ck_conversion_stages_stage"),
+        CheckConstraint("status IN ('waiting', 'in_progress', 'completed', 'refused', 'skipped')",
+                        name="ck_conversion_stages_status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"),
+                                                     nullable=False, index=True)
+    conversion_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    stage: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="waiting")
+    # Why it was refused or skipped, in a sentence; `details`: the full list behind it.
+    reason: Mapped[str | None] = mapped_column(Text)
+    details: Mapped[list | None] = mapped_column(JSONB)
+    # The preparation these stages belong to: the conversion record's preparedAt.
+    prepared_at: Mapped[str | None] = mapped_column(Text)
+    # What the status was read from: the marker's time, the output's sha256, when it was checked.
+    evidence: Mapped[dict | None] = mapped_column(JSONB)
+    # What the stage produced, as the views read it: the review's moves (each accepted or rejected, with the rule) and
+    # findings; the external preparation's skill, prompt checksums, time and files kept.
+    result: Mapped[dict | None] = mapped_column(JSONB)
+    # Bumped on every change: a skip from a stale copy is refused (app.auth.versions).
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    updated_by: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class AccessRequest(Base):
     """A person's request for access, from the sign-in page of their own platform (app.auth.requests): 'access' from
     someone not registered, with their name and a chosen password (its salted hash only); 'machine' from a registered

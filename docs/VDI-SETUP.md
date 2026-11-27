@@ -453,6 +453,12 @@ notepad C:\MP\client\modernization-platform\backend\.env
 | `RESULTS_KEEP` | Optional, `3`. How many of each kind of result the database keeps per repository (and per engagement for the estate's), newest first; older ones are pruned. Run folders are never touched ("More than one person", "Shared results") | `3` | no |
 | `VISUAL_STUDIO` | Optional. `off` removes "Open in Visual Studio" from file links. Empty: every Visual Studio 2022 or later edition found is offered ("Troubleshooting", "Checking which Visual Studio is used") | `off` | no |
 | `VISUAL_STUDIO_PATH` | Optional. The `devenv.exe` of one Visual Studio installation, used in place of what detection finds: for a machine where detection picks the wrong one, or an installation the Visual Studio Installer does not list | `C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\IDE\devenv.exe` | no |
+| `EXTERNAL_PREPARATION_ENABLED` | Optional, `false`. `true` adds the external preparation stage to every conversion prepared on this machine ("Stages before the conversion") | `true` | no |
+| `EXTERNAL_PREPARATION_NAME` | Its display name, in the Conversion tab, the runbook and Verify's choice of assistant | `Team Prep` | no |
+| `EXTERNAL_PREPARATION_PLUGINS` | The plugins it needs, comma-separated: preflight reports whether each is installed | `team-tools` | no |
+| `EXTERNAL_PREPARATION_SKILL` | The skill the prompts invoke: preflight reports whether it is installed | `team-prep` | no |
+| `EXTERNAL_PREPARATION_PROMPT_FILE` | The full path of the preparation prompt file, **outside every repository** and outside `RUNS_DIR`. The prompt is read from the file each time, never stored here | `C:\MP\prompts\preparation.md` | no |
+| `EXTERNAL_CONVERSION_PROMPT_FILE` | The same for the conversion prompt file | `C:\MP\prompts\conversion.md` | no |
 
 Every key added later is optional and has a default, so an upgrade never requires editing this file ("Upgrade
 notes" names each new one).
@@ -1454,6 +1460,32 @@ latest update (`python -m app.platform_version show` says both), or bootstrap st
 the admin updates first"). They start their platform, choose **Request access** on its sign-in page, and sign in
 once an admin approves it ("Users and sign-in").
 
+### Stages before the conversion: the review and the external preparation
+
+Every conversion has stages, in order: **review**, **external preparation** (only where `EXTERNAL_PREPARATION_ENABLED`
+is `true` on the repository's machine) and **conversion**. Each is run by a person from its runbook section, in their
+own tool, so the assistant can ask questions, exactly as the conversion's runbook works. The Conversion tab shows each
+stage's status and only the current stage's runbook; the conversion's runbook appears once the stages before it are
+completed or skipped.
+
+- **Status comes from evidence.** A stage is *in progress* once its runbook's first step (a one-line PowerShell command)
+  has written its start marker in the worktree, under `.conversion-stages\`, a folder git ignores. It is *completed*
+  once its output exists and passes the platform's checks, *refused* with the reason when it does not. The platform
+  checks when the Conversion tab opens on the repository's machine, and on **Check result**.
+- **Skip** leaves a stage out, with a reason: the repository's owner (or an admin), on its machine. A rescan that
+  prepares the conversion again resets every stage to waiting.
+- **The review** runs the skill `reviewing-the-preparation`, shipped in both assistants' inputs. It writes
+  `.conversion-stages\review\review.json`: proposed moves in the order of the work items, and findings. On **Check
+  result** each move is checked against the order's fixed rules; the accepted ones are applied to both assistants'
+  inputs, and every move, accepted or rejected with the rule, is in the decision sheet. Findings are shown on the tab,
+  for you to act on; none is applied.
+- **The external preparation** is a skill installed on the machine, set in `backend\.env` (the `EXTERNAL_*` keys above)
+  and never shipped with the platform. Keep its two prompt files outside every repository. It writes only into
+  `.conversion-stages\external\output\`; its output is kept (committed on the branch, for the conversion) only once it
+  passes the secret, self-containedness and scope checks. The conversion's runbook then has a section of its own under
+  its display name, and **Verify** offers it as the assistant. Preflight warns when a configured plugin or the skill is
+  not found, or when it cannot tell; bootstrap never fails because of them.
+
 ### Deleting a repository or an engagement
 
 
@@ -1808,6 +1840,17 @@ doing after an update besides bootstrap: a rescan, a package your mirror must ca
 hand. Everything else an update brings, bootstrap applies by itself. Apply every entry newer than the commit you
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
+
+#### 2026-11-27, (commit of "Review and external preparation stages before a conversion"): rescan for the review skill; optional settings
+
+Update, bootstrap and restart the backend. Bootstrap adds the table that holds each conversion's stages. Every
+conversion prepared from now on has a review stage before it. A conversion prepared before this update keeps working as
+it did: the first time its Conversion tab opens, its review is marked skipped by the platform, with the reason (its
+inputs have no review skill, or it has been run), and its runbook shows as before. To review an unrun one, **Rescan**
+the repository: that prepares it again with the review skill (`reviewing-the-preparation`) in both assistants' inputs.
+To add the external preparation stage, set the optional `EXTERNAL_PREPARATION_*` keys in
+`backend\.env` ("backend\.env"; "Stages before the conversion") and restart; nothing is needed otherwise. Verify, which
+failed to start from the Conversion tab since 2026-11-23, starts again.
 
 #### 2026-11-26, (commit of "The health endpoint on .NET Framework web applications, and a catalog coverage test"): rescan; a conversion not yet run is refreshed
 

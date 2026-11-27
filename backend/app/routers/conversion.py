@@ -19,7 +19,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -363,6 +363,15 @@ class ConversionEntryOut(BaseModel):
     # message and runbook (the shared header and its section). A conversion from before has one engine prepared.
     engines: dict = {}
     assistant: str | None = None        # which assistant did the conversion, as Verify recorded it
+    assistant_name: str | None = None   # its name: an engine's, or the external tool's display name
+    # The stages (app.engine.stages): review, external preparation (when the repository's machine enables it) and
+    # conversion, each {stage, name, status, reason, details, evidence, result, version, updatedBy, updatedAt}; the
+    # first not completed or skipped is current. Only the current stage's runbook is sent: the conversion's (`engines`'
+    # runbooks and first messages, `runbook`, `opening_message`) once the stages before it are completed or skipped.
+    stages: list[dict] = []
+    current_stage: str | None = None
+    stage_runbooks: dict = {}           # {review: {engine: text}} or {external: text}, for the current stage only
+    external_conversion: dict | None = None   # {name, runbook}: the external tool's conversion section, when current
 
 
 class NextConversionOut(BaseModel):
@@ -384,6 +393,8 @@ class ConversionsOut(BaseModel):
     verification_job: JobRefOut | None = None
     other_plans: list[PlanRefOut] = []       # package-step plans not tied to a conversion (experiments)
     held: "ConversionsHeldOut | None" = None  # on another machine: as it last published them
+    # {assistant: name} Verify offers here: both engines, and the external tool while this machine enables it.
+    assistants: dict = {}
 
 
 def _job_ref(db: Session, job_name: str, repository_id: uuid.UUID) -> JobRefOut | None:
@@ -429,6 +440,8 @@ def _snapshot(db: Session, repo: models.Repository) -> tuple[dict, ConversionsHe
     repository registered on another machine, as that machine last published them."""
     where = _held_on(db, repo)
     if where is None:
+        # On the repository's machine: the stages read from the evidence in the worktree first (app.engine.stages).
+        shared.check_stages(db, repo)
         snapshot = shared.publish(db, repo)
         db.commit()
         return snapshot, None
@@ -499,8 +512,10 @@ def list_conversions(repository_id: uuid.UUID, db: Session = Depends(get_db)):
         mine = [p for p in plans if p.branch == e["branch"]]
         current = next((p for p in mine if str(p.id) == e.get("plan_id")), None) if e.get("plan_id") else (mine[0] if mine else None)
         tied.update(str(p.id) for p in mine)
+        staged = _staged(db, repo, e)
         entries.append(ConversionEntryOut(
-            **{k: v for k, v in e.items() if k in ConversionEntryOut.model_fields and k not in ("verification", "plan")},
+            **{k: v for k, v in {**e, **staged}.items()
+               if k in ConversionEntryOut.model_fields and k not in ("verification", "plan")},
             verification=VerificationOut(**e["verification"]) if e["verification"] else None,
             verifying=verifying == str(e["number"]),
             plan=ref(current) if current else None,
@@ -516,7 +531,101 @@ def list_conversions(repository_id: uuid.UUID, db: Session = Depends(get_db)):
         discovery_job=_job_ref(db, _DISCOVERY_JOB, repository_id),
         verification_job=_job_ref(db, _VERIFICATION_JOB, repository_id),
         other_plans=[ref(p) for p in plans if str(p.id) not in tied],
-        held=held_out)
+        held=held_out, assistants=_assistants())
+
+
+def _assistants() -> dict:
+    from app.engine import convert
+
+    return convert.assistants()
+
+
+def _staged(db: Session, repo: models.Repository, entry: dict) -> dict:
+    """The entry's stages from the database, and only the current stage's runbook (app.engine.stages): the
+    conversion's own runbook and first messages are held back until the stages before it are completed or skipped."""
+    from app.engine import stages
+
+    present = entry.get("stages_present") or [stages.REVIEW, stages.CONVERSION]
+    listed = stages.listing(db, repo, entry["number"], present)
+    now = stages.current_stage(listed)
+    runbooks = entry.get("stage_runbooks") or {}
+    out: dict = {"stages": listed, "current_stage": now, "stage_runbooks": {}, "external_conversion": None}
+    if now == stages.REVIEW:
+        out["stage_runbooks"] = {"review": runbooks.get("review") or {}}
+    elif now == stages.EXTERNAL:
+        out["stage_runbooks"] = {"external": runbooks.get("external")}
+    if now in (stages.REVIEW, stages.EXTERNAL):
+        out.update(runbook=None, opening_message=None,
+                   engines={e: {k: v for k, v in (s or {}).items() if k not in ("runbook", "opening")}
+                            for e, s in (entry.get("engines") or {}).items()})
+    elif runbooks.get("externalConversion"):
+        out["external_conversion"] = {"name": runbooks.get("externalName"), "runbook": runbooks["externalConversion"]}
+    return out
+
+
+class StageSkipIn(BaseModel):
+    reason: str
+
+
+class StagesOut(BaseModel):
+    stages: list[dict]
+    current_stage: str | None = None
+
+
+def _record_or_404(repo: models.Repository, number: int) -> dict:
+    from app.engine import convert
+
+    rec = convert.record(repo.engagement_id, repo.slug, number)
+    if rec is None:
+        raise error(404, f"{repo.slug} has no conversion {number}", code="NOT_FOUND")
+    return rec
+
+
+@router.post(
+    "/repositories/{repository_id}/conversions/{number}/stages/check",
+    response_model=StagesOut,
+    summary="Check result: read each stage's evidence in the conversion's worktree and move its status",
+    operation_id="check_conversion_stages",
+    responses={404: {"model": ErrorResponse, "description": "Repository or conversion not found."}},
+)
+def check_conversion_stages(repository_id: uuid.UUID, number: int, db: Session = Depends(get_db)):
+    from app.engine import stages
+
+    repo = _repository(db, repository_id)
+    rec = _record_or_404(repo, number)
+    listed = stages.check(db, repo, rec)
+    shared.publish(db, repo)
+    db.commit()
+    return StagesOut(stages=listed, current_stage=stages.current_stage(listed))
+
+
+@router.post(
+    "/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip",
+    response_model=StagesOut,
+    summary="Skip a stage of a conversion, with a reason (version-checked: If-Match)",
+    operation_id="skip_conversion_stage",
+    responses={404: {"model": ErrorResponse, "description": "Repository, conversion or stage not found."},
+               409: {"model": ErrorResponse, "description": "Stale copy, or the stage is completed."},
+               422: {"model": ErrorResponse, "description": "No reason given."},
+               428: {"model": ErrorResponse, "description": "No If-Match version."}},
+)
+def skip_conversion_stage(repository_id: uuid.UUID, number: int, stage: str, payload: StageSkipIn,
+                          if_match: str | None = Header(None), db: Session = Depends(get_db)):
+    from app.engine import external, stages
+
+    repo = _repository(db, repository_id)
+    _record_or_404(repo, number)
+    if not payload.reason.strip():
+        raise error(422, "A skip needs a reason.", field="reason", code="REASON_REQUIRED")
+    try:
+        stages.skip(db, repo, number, stage, payload.reason, if_match)
+    except stages.StageNotFound as missing:
+        raise error(404, str(missing), code="NOT_FOUND") from None
+    except ValueError as refused:
+        raise error(409, f"Not skipped: {refused}.", code="SKIP_REFUSED") from None
+    db.commit()
+    listed = stages.listing(db, repo, number, stages.present(external.current(db).enabled))
+    return StagesOut(stages=listed, current_stage=stages.current_stage(listed))
 
 
 @router.post(
@@ -537,6 +646,14 @@ def start_next_conversion(repository_id: uuid.UUID, background_tasks: Background
         "prepare_conversion": True, "new_conversion": True}))
 
 
+class VerifyIn(BaseModel):
+    """Which assistant did the conversion: recorded in conversion.json and VERIFICATION.md (Part Q). An engine, or
+    `external` for the external preparation's tool while it is enabled (app.engine.external)."""
+    assistant: str
+
+
+# The route decorates the function, not the payload class above it: from 2026-11-23 until this change it decorated
+# VerifyIn, so the endpoint built the payload and launched nothing.
 @router.post(
     "/repositories/{repository_id}/conversions/{number}/verify",
     response_model=LaunchedOut,
@@ -547,17 +664,13 @@ def start_next_conversion(repository_id: uuid.UUID, background_tasks: Background
                409: {"model": ErrorResponse,
                      "description": "Refused: the worktree has uncommitted changes, or the branch has nothing beyond its inputs."}},
 )
-class VerifyIn(BaseModel):
-    """Which assistant did the conversion: recorded in conversion.json and VERIFICATION.md (Part Q)."""
-    assistant: str
-
-
 def verify_conversion(repository_id: uuid.UUID, number: int, payload: VerifyIn, background_tasks: BackgroundTasks,
                       db: Session = Depends(get_db)):
-    from app.engine import convert, engines
+    from app.engine import convert
 
-    if payload.assistant not in engines.ENGINES:
-        raise error(422, f"'{payload.assistant}' is not an assistant: one of {', '.join(engines.ENGINES)}.",
+    offered = convert.assistants()
+    if payload.assistant not in offered:
+        raise error(422, f"'{payload.assistant}' is not an assistant: one of {', '.join(offered)}.",
                     field="assistant", code="UNKNOWN_ENGINE")
     repo = _repository(db, repository_id)
     rec = convert.record(repo.engagement_id, repo.slug, number)

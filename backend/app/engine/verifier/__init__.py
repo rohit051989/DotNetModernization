@@ -1057,6 +1057,8 @@ def verify(db, *, engagement_id: str, slug: str, base: str, ref: str, label: str
         # The assistant that did the conversion (Part Q), as the person verifying it said; null when not said.
         "engine": config.get("engine"),
         "assistant": config.get("engine"),
+        # The external preparation's tool, by its display name, when it did the conversion (app.engine.external).
+        "assistantName": config.get("assistant_name"),
         "scopeViolations": violations,
     }
     (out / "verification.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
@@ -1118,7 +1120,7 @@ def markdown(r: dict) -> str:
            _platform_line(r.get("platform")), _lookups_line(r.get("packageLookups"))]
     if r.get("engine"):
         from app.engine import engines
-        out.append(f"Conversion done with: {engines.name(r['engine'])}.")
+        out.append(f"Conversion done with: {r.get('assistantName') or engines.name(r['engine'])}.")
     out += ["", "## Reasons", ""]
     out += [f"- {x}" for x in r["reasons"]] or ["- None: every check passed."]
     out += ["", "## Checks", "", "| Check | State | Detail |", "|---|---|---|"]

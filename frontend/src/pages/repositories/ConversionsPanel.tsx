@@ -8,6 +8,7 @@ import { ENGINE_NAMES, type ConversionEngine } from '../../types/catalog'
 import type { ConversionEntry, ConversionState, Conversions, JobRef, PlanRef } from '../../types/conversion'
 import type { Toolchain } from '../../types/toolchain'
 import { RepositoryConversionSection } from './RepositoryConversionSection'
+import { StagesSection } from './StagesSection'
 import { ToolchainNotice } from './ToolchainNotice'
 import { setEngineView, useEngineView } from './engineView'
 
@@ -127,14 +128,20 @@ function ConversionCard({
   onVerify,
   refusal,
   older = false,
+  assistants,
+  onChanged,
 }: {
   repositoryId: string
   entry: ConversionEntry
   refreshToken: number
   defaultOpen: boolean
   verifyBusy: boolean
-  onVerify: (number: number, assistant: ConversionEngine) => void
+  onVerify: (number: number, assistant: string) => void
   refusal: string | null
+  /** The assistants Verify offers: both engines, and the external tool while this machine enables it. */
+  assistants: Record<string, string>
+  /** After a stage was checked or skipped: load the conversions again. */
+  onChanged: () => void
   /** The last preparation failed after this conversion was prepared: what it shows is as an earlier preparation left it. */
   older?: boolean
 }) {
@@ -143,7 +150,7 @@ function ConversionCard({
   const state = entry.engines?.[viewed]
   const opening = state ? (state.opening ?? null) : viewed === (entry.engine ?? 'github-copilot') ? entry.opening_message : null
   const runbook = state ? (state.runbook ?? null) : viewed === (entry.engine ?? 'github-copilot') ? entry.runbook : null
-  const [assistant, setAssistant] = useState<ConversionEngine | null>(null)
+  const [assistant, setAssistant] = useState<string | null>(null)
   const step = entry.package_step ?? {}
   const items = entry.left_for_agent?.items ?? []
   const verifiable = entry.state !== 'prepared'
@@ -192,7 +199,11 @@ function ConversionCard({
                 </span>
               )
             })}
-            {entry.assistant && <span className="text-neutral-500">· done with {ENGINE_NAMES[entry.assistant]}</span>}
+            {entry.assistant && (
+              <span className="text-neutral-500">
+                · done with {entry.assistant_name ?? ENGINE_NAMES[entry.assistant as ConversionEngine] ?? entry.assistant}
+              </span>
+            )}
           </dd>
           <dt className="text-neutral-500">Scope</dt>
           <dd data-testid="conversion-scope">
@@ -258,13 +269,17 @@ function ConversionCard({
           </p>
         )}
 
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-medium text-neutral-700">First message for {ENGINE_NAMES[viewed]}</span>
-            {opening && <CopyButton value={opening} label="Copy message" />}
+        <StagesSection repositoryId={repositoryId} entry={entry} viewed={viewed} refusal={refusal} onChanged={onChanged} />
+
+        {opening && (
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-neutral-700">First message for {ENGINE_NAMES[viewed]}</span>
+              <CopyButton value={opening} label="Copy message" />
+            </div>
+            <Pre text={opening} />
           </div>
-          {opening && <Pre text={opening} />}
-        </div>
+        )}
 
         {runbook && (
           <details className="rounded border border-neutral-200">
@@ -273,6 +288,16 @@ function ConversionCard({
             </summary>
             <div className="p-2">
               <Pre text={runbook} />
+            </div>
+          </details>
+        )}
+        {entry.external_conversion && (
+          <details className="rounded border border-neutral-200" data-testid="external-conversion-runbook">
+            <summary className="cursor-pointer px-2 py-1 text-xs font-medium text-neutral-700">
+              Runbook for {entry.external_conversion.name}
+            </summary>
+            <div className="p-2">
+              <Pre text={entry.external_conversion.runbook} />
             </div>
           </details>
         )}
@@ -295,13 +320,13 @@ function ConversionCard({
                 Which assistant did the conversion?
                 <select
                   value={assistant}
-                  onChange={(e) => setAssistant(e.target.value as ConversionEngine)}
+                  onChange={(e) => setAssistant(e.target.value)}
                   aria-label="Which assistant did the conversion"
                   className="rounded border border-neutral-300 px-1 py-0.5 text-xs"
                 >
-                  {ENGINES.map((e) => (
-                    <option key={e} value={e}>
-                      {ENGINE_NAMES[e]}
+                  {Object.entries(assistants).map(([value, name]) => (
+                    <option key={value} value={value}>
+                      {name}
                     </option>
                   ))}
                 </select>
@@ -407,7 +432,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
     return () => clearInterval(timer)
   }, [active, load])
 
-  async function onVerify(number: number, assistant: ConversionEngine) {
+  async function onVerify(number: number, assistant: string) {
     setBusy(true)
     setMessage(null)
     try {
@@ -510,6 +535,8 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
                 verifyBusy={busy || running(data.verification_job)}
                 onVerify={onVerify}
                 refusal={refusal}
+                assistants={data.assistants && Object.keys(data.assistants).length > 0 ? data.assistants : ENGINE_NAMES}
+                onChanged={load}
                 older={!!last && last.status === 'failed' && !!last.at && !!entry.prepared_at && new Date(entry.prepared_at) < new Date(last.at)}
               />
             ))}

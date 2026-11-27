@@ -340,7 +340,8 @@ def rendering_incomplete(unguided: list[dict]) -> dict | None:
 
 
 def _commit_inputs(db, engagement_id: str, slug: str, worktree: Path, applied: list[dict],
-                   unguided: list | None = None) -> tuple[list[dict], dict[str, dict[str, str]], dict[str, str]]:
+                   unguided: list | None = None, reorders: list[dict] | None = None,
+                   message: str = INPUTS_COMMIT) -> tuple[list[dict], dict[str, dict[str, str]], dict[str, str]]:
     """Generates both engines' inputs from one model and commits them together, as the platform. Returns ([{file,
     references}]: each input that names a secret value by its file, key and line instead of quoting it
     (app.engine.inputs.secrets); {engine: its files}; {engine: why it has none}). `unguided` receives what has no
@@ -349,12 +350,44 @@ def _commit_inputs(db, engagement_id: str, slug: str, worktree: Path, applied: l
 
     warnings: list[dict] = []
     files, missing = generate_both(db, engagement_id, slug, worktree, applied=applied, warnings=warnings,
-                                   unguided=unguided)
+                                   unguided=unguided, reorders=reorders)
     # Exactly the files generated, both engines', even where the repository's own ignore rules would hide one (.claude/
     # often is); never a folder, so a person's untracked file beside them stays out of the platform's commit.
-    gitops.platform_commit(worktree, INPUTS_COMMIT, vocabulary=selfcontained.vocabulary(db), force=True,
+    gitops.platform_commit(worktree, message, vocabulary=selfcontained.vocabulary(db), force=True,
                            paths=sorted({p for engine_files in files.values() for p in engine_files}))
     return warnings, files, missing
+
+
+def render_again(db, repository, rec: dict, *, reorders: list[dict] | None, message: str) -> dict:
+    """Both engines' inputs rendered again from the one content model, with the review's proposed moves (the stages
+    before the conversion, app.engine.stages), and committed as the platform; the record and the runbook follow. Only
+    for a conversion not run yet: the caller checks. Returns the record."""
+    worktree = Path(rec["worktree"])
+    unguided: list[dict] = []
+    secret_references, written, missing = _commit_inputs(db, repository.engagement_id, repository.slug, worktree,
+                                                         rec.get("applied") or [], unguided, reorders, message)
+    hazards = ((rec.get("engines") or {}).get(engines.CLAUDE) or {}).get("hazards") or []
+    rec = {**rec, "head": gitops.head(worktree), "secretReferences": secret_references,
+           "engines": _engines_of(written, missing, hazards, worktree),
+           "withoutGuidance": unguided, "incompleteInputs": rendering_incomplete(unguided)}
+    _write_record(rec)
+    Path(rec["runbook"]).write_text(render_runbook(rec), encoding="utf-8", newline="\n")
+    return rec
+
+
+def keep_external_output(db, repository, rec: dict, files: list[str]) -> dict:
+    """The external preparation's output, once it passed the platform's checks (app.engine.stages), committed by the
+    platform on the branch for the conversion; the record and the runbook follow. Returns the record."""
+    from app.engine import external
+    from app.engine.inputs import selfcontained
+
+    worktree = Path(rec["worktree"])
+    gitops.platform_commit(worktree, external.COMMIT_MESSAGE, vocabulary=selfcontained.vocabulary(db), force=True,
+                           paths=files)
+    rec = {**rec, "head": gitops.head(worktree), "externalOutput": files}
+    _write_record(rec)
+    Path(rec["runbook"]).write_text(render_runbook(rec), encoding="utf-8", newline="\n")
+    return rec
 
 
 # ---------------------------------------------------------------- the package changes the platform applies
@@ -726,6 +759,10 @@ def _prepare_on(db, repository, engagement, root: Path, latest: dict | None, bas
     }
     _write_record(record)
     Path(record["runbook"]).write_text(render_runbook(record), encoding="utf-8", newline="\n")
+    # The stages before the conversion (app.engine.stages): an empty, ignored stage folder, and every stage waiting.
+    from app.engine import stages
+
+    stages.prepared(db, repository, record)
     return {**record, "action": action}
 
 
@@ -898,11 +935,37 @@ def runbook_section(record: dict, engine: str) -> str:
                        "instructions say they win for this conversion. |\n") if own else "",
         work_items=("The work items, in order: " + ", ".join(f"`{n}`" for n in names) + ".") if names else "",
         design_questions=runbook_design(record))
-    return string.Template(RUNBOOK_SECTIONS[engine].read_text(encoding="utf-8")).substitute(values)
+    text = string.Template(RUNBOOK_SECTIONS[engine].read_text(encoding="utf-8")).substitute(values)
+    # Its first step marks the conversion stage as started (app.engine.stages), after the section's heading.
+    from app.engine import stages
+
+    heading, _, rest = text.partition("\n")
+    return heading + "\n" + stages.conversion_marker_step(record) + rest
 
 
 def runbook_header(record: dict) -> str:
-    return string.Template(RUNBOOK_TEMPLATE.read_text(encoding="utf-8")).substitute(_runbook_values(record))
+    from app.engine import external
+
+    config = external.current()
+    values = _runbook_values(record)
+    values["stages_line"] = (
+        "**Stages, in order:** the review (optional), "
+        + (f"{config.label} (optional), " if config.enabled else "")
+        + "then the conversion. The Conversion tab shows each stage's status and only the current stage's section; "
+        "press **Skip** there, with a reason, to leave an optional stage out.")
+    return string.Template(RUNBOOK_TEMPLATE.read_text(encoding="utf-8")).substitute(values)
+
+
+def stage_sections(record: dict) -> dict:
+    """The runbook sections of the stages before the conversion (app.engine.stages): {"review": {engine: text},
+    "external": text or None, "externalConversion": text or None, "externalName": its display name or None}."""
+    from app.engine import external, stages
+
+    config = external.current()
+    return {"review": {e: stages.review_section(record, e) for e in engines.ENGINES},
+            "external": stages.external_section(record, config) if config.enabled else None,
+            "externalConversion": stages.external_conversion_section(record, config) if config.enabled else None,
+            "externalName": config.label if config.enabled else None}
 
 
 def runbook_footer(record: dict) -> str:
@@ -918,8 +981,17 @@ def runbook_for(record: dict, engine: str) -> str:
 
 
 def render_runbook(record: dict) -> str:
-    """RUNBOOK.md: the shared header, then a complete section for each engine, GitHub Copilot's and Claude Code's."""
-    return (runbook_header(record) + "".join("\n" + runbook_section(record, e) for e in engines.ENGINES)
+    """RUNBOOK.md: the shared header; the stages before the conversion (the review, for each engine, and the external
+    preparation when enabled); then a complete section for each engine, GitHub Copilot's and Claude Code's, and the
+    external tool's under its display name when enabled."""
+    sections = stage_sections(record)
+    before = "".join("\n" + text for text in sections["review"].values())
+    if sections["external"]:
+        before += "\n" + sections["external"]
+    conversion = "".join("\n" + runbook_section(record, e) for e in engines.ENGINES)
+    if sections["externalConversion"]:
+        conversion += "\n" + sections["externalConversion"]
+    return (runbook_header(record) + "\n# Before the conversion\n" + before + "\n# The conversion\n" + conversion
             + runbook_footer(record))
 
 
@@ -951,12 +1023,43 @@ def approve_removal(engagement_id: str, slug: str, branch: str, tests: list[str]
 
 # ---------------------------------------------------------------- verify
 
+def assistants() -> dict[str, str]:
+    """{assistant: its name} Verify offers: both engines, and the external tool under its display name while the
+    external preparation is enabled (app.engine.external)."""
+    from app.engine import external
+
+    out = dict(engines.NAMES)
+    config = external.current()
+    if config.enabled:
+        out[external.ASSISTANT] = config.label
+    return out
+
+
+def check_assistant(assistant: str) -> str:
+    if assistant not in assistants():
+        raise ValueError(f"unknown assistant '{assistant}': one of {', '.join(assistants())}")
+    return assistant
+
+
 def record_assistant(rec: dict, assistant: str) -> dict:
-    """Records, in conversion.json, which assistant did the conversion, as the person verifying it said."""
-    rec = {**rec, "assistant": {"engine": engines.check(assistant),
-                                "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}}
+    """Records, in conversion.json, which assistant did the conversion, as the person verifying it said: an engine, or
+    the external tool (with its display name)."""
+    entry = {"engine": check_assistant(assistant),
+             "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    if assistant not in engines.ENGINES:
+        entry["name"] = assistants()[assistant]
+    rec = {**rec, "assistant": entry}
     _write_record(rec)
     return rec
+
+
+def assistant_name(rec: dict | None) -> str | None:
+    """The name of the assistant that did the conversion, as Verify recorded it; None before."""
+    entry = (rec or {}).get("assistant") or {}
+    engine = entry.get("engine")
+    if not engine:
+        return None
+    return engines.NAMES.get(engine) or entry.get("name") or engine
 
 
 def verify(db, engagement_id: str, slug: str, branch: str, *, base: str | None = None, label: str | None = None,
@@ -986,6 +1089,11 @@ def verify(db, engagement_id: str, slug: str, branch: str, *, base: str | None =
               # the ones the verifier reads on the branch, never the other engine's copy of them.
               "engine": assistant or (engines.ran_with(own) or (engines.of_record(own) if not own.get("engines") else None))
               if own else assistant}
+    if config["engine"] and config["engine"] not in engines.ENGINES:
+        # The external tool (app.engine.external): both engines' inputs say the same, so GitHub Copilot's copy is the
+        # one read; VERIFICATION.md names the tool.
+        config["assistant_name"] = assistant_name(own) or config["engine"]
+        config["engine"] = engines.COPILOT
     return verifier.verify(db, engagement_id=engagement_id, slug=slug, base=base, ref=branch,
                            label=label or branch.replace("/", "-"), config=config, refresh_baseline=refresh_baseline)
 
@@ -1016,7 +1124,7 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--base", help="the baseline commit (default: the conversion record's)")
     v.add_argument("--label", help="names the verification folder (default: the branch, '/' as '-')")
     v.add_argument("--refresh-baseline", action="store_true", help="re-run discovery on the base commit")
-    v.add_argument("--assistant", choices=engines.ENGINES, help="which assistant did the conversion (recorded)")
+    v.add_argument("--assistant", choices=(*engines.ENGINES, "external"), help="which assistant did the conversion (recorded); external: the external preparation's tool, when enabled")
     a = sub.add_parser("approve-removal", help="approve, with a reason, the removal of tests from a branch")
     a.add_argument("--engagement", required=True)
     a.add_argument("--repository", required=True, help="repository slug")

@@ -62,7 +62,7 @@ def local_snapshot(repo: models.Repository) -> dict:
     its runbook and VERIFICATION.md; the last preparation attempt; and the commit the next conversion would start
     from."""
     from app.conversion import gitops
-    from app.engine import convert
+    from app.engine import convert, external, stages
     from app.steps.conversion_preparation import LAST_PREPARE
 
     entries = []
@@ -83,7 +83,11 @@ def local_snapshot(repo: models.Repository) -> dict:
             # Both engines (36-COPILOT-ENHANCED-CONVERSION Part Q): whether each was prepared and is usable here, its
             # own first message and its runbook (the shared header and its section), for the tab's engine view.
             "engines": _engines(rec),
-            "assistant": engines.ran_with(rec),
+            "assistant": engines.ran_with(rec), "assistant_name": convert.assistant_name(rec),
+            # The stages before the conversion (app.engine.stages): which this machine gives the conversion, and their
+            # runbook sections. Their status is in the database, the same on every machine.
+            "stages_present": stages.present(external.current().enabled),
+            "stage_runbooks": convert.stage_sections(rec),
             "package_step": rec.get("packageStep") or {}, "left_for_agent": rec.get("leftForAgent") or {},
             "verify_refusal": convert.verify_refusal(rec), "verification": _verification(rec, s),
             "plan_id": rec.get("planId"),
@@ -104,6 +108,20 @@ def local_snapshot(repo: models.Repository) -> dict:
         "next": {"starts_from": head or None, "starts_from_subject": subject or None},
         "last_prepare": json.loads(last.read_text(encoding="utf-8")) if last.exists() else None,
     }
+
+
+def check_stages(db: Session, repo: models.Repository) -> None:
+    """The latest conversion's stages, read from the evidence in its worktree (app.engine.stages.check), on the
+    repository's machine. Never fails the read: a problem is logged and the stored statuses stand."""
+    import logging
+
+    from app.engine import stages
+
+    try:
+        stages.check(db, repo)
+    except Exception:       # the tab still shows the conversions, with the statuses last stored
+        db.rollback()
+        logging.getLogger(__name__).exception("conversion stages of %s not checked", repo.slug)
 
 
 def publish(db: Session, repo: models.Repository, snapshot: dict | None = None) -> dict:

@@ -222,8 +222,63 @@ export interface ConversionEntry {
   /** Both engines (36-COPILOT-ENHANCED-CONVERSION Part Q): whether each was prepared and is usable on this machine, its
    * first message and its runbook (the shared header and its section). */
   engines?: Partial<Record<ConversionEngine, EngineInputs>>
-  /** Which assistant did the conversion, as Verify recorded it. */
-  assistant?: ConversionEngine | null
+  /** Which assistant did the conversion, as Verify recorded it: an engine, or 'external' (the external tool). */
+  assistant?: string | null
+  /** Its name: an engine's, or the external tool's display name. */
+  assistant_name?: string | null
+  /** The stages (36-COPILOT-ENHANCED-CONVERSION "Stages before the conversion"): review, the external preparation when
+   * the repository's machine enables it, and conversion. The first not completed or skipped is current. */
+  stages?: ConversionStage[]
+  current_stage?: StageName | null
+  /** The current stage's runbook only: the review's for each engine, or the external preparation's. */
+  stage_runbooks?: { review?: Partial<Record<ConversionEngine, string>>; external?: string | null }
+  /** The external tool's conversion section, under its display name, once the conversion is current. */
+  external_conversion?: { name: string; runbook: string } | null
+}
+
+export type StageName = 'review' | 'external' | 'conversion'
+export type StageStatus = 'waiting' | 'in_progress' | 'completed' | 'refused' | 'skipped'
+
+export interface ReviewMove {
+  move: string
+  before?: string
+  after?: string
+  reason: string
+  outcome: 'accepted' | 'rejected'
+  rule: string | null
+}
+
+export interface ReviewFinding {
+  summary: string
+  evidence: string
+  files: string[]
+}
+
+export interface ConversionStage {
+  stage: StageName
+  name: string
+  status: StageStatus
+  reason: string | null
+  details: string[]
+  evidence: Record<string, string>
+  /** The review's: its moves with their outcome and its findings; the external preparation's: the skill, the prompt
+   * files' checksums, the time and the files kept. */
+  result: {
+    reorders?: ReviewMove[]
+    findings?: ReviewFinding[]
+    applied?: boolean
+    notApplied?: string | null
+    accepted?: number
+    rejected?: number
+    skill?: string
+    name?: string
+    promptChecksums?: Record<string, string | null>
+    at?: string
+    files?: string[]
+  }
+  version: number
+  updatedBy: string | null
+  updatedAt: string | null
 }
 
 export interface EngineInputs {
@@ -253,4 +308,6 @@ export interface Conversions {
   verification_job: JobRef | null
   other_plans: PlanRef[]
   held?: ConversionsHeld | null
+  /** The assistants Verify offers here: both engines, and the external tool while this machine enables it. */
+  assistants?: Record<string, string>
 }

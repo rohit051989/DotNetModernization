@@ -140,15 +140,19 @@ def without_applied(model: dict, applied: list[dict]) -> dict:
     return {**model, "items": items, "packages": packages, "deltas": deltas}
 
 
-def model_for(db, engagement_id: str, slug: str, applied: list[dict] | None = None):
-    """(the collected model, less what was `applied`; the repository)."""
+def model_for(db, engagement_id: str, slug: str, applied: list[dict] | None = None, reorders: list[dict] | None = None):
+    """(the collected model, less what was `applied`, with the review's proposed `reorders` (app.engine.inputs.reorder);
+    the repository)."""
     from app import models
     from app.engine.inputs.collect import collect
 
     repository = (db.query(models.Repository).filter_by(engagement_id=engagement_id, slug=slug)
                   .filter(models.Repository.deleted_at.is_(None)).one())
     model = collect(db, repository)
-    return (without_applied(model, applied) if applied else model), repository
+    model = without_applied(model, applied) if applied else model
+    if reorders:
+        model["reorders"] = reorders
+    return model, repository
 
 
 def generate(db, engagement_id: str, slug: str, out: Path, missing: list | None = None,
@@ -182,11 +186,12 @@ def build_both(model: dict, repository_root: Path | None, warnings: list | None 
 
 
 def generate_both(db, engagement_id: str, slug: str, out: Path, applied: list[dict] | None = None,
-                  warnings: list | None = None, unguided: list | None = None
+                  warnings: list | None = None, unguided: list | None = None, reorders: list[dict] | None = None
                   ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
     """Writes both engines' inputs into `out`, from one model (build_both). `unguided`, when given, receives what has
-    no engine-facing guidance (render.without_guidance), the same for both engines."""
-    model, repository = model_for(db, engagement_id, slug, applied)
+    no engine-facing guidance (render.without_guidance), the same for both engines. `reorders`: the review's proposed
+    moves, applied where the order's rules allow and recorded in the decision sheet."""
+    model, repository = model_for(db, engagement_id, slug, applied, reorders)
     files, missing = build_both(model, Path(repository.local_path), warnings)
     if unguided is not None:
         unguided.extend(rendering.without_guidance(model))
