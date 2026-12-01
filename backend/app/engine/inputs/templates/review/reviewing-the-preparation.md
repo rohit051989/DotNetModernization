@@ -90,6 +90,13 @@ query for other users is under "Leave unchanged".
 application the health endpoint work item, after its own conversion; the probes call the paths the health endpoint
 creates.
 
+**WCF over a non-HTTP binding.** A client calling a service over a named pipe, MSMQ or peer channel has the work item
+"WCF client over a named-pipe, MSMQ or peer binding", in phase 2: it switches only the endpoints and bindings on those
+transports to the service's HTTPS endpoint, and leaves NetTcp ones to "WCF client over NetTcp", its own work item. A
+service exposed over NetTcp, a named pipe, MSMQ or peer channel has "WCF service exposed over a non-HTTP binding", in
+phase 4 beside the service's own WCF work item: it adds an HTTP endpoint and keeps every existing endpoint. A client
+work item that changes a NetTcp endpoint, or a service work item that removes an endpoint, is a finding.
+
 **Claim types are not hostnames.** A URI used as a claim type or an XML namespace is an identifier, never a hostname to
 change.
 

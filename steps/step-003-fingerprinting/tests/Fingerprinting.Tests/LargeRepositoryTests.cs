@@ -72,9 +72,11 @@ public sealed class LargeRepositoryTests : IDisposable
     [Fact]
     public async Task A_file_over_its_time_limit_is_recorded_not_checked_and_the_step_carries_on()
     {
+        // A zero limit cancels before the file is read. A limit of one tick raced the timer: under load a small file
+        // was parsed before the cancellation fired, and its project had no NOT_CHECKED warning.
         using var progress = StepProgress.Silent();
         var artifact = await new OutboundPipeline().RunAsync(Input("Web/Modules/Shop/Shop.csproj", "Lib/Lib.csproj"), _root,
-            CancellationToken.None, progress, new WorkLimits(TimeSpan.FromMinutes(5), TimeSpan.FromTicks(1)));
+            CancellationToken.None, progress, new WorkLimits(TimeSpan.FromMinutes(5), TimeSpan.Zero));
 
         Assert.All(artifact.Projects, p => Assert.Contains(p.Warnings, w => w.Code == WarningCodes.NotChecked));
         Assert.Contains(progress.NotCheckedItems, n => n.Path == "Web/Modules/Shop/Client.cs" && n.Reason.StartsWith("not checked"));
@@ -85,7 +87,7 @@ public sealed class LargeRepositoryTests : IDisposable
     {
         using var progress = StepProgress.Silent();
         var artifact = await new OutboundPipeline().RunAsync(Input("Web/Modules/Shop/Shop.csproj"), _root,
-            CancellationToken.None, progress, new WorkLimits(TimeSpan.FromTicks(1), TimeSpan.FromMinutes(1)));
+            CancellationToken.None, progress, new WorkLimits(TimeSpan.Zero, TimeSpan.FromMinutes(1)));
 
         var shop = Assert.Single(artifact.Projects);
         Assert.Equal(ProjectScanStatuses.Failed, shop.Status);
