@@ -57,12 +57,26 @@ machine, honouring `<clear/>`.
 
 Record per lookup which artifactory answered:
 
-- `feed_source`: `client_feed` or `nuget_org_fallback`
+- `feed_source`: `client_feed` or `nuget_org_fallback`, by the feed that answered (1.12.0; before it, any private
+  artifactory made every answer `client_feed`, even one nuget.org gave: a nuget.org declared beside a private
+  artifactory is `nuget_org_fallback`, and the page says "public artifactory (nuget.org)")
 - `feed_name`: the source's configured name
 
 **A `<clear/>` is deliberate.** A bank that clears nuget.org and points only at
 Artifactory has decided what may be used. Respect it: when private artifactories are configured,
-they are the authority.
+they are the authority, in declared order, and a package one of them holds is answered by it. **Since
+1.12.0, nuget.org answers a package none of them holds** (below), `<clear/>` or not.
+
+**The nuget.org fallback for a package on no private artifactory (1.12.0).** Private first. When every
+private artifactory answered, none holds the package, and nuget.org does, nuget.org answers: the package is
+assessed in full, `feed_source` is `nuget_org_fallback` and `feed_name` is `nuget.org`. It is treated as plainly
+found: no `not_in_client_feed` is set, only a `listingNote` naming the artifactories tried ("not on artifactory;
+answered by nuget.org"). A package on neither stays `unknown` (`not_on_feed`). An artifactory that fails
+(unreachable, login rejected) is not "not found": the package stays `unknown` (`feed_unreachable`, `feed_auth`) and
+nuget.org never steps in, since the failed one could hold a newer version. A package a private artifactory holds in
+prereleases only is not this case either. The fallback needs the nuget.org lookup that `compare_public_feed`
+(default `true`) turns on, so with it `false` nothing changes. It adds no network call: the comparison's lookup is
+the one reused. A nuget.org that holds only unlisted versions of the package does not answer.
 
 **A declared nuget.org is one of the declared sources.** A `NuGet.config` that lists an
 internal feed *and* nuget.org (AccountsApi: `../EnterprisePackages/feed` beside nuget.org)
@@ -72,8 +86,9 @@ comparison of B3 is then not needed: it runs only when nuget.org is not declared
 
 ### B3. The private-artifactory gap
 
-When private artifactories are configured, also query nuget.org **for comparison only** — never as
-the answer — where network policy allows. If a newer compatible version exists publicly
+When private artifactories are configured, also query nuget.org **for comparison** — where network policy
+allows. For a package a private artifactory holds, it is never the answer (for a package none holds, see the
+fallback in B2). If a newer compatible version exists publicly
 but not in the private artifactory, set `not_in_client_feed` with both versions:
 
 > Latest public compatible: 13.0.3 — latest in Artifactory: 12.0.1
@@ -353,7 +368,8 @@ from the client's Artifactory or the nuget.org fallback.
 - [ ] With a `NuGet.config` declaring sources, those artifactories answer and `feed_source` is
       `client_feed`
 - [ ] With no `NuGet.config`, nuget.org answers and `feed_source` is `nuget_org_fallback`
-- [ ] `<clear/>` is honoured: nuget.org is never used as the answer when private artifactories exist
+- [ ] `<clear/>` is honoured: a package a private artifactory holds is never answered by nuget.org; one on none of them is (1.12.0)
+- [ ] A package on no private artifactory but on nuget.org is `nuget_org_fallback` with no `not_in_client_feed`; on neither, `unknown` / `not_on_feed`; with an artifactory failing, `unknown`, never the fallback
 - [ ] A version present publicly but absent from the private artifactory sets
       `not_in_client_feed` with both versions
 - [ ] An unreachable artifactory yields `unknown` with a reason, never a substituted answer
@@ -402,7 +418,7 @@ private artifactory now.) Credentials are NuGet's: `packageSourceCredentials`, t
 `NuGetPackageSourceCredentials_<name>` environment variable, or a credential provider, held
 in memory for the run and never recorded. With private artifactories,
 every one must answer: an unreachable one makes the package `unknown` (B7), and nuget.org is
-consulted for the B3 comparison only. With none, nuget.org answers as
+consulted for the B3 comparison, and, from 1.12.0, answers a package none of them holds. With none, nuget.org answers as
 `nuget_org_fallback`.
 
 **Versions.** `solution-discovery`'s version text, with central package management resolved from the
@@ -539,6 +555,19 @@ has a generator: 1.6.0, written by hand, gained `make_dependency_schema_1_6_0.py
 The UI names every origin in words (`frontend/src/pages/workflow/artifacts/feedOrigin.ts`): `engagement` reads "the
 engagement's Artifactory tab". `dependency-hierarchy` records a package's feed by name and URL only, so its output is
 unchanged.
+
+## nuget.org answers a package on no private artifactory (scanner 1.12.0, artifact 1.9.0 unchanged)
+
+Before 1.12.0 a package on nuget.org but on none of the private artifactories came back `unknown`, `not_on_feed`:
+nuget.org was asked only for the B3 comparison. Since 1.12.0 `AssessPackageAsync` assesses it against nuget.org when
+no private artifactory holds it, every one answered, and nuget.org lists a version (B2, "The nuget.org fallback").
+The result carries `feedSource: "nuget_org_fallback"`, `feedName: "nuget.org"`, no `notInClientFeed`, and a
+`listingNote` "not on <artifactories tried>; answered by nuget.org". Also in 1.12.0, `feedSource` follows the feed that
+answered: a package answered by a nuget.org the configuration declares beside a private artifactory is
+`nuget_org_fallback`, not `client_feed`; the estate map's "client feed" edges follow it. No new field or value, so the artifact stays
+1.9.0 and the scanner and the step registration are 1.12.0. A rescan applies it. The summary already counts it
+under `nuget_org_fallback` ("public artifactory (nuget.org) ×N"), the "not in private artifactory" chip is not shown
+for it, and the package's reasons print the note as "Artifactory: …" (the unlisted notes keep "Unlisted: …").
 
 ## Unlisted versions (artifact 1.9.0, scanner 1.10.0)
 

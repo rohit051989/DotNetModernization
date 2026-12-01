@@ -1,0 +1,138 @@
+category: integration
+deleted: false
+description: 'The project calls a WCF service over netNamedPipeBinding, netMsmqBinding, msmqIntegrationBinding or netPeerTcpBinding: a <client> endpoint with that binding (or a customBinding on that transport), or the binding (or a CustomBinding''s transport element) constructed in client code. Named pipes are local to one Windows machine, MSMQ exists neither on Linux nor on .NET Core, and peer channel was removed after .NET Framework; none of them works from a Linux container. NetTcp is wcf-nettcp-client.'
+detection:
+  match:
+    all: []
+    any:
+    - id: client-endpoint-non-http
+      signal:
+        name: WCF_CLIENT_BINDING_CONFIG
+        value:
+          in:
+          - netNamedPipeBinding
+          - netMsmqBinding
+          - msmqIntegrationBinding
+          - netPeerTcpBinding
+          - customBinding:namedPipeTransport
+          - customBinding:msmqTransport
+          - customBinding:msmqIntegration
+          - customBinding:peerTransport
+    - id: client-code-non-http
+      signal:
+        name: WCF_CLIENT_BINDING_USAGE
+        value:
+          in:
+          - System.ServiceModel.NetNamedPipeBinding
+          - System.ServiceModel.NetMsmqBinding
+          - System.ServiceModel.MsmqIntegrationBinding
+          - System.ServiceModel.NetPeerTcpBinding
+          - System.ServiceModel.Channels.NamedPipeTransportBindingElement
+          - System.ServiceModel.Channels.MsmqTransportBindingElement
+          - System.ServiceModel.Channels.PeerTransportBindingElement
+    atLeast: []
+    metadata: []
+    none: []
+engine_guidance: |-
+  This project calls a WCF service over a binding that cannot work from a Linux container: a named
+  pipe (`netNamedPipeBinding`), a queue (`netMsmqBinding`, `msmqIntegrationBinding`), peer channel
+  (`netPeerTcpBinding`), or a `customBinding` on one of those transports. The binding is set on a
+  `<client>` endpoint in app.config or web.config, or built in code (`NetNamedPipeBinding`,
+  `NetMsmqBinding`, or a `CustomBinding` with a named-pipe, MSMQ or peer transport element). Named
+  pipes connect only processes on the same Windows machine, MSMQ does not exist on Linux, and peer
+  channel exists only on .NET Framework, so the call fails once the project runs in a container.
+excluded_roles:
+- TEST
+id: wcf-non-http-client-binding
+name: WCF client over a named-pipe, MSMQ or peer binding
+owner_team: null
+resolutions:
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: Switch the client to a BasicHttp/WSHttp endpoint of the same service, which the service owner exposes if it does not already.
+  effort: medium
+  engine_guidance: |-
+    Call the same service over HTTPS, through an HTTP endpoint the service exposes for the same
+    contract. Make this change while the project still builds for its current framework:
+    `BasicHttpsBinding` and `WSHttpBinding` exist there, and on the target framework in the WCF client
+    package `System.ServiceModel.Http`, so the call keeps building after the retarget.
+    1. Find the service's HTTP endpoint for each contract this project calls: in the service's own
+       configuration when the service is in this repository, otherwise from the service's owner. If
+       the service has no HTTP endpoint for the contract, do not invent one: leave that call unchanged
+       and record in the task's notes that the service must expose an HTTP endpoint first.
+    2. Keep the service contract interfaces, the generated client or `ChannelFactory<T>` code and
+       every operation call exactly as they are. Only the binding and the address change.
+    3. In each `<client>` endpoint, replace the binding with `basicHttpsBinding`, or with
+       `wsHttpBinding` with transport security where the service's HTTP endpoint uses it. Replace its
+       entry under `<bindings>` with one for the new binding that keeps the same timeouts, message size
+       limits and reader quotas.
+    4. Where the binding is built in code, build `BasicHttpsBinding` (or `WSHttpBinding` with
+       `SecurityMode.Transport`) instead, with the same timeouts and size limits.
+    5. Read the endpoint's address from configuration (an environment variable in the container),
+       named after the service; never write it in code.
+    6. Carry over the call's credentials. Windows credentials over a named pipe do not cross to HTTP:
+       use the authentication the service's HTTP endpoint requires (a client certificate or a token),
+       referred to by its configuration name, never a secret value.
+    7. A queued call (MSMQ) becomes a request that waits for the service's reply. If the caller relies
+       on the queue to keep its messages while the service is down, leave that call unchanged and
+       record in the task's notes that it needs a message broker, for a person to decide.
+    8. Build, run the project's tests, and add a test that builds each changed client from
+       configuration and checks that it uses the new binding and an `https` address.
+  id: non-http-client-call-http-binding
+  impact_rules:
+  - action: update
+    from: seed
+    id: client-code
+    reason: The binding constructed in code becomes an HTTP binding
+    select: self
+  - action: update
+    from: seed
+    id: client-config
+    path: system.serviceModel/client
+    reason: The <client> endpoint switches to the service's HTTP address and binding
+    traverse: config_elements
+  - action: update
+    from: seed
+    id: bindings-config
+    path: system.serviceModel/bindings
+    reason: The non-HTTP binding configuration becomes basicHttpsBinding or wsHttpBinding
+    traverse: config_elements
+  is_default: true
+  linux_compatible: true
+  name: Call an HTTP binding of the service
+  notes: null
+  phase: 2
+  status: active
+  target_description: System.ServiceModel.Http client over HTTPS
+- consumer_impact: medium
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: 'For a queued (MSMQ) call: replace the queued WCF call with a message on the engagement''s broker (Kafka, AMQ or RabbitMQ), moved together with the service that reads the queue.'
+  effort: high
+  id: queue-on-message-broker
+  is_default: false
+  linux_compatible: true
+  name: Send through the platform message broker
+  notes: 'MSMQ bindings only: a named-pipe or peer call is request/response, not queued.'
+  phase: 2
+  status: active
+  target_description: Broker producer on .NET
+- consumer_impact: none
+  container_ready: false
+  deleted: false
+  derivations: []
+  description: Out of scope for the Linux move; the application stays on Windows.
+  effort: low
+  id: wcf-non-http-client-remain-windows-hosted
+  is_default: false
+  linux_compatible: false
+  name: Remain Windows-hosted
+  notes: null
+  phase: 2
+  status: active
+  target_description: .NET on Windows Server
+scope: application
+status: active

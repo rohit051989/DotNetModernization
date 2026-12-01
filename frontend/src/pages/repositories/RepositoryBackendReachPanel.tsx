@@ -38,7 +38,8 @@ const STATUS: Record<BackendStatus, { label: string; style: string; title: strin
  * and the backend call each makes — opened under the row like the structure graph. An operation that calls nothing says so. */
 function Row({ row, localPath }: { row: EntryPointBackendRow; localPath: string }) {
   const status = STATUS[row.status]
-  const hasFlow = row.calls.length > 0 || row.unresolved.length > 0
+  const methods = row.flow?.length ?? 0
+  const hasFlow = row.calls.length > 0 || row.unresolved.length > 0 || methods > 0
   const [open, setOpen] = useState(false)
   return (
     <>
@@ -58,7 +59,12 @@ function Row({ row, localPath }: { row: EntryPointBackendRow; localPath: string 
       <td className="w-full py-1.5">
         {hasFlow ? (
           <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="text-violet-700 hover:underline">
-            {open ? 'Hide flow' : 'Show flow'} · {row.calls.length} backend call{row.calls.length === 1 ? '' : 's'}
+            {open ? 'Hide flow' : 'Show flow'} ·{' '}
+            {row.calls.length === 0 && methods > 0
+              ? `${methods}${row.flow_truncated ? '+' : ''} method call${methods === 1 ? '' : 's'}`
+              : row.calls.length === 0
+                ? '0 backend calls · 0 method calls'
+                : `${row.calls.length} backend call${row.calls.length === 1 ? '' : 's'}`}
           </button>
         ) : (
           <span className="text-neutral-300">—</span>
@@ -196,7 +202,8 @@ export function RepositoryBackendReachPanel({ repositoryId, localPath, refreshTo
         <div className="space-y-2">
           <p className="text-[11px] text-neutral-400">
             Every inbound operation, and the backend calls it reaches — in its own method, or through the methods it calls, in this
-            class or others (up to eight calls deep, shown as a flow from the handler). Conditional and loop are read from the code
+            class or others (up to eight calls deep, shown as a flow from the handler). The methods it calls are shown too, even when none
+            reaches a backend call (at most 40 per operation). Conditional and loop are read from the code
             around the call; hover for it. Calls on a type that is not in the repository are not followed, never guessed. A database is
             reached where a context's sets or SaveChanges are used, an HTTP client where it is called by name. No means no detected call
             site is reached, not that the operation calls nothing. The endpoint is the{' '}

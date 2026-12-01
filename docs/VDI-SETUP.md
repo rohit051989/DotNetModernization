@@ -1851,6 +1851,16 @@ the repository: that prepares it again with the review skill (`reviewing-the-pre
 To add the external preparation stage, set the optional `EXTERNAL_PREPARATION_*` keys in
 `backend\.env` ("backend\.env"; "Stages before the conversion") and restart; nothing is needed otherwise. Verify, which
 failed to start from the Conversion tab since 2026-11-23, starts again.
+#### 2026-11-30, (commit of "nuget.org answers a package no private artifactory holds"): rescan
+
+Update, bootstrap (it registers dependency-assessment 1.12.0) and restart the backend. Then **Rescan** each repository
+whose packages read `unknown` / "not found on the artifactories consulted" although nuget.org has them: with every
+private artifactory answering and none holding the package, nuget.org now answers it, as `nuget_org_fallback`, with a
+note naming the artifactories tried. The same rescan corrects the label of packages a nuget.org declared in
+`NuGet.config` beside a private artifactory answered: they read "public artifactory (nuget.org)", where they read
+"private artifactory" before. A package on none of them stays `unknown`, and so does one whose private artifactory
+could not be reached or refused the login: nuget.org never steps in for a failing artifactory. Nothing to set: the
+existing `compare_public_nuget_feed` setting (default on) governs it, and no package is needed in the mirror.
 
 #### 2026-11-26, (commit of "The health endpoint on .NET Framework web applications, and a catalog coverage test"): rescan; a conversion not yet run is refreshed
 
@@ -2013,6 +2023,13 @@ exactly as before, and bootstrap republishes the two dependency step programs by
 accepts only a token, set `ARTIFACTORY_TOKEN` in `backend/.env` or the environment, then restart the backend.
 A token wins over a username and password; when an artifactory rejects it, a run warns once and uses the username and
 password instead (`39-ARTIFACTORY.md`). Preflight now names the login method and checks each listed artifactory with it.
+#### 2026-11-19, (commit of "Surface: method call graph for inbound operations"): the Surface flow shows the methods walked
+
+Bootstrap adds two columns to `entry_point_backend` (`flow`, `flow_truncated`), with an empty default, so nothing is lost.
+**Rescan** a repository (outbound-invocation-inventory) to see, under Surface, "Inbound operations → backend calls", the
+method-to-method call graph of each operation, including operations that reach no database, SOAP or REST call; until then
+its flow shows only the paths to backend calls, as before. Rebuild the step program (`dotnet publish
+src/Fingerprinting.Outbound.Cli -c Release -o publish/outbound-invocation-inventory`). No new setting.
 
 #### 2026-11-17, (commit of "Artifactory tab: engagement feeds"): an engagement can list artifactories, and a hierarchy rule
 

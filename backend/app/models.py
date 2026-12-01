@@ -2529,6 +2529,9 @@ class EntryPointBackend(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False)
     calls: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     unresolved: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    # 1.6.0: the methods walked from the handler (at most 40), reaching a call site or not.
+    flow: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    flow_truncated: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     step_execution_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
     __table_args__ = (CheckConstraint("status IN ('yes', 'no', 'unresolved')", name="ck_entry_point_backend_status"),)

@@ -496,7 +496,9 @@ def list_entry_point_backend_operations(repository_id: uuid.UUID, project_id: uu
             handler={"type": row.handler_type, "member": row.handler_member, "filePath": row.file_path,
                      "lineStart": row.line_start},
             status=found.status if found else "not_assessed", calls=calls,
-            unresolved=found.unresolved if found else []).model_dump(mode="json"))
+            unresolved=found.unresolved if found else [],
+            flow=found.flow if found else [],
+            flow_truncated=found.flow_truncated if found else False).model_dump(mode="json"))
     return PageOut(total=result.total, matching=result.matching, offset=result.offset, items=items)
 
 

@@ -248,6 +248,11 @@ class BackendCallOut(BaseModel):
     linux_verdict: str
 
 
+class BackendFlowEdgeOut(BaseModel):
+    via: list[str] = Field(description="The methods walked, entry point first and this method last; its parent is the path without the last hop.")
+    depth: int
+
+
 class EntryPointBackendRowOut(BaseModel):
     number: int
     entry_point_id: str
@@ -262,6 +267,11 @@ class EntryPointBackendRowOut(BaseModel):
     )
     calls: list[BackendCallOut]
     unresolved: list[dict[str, Any]] = Field(description="{reason, callSite}: paths not followed — never guessed.")
+    flow: list[BackendFlowEdgeOut] = Field(
+        default_factory=list,
+        description="The methods walked from the handler (at most 40), whether or not they reach a backend call. "
+        "Empty for a repository scanned before 1.6.0 until it is rescanned.")
+    flow_truncated: bool = Field(default=False, description="More methods were walked than flow holds.")
 
 
 class ApplicationBackendOut(BaseModel):
