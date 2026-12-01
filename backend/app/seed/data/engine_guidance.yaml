@@ -26,7 +26,9 @@
 # every resolution that keeps something unchanged (the `unchanged` section at the end); and (2026-11-26)
 # linq-to-sql-usage, system-web-in-library, wif-usage and windows-workflow-usage with every resolution, and
 # missing-dockerfile with its multi-stage Dockerfile; and (2026-11-30) wcf-non-http-client-binding and
-# wcf-non-http-service-binding, each with its default resolution.
+# wcf-non-http-service-binding, each with its default resolution (2026-12-01: the client's text changes only
+# endpoints on its own bindings, and the service's adds an HTTP endpoint and never removes one, as wcf-service's
+# CoreWCF text keeps a binding its new host does not support).
 # Name frameworks by role, never by version: "the target framework", "the project's current
 # framework" (in its SDK-style short form where a project file needs it). Each work item lists the
 # real values for its projects.
@@ -788,12 +790,13 @@ items:
            and record in the task's notes that the service must expose an HTTP endpoint first.
         2. Keep the service contract interfaces, the generated client or `ChannelFactory<T>` code and
            every operation call exactly as they are. Only the binding and the address change.
-        3. In each `<client>` endpoint, replace the binding with `basicHttpsBinding`, or with
-           `wsHttpBinding` with transport security where the service's HTTP endpoint uses it. Replace its
-           entry under `<bindings>` with one for the new binding that keeps the same timeouts, message size
-           limits and reader quotas.
-        4. Where the binding is built in code, build `BasicHttpsBinding` (or `WSHttpBinding` with
-           `SecurityMode.Transport`) instead, with the same timeouts and size limits.
+        3. In each `<client>` endpoint on one of these bindings, replace the binding with
+           `basicHttpsBinding`, or with `wsHttpBinding` with transport security where the service's HTTP
+           endpoint uses it. Replace its entry under `<bindings>` with one for the new binding that keeps
+           the same timeouts, message size limits and reader quotas.
+        4. Where one of these bindings is built in code, build `BasicHttpsBinding` (or `WSHttpBinding` with
+           `SecurityMode.Transport`) instead, with the same timeouts and size limits. Leave every endpoint
+           and binding on NetTcp or HTTP as it is: a NetTcp call has its own instruction.
         5. Read the endpoint's address from configuration (an environment variable in the container),
            named after the service; never write it in code.
         6. Carry over the call's credentials. Windows credentials over a named pipe do not cross to HTTP:
@@ -833,10 +836,13 @@ items:
            Windows or certificate credential, as the HTTP binding supports it), referred to by its
            configuration name, never a secret value. Where the service runs in a container, its host
            listens on port 8080 and TLS is terminated by the route in front of it: there the new endpoint
-           uses the same binding without transport security, and callers still call its `https` address.
-        5. Keep the existing endpoint while any caller still uses it. If the service moves to a Linux
-           container in this conversion, remove the endpoints that cannot run there (named pipe, MSMQ, peer,
-           and NetTcp with Windows security), and record each removed address in the task's notes.
+           uses `basicHttpBinding` (or `wsHttpBinding`) without transport security, and callers still call
+           its `https` address.
+        5. Keep every existing endpoint, its binding and its address: never remove or change one. Its
+           callers move off it first, and retiring it is decided once none uses it. Where the service
+           moves to a Linux container in this conversion, record in the task's notes each existing
+           endpoint that cannot run there (named pipe, MSMQ, peer, and NetTcp with Windows security), as
+           the service's own instruction does for a binding its new host does not support.
         6. Record in the task's notes the new endpoint's address for each contract, for the callers
            outside this repository.
         7. Build, and add a test that hosts the service and calls one operation of each contract through

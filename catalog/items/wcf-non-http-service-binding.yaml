@@ -79,10 +79,13 @@ resolutions:
        Windows or certificate credential, as the HTTP binding supports it), referred to by its
        configuration name, never a secret value. Where the service runs in a container, its host
        listens on port 8080 and TLS is terminated by the route in front of it: there the new endpoint
-       uses the same binding without transport security, and callers still call its `https` address.
-    5. Keep the existing endpoint while any caller still uses it. If the service moves to a Linux
-       container in this conversion, remove the endpoints that cannot run there (named pipe, MSMQ, peer,
-       and NetTcp with Windows security), and record each removed address in the task's notes.
+       uses `basicHttpBinding` (or `wsHttpBinding`) without transport security, and callers still call
+       its `https` address.
+    5. Keep every existing endpoint, its binding and its address: never remove or change one. Its
+       callers move off it first, and retiring it is decided once none uses it. Where the service
+       moves to a Linux container in this conversion, record in the task's notes each existing
+       endpoint that cannot run there (named pipe, MSMQ, peer, and NetTcp with Windows security), as
+       the service's own instruction does for a binding its new host does not support.
     6. Record in the task's notes the new endpoint's address for each contract, for the callers
        outside this repository.
     7. Build, and add a test that hosts the service and calls one operation of each contract through

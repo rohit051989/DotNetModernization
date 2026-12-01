@@ -64,12 +64,13 @@ resolutions:
        and record in the task's notes that the service must expose an HTTP endpoint first.
     2. Keep the service contract interfaces, the generated client or `ChannelFactory<T>` code and
        every operation call exactly as they are. Only the binding and the address change.
-    3. In each `<client>` endpoint, replace the binding with `basicHttpsBinding`, or with
-       `wsHttpBinding` with transport security where the service's HTTP endpoint uses it. Replace its
-       entry under `<bindings>` with one for the new binding that keeps the same timeouts, message size
-       limits and reader quotas.
-    4. Where the binding is built in code, build `BasicHttpsBinding` (or `WSHttpBinding` with
-       `SecurityMode.Transport`) instead, with the same timeouts and size limits.
+    3. In each `<client>` endpoint on one of these bindings, replace the binding with
+       `basicHttpsBinding`, or with `wsHttpBinding` with transport security where the service's HTTP
+       endpoint uses it. Replace its entry under `<bindings>` with one for the new binding that keeps
+       the same timeouts, message size limits and reader quotas.
+    4. Where one of these bindings is built in code, build `BasicHttpsBinding` (or `WSHttpBinding` with
+       `SecurityMode.Transport`) instead, with the same timeouts and size limits. Leave every endpoint
+       and binding on NetTcp or HTTP as it is: a NetTcp call has its own instruction.
     5. Read the endpoint's address from configuration (an environment variable in the container),
        named after the service; never write it in code.
     6. Carry over the call's credentials. Windows credentials over a named pipe do not cross to HTTP:

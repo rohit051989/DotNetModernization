@@ -171,6 +171,17 @@ endpoint work item creates (`/health/live`, `/health/ready`, port 8080); a worke
 `tcpSocket` or `exec` probes, a CronJob none. A converted service with no way to be deployed, or probes on paths the
 application does not serve, is a gap.
 
+**WCF over a non-HTTP binding.** A client calling a service over a named pipe, MSMQ or peer channel gets "WCF client
+over a named-pipe, MSMQ or peer binding", in phase 2, while its project still builds for its current framework: it
+switches only the endpoints and bindings on those transports to the service's HTTPS endpoint, and leaves NetTcp ones to
+"WCF client over NetTcp", its own work item for the same project. A call whose service has no HTTP endpoint yet, or a
+queued call that relies on the queue while the service is down, stays unchanged and is recorded in the task's notes. A
+service exposed over NetTcp, a named pipe, MSMQ or peer channel gets "WCF service exposed over a non-HTTP binding", in
+phase 4 beside the service's own WCF work item: it adds an HTTP endpoint for the same contract and keeps every existing
+endpoint; one that cannot run on Linux is recorded in the task's notes, never removed, as the service's CoreWCF work
+item keeps a binding its new host does not support. A client work item that changes a NetTcp endpoint, or a service
+work item that removes an endpoint, is a gap.
+
 **Claim types are not hostnames.** A URI used as a claim type or an XML namespace (`http://<name>/claims/role`, a
 `new Claim(...)` argument, a `DataContract` namespace) is an identifier, not an endpoint: the fully qualified hostname
 work item never lists one.

@@ -73,11 +73,13 @@ WORDING_CORRECTIONS = ("serilog-file-sink", "wcf-nettcp-client")
 # 1.17.0's signals; and detection changes: directory-services-usage locates the signed-in user's checks, fx-aspnet-mvc
 # needs an application, missing-dockerfile and missing-ocp4-manifests also match a .NET Framework application; and
 # missing-health-endpoint a .NET Framework web application, with the manifests' probes on its paths.
+# wcf-non-http-client-binding and wcf-non-http-service-binding (2026-12-01): in the factory defaults since registry
+# 1.13.0 but missing from the export, so an installation whose catalog is its database's own never had them.
 CATALOG_ADDITIONS = ("datetime-now-usage", "windows-only-assembly-reference", "legacy-project-format", "packages-config",
                      "event-log-usage", "backslash-path-building",
                      "linq-to-sql-usage", "system-web-in-library", "wif-usage", "windows-workflow-usage",
                      "directory-services-usage", "fx-aspnet-mvc", "missing-dockerfile", "missing-ocp4-manifests",
-                     "missing-health-endpoint")
+                     "missing-health-endpoint", "wcf-non-http-client-binding", "wcf-non-http-service-binding")
 
 
 def guidance_items(files: dict[str, str]) -> tuple[str, ...]:
