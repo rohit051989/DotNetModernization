@@ -519,7 +519,8 @@ export function packageReasons(pkg: Json, targetFramework: string | null): strin
   }
   // dependency-assessment 1.9.0: an unlisted version in use, or proposed because no listed one fits.
   const listingNote = str(pkg.listingNote)
-  if (listingNote) reasons.push(`Unlisted: ${listingNote}.`)
+  // 1.12.0 (scanner): the same field also says a package on no private artifactory was answered by nuget.org.
+  if (listingNote) reasons.push(`${listingNote.includes('answered by nuget.org') ? 'Artifactory' : 'Unlisted'}: ${listingNote}.`)
   const vulnerable = pkg.vulnerable ? obj(pkg.vulnerable) : null
   if (vulnerable) {
     const advisories = list(vulnerable.advisories)

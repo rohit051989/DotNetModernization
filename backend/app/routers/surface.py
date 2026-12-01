@@ -383,6 +383,7 @@ def get_repository_entry_point_backend(repository_id: uuid.UUID, db: Session = D
                 number=number, entry_point_id=row.id, kind=row.kind, service=service, operation=operation,
                 handler={"type": row.handler_type, "member": row.handler_member, "filePath": row.file_path, "lineStart": row.line_start},
                 status=found.status if found else "not_assessed", calls=calls, unresolved=found.unresolved if found else [],
+                flow=found.flow if found else [], flow_truncated=found.flow_truncated if found else False,
             ))
         applications.append(ApplicationBackendOut(project_id=project_id, project_path=projects.get(project_id, ""), rows=out))
 

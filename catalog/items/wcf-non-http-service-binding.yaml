@@ -1,0 +1,145 @@
+category: integration
+deleted: false
+description: 'The project exposes a WCF service over a non-HTTP binding: netTcpBinding, netNamedPipeBinding, netMsmqBinding, msmqIntegrationBinding or netPeerTcpBinding, or a customBinding on one of those transports: from a <services> endpoint, from a default endpoint (a <service> with no endpoint of its own and a net.tcp, net.pipe or net.msmq base address), or a binding constructed where the service is hosted (ServiceHost, AddServiceEndpoint, CoreWCF). Its callers depend on that transport: named pipes and MSMQ do not exist on Linux, and NetTcp on Linux needs non-Windows transport security. How the service itself is converted is wcf-service; this item is the transport its callers use.'
+detection:
+  match:
+    all: []
+    any:
+    - id: service-endpoint-non-http
+      signal:
+        name: WCF_SERVICE_BINDING_CONFIG
+        value:
+          in:
+          - netTcpBinding
+          - netNamedPipeBinding
+          - netMsmqBinding
+          - msmqIntegrationBinding
+          - netPeerTcpBinding
+          - customBinding:tcpTransport
+          - customBinding:namedPipeTransport
+          - customBinding:msmqTransport
+          - customBinding:msmqIntegration
+          - customBinding:peerTransport
+    - id: service-code-non-http
+      signal:
+        name: WCF_SERVICE_BINDING_USAGE
+        value:
+          in:
+          - System.ServiceModel.NetTcpBinding
+          - System.ServiceModel.NetNamedPipeBinding
+          - System.ServiceModel.NetMsmqBinding
+          - System.ServiceModel.MsmqIntegrationBinding
+          - System.ServiceModel.NetPeerTcpBinding
+          - CoreWCF.NetTcpBinding
+          - CoreWCF.NetNamedPipeBinding
+          - System.ServiceModel.Channels.TcpTransportBindingElement
+          - System.ServiceModel.Channels.NamedPipeTransportBindingElement
+          - System.ServiceModel.Channels.MsmqTransportBindingElement
+          - System.ServiceModel.Channels.PeerTransportBindingElement
+          - CoreWCF.Channels.TcpTransportBindingElement
+          - CoreWCF.Channels.NamedPipeTransportBindingElement
+    atLeast: []
+    metadata: []
+    none: []
+engine_guidance: |-
+  This project exposes a WCF service over a binding its callers cannot use from a Linux container:
+  NetTcp (`netTcpBinding`), a named pipe (`netNamedPipeBinding`), a queue (`netMsmqBinding`,
+  `msmqIntegrationBinding`), peer channel (`netPeerTcpBinding`), or a `customBinding` on one of those
+  transports. It is set on a `<service>` endpoint, or by a `net.tcp`, `net.pipe` or `net.msmq` base
+  address, in web.config or app.config, or added in code where the service is hosted
+  (`AddServiceEndpoint`, CoreWCF's `NetTcpBinding`). Named pipes and MSMQ do not exist on Linux, and
+  NetTcp's default Windows security does not work there. The service's callers depend on this
+  transport, so this change gives them an HTTP endpoint to move to. How the service itself is
+  converted is its own instruction.
+excluded_roles:
+- TEST
+id: wcf-non-http-service-binding
+name: WCF service exposed over a non-HTTP binding
+owner_team: null
+resolutions:
+- consumer_impact: medium
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: Add a BasicHttps/WSHttp endpoint for the same contract (on CoreWCF when the service moves to .NET), and move its callers to it; retire the non-HTTP endpoint once no caller uses it.
+  effort: medium
+  engine_guidance: |-
+    Expose the same service contract over HTTP, beside the non-HTTP endpoint, so its callers can move
+    to it.
+    1. For each non-HTTP endpoint, add an endpoint for the same contract on `basicHttpsBinding`, or on
+       `wsHttpBinding` with transport security where callers use what only it carries (sessions,
+       reliable messaging). Keep the contract, its operations, its namespaces and the service's
+       implementation exactly as they are.
+    2. Give the new endpoint its own relative address under the service's base address, and an entry
+       under `<bindings>` with the same timeouts, message size limits and reader quotas as the existing
+       binding.
+    3. Where endpoints are added in code (`ServiceHost`, `AddServiceEndpoint`, CoreWCF's
+       `UseServiceModel`), add the new one there the same way, with its address from configuration.
+    4. Keep the endpoint's security: a client credential the old endpoint required stays required (a
+       Windows or certificate credential, as the HTTP binding supports it), referred to by its
+       configuration name, never a secret value. Where the service runs in a container, its host
+       listens on port 8080 and TLS is terminated by the route in front of it: there the new endpoint
+       uses the same binding without transport security, and callers still call its `https` address.
+    5. Keep the existing endpoint while any caller still uses it. If the service moves to a Linux
+       container in this conversion, remove the endpoints that cannot run there (named pipe, MSMQ, peer,
+       and NetTcp with Windows security), and record each removed address in the task's notes.
+    6. Record in the task's notes the new endpoint's address for each contract, for the callers
+       outside this repository.
+    7. Build, and add a test that hosts the service and calls one operation of each contract through
+       the new endpoint.
+  id: expose-http-endpoint
+  impact_rules:
+  - action: update
+    from: seed
+    id: service-code
+    reason: The endpoint is added beside or instead of the non-HTTP binding
+    select: self
+  - action: update
+    from: seed
+    id: services-config
+    path: system.serviceModel/services
+    reason: An HTTP endpoint is added to the <service>
+    traverse: config_elements
+  - action: update
+    from: seed
+    id: bindings-config
+    path: system.serviceModel/bindings
+    reason: An HTTP binding configuration is added
+    traverse: config_elements
+  is_default: true
+  linux_compatible: true
+  name: Expose an HTTP endpoint
+  notes: The callers' own items (wcf-nettcp-client, wcf-non-http-client-binding) record each one's switch.
+  phase: 4
+  status: active
+  target_description: CoreWCF or WCF service endpoint over HTTPS
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: 'NetTcp only: keep the endpoint on CoreWCF''s NetTcp support on Linux, with certificate or no transport security instead of Windows authentication.'
+  effort: medium
+  id: keep-nettcp-on-corewcf
+  is_default: false
+  linux_compatible: true
+  name: Keep NetTcp on CoreWCF with non-Windows security
+  notes: Not for named pipes, MSMQ or peer channel, which have no Linux transport.
+  phase: 4
+  status: active
+  target_description: CoreWCF NetTcp endpoint, certificate transport security
+- consumer_impact: none
+  container_ready: false
+  deleted: false
+  derivations: []
+  description: Out of scope for the Linux move; the service stays on Windows with its binding.
+  effort: low
+  id: wcf-non-http-service-remain-windows-hosted
+  is_default: false
+  linux_compatible: false
+  name: Remain Windows-hosted
+  notes: null
+  phase: 4
+  status: active
+  target_description: .NET Framework WCF on Windows Server
+scope: application
+status: active

@@ -64,7 +64,7 @@ public static class Resolutions
 public sealed record OutboundInventoryArtifact
 {
     public string ArtifactType { get; init; } = "outbound-invocation-inventory";
-    public string ArtifactVersion { get; init; } = "1.5.0";
+    public string ArtifactVersion { get; init; } = "1.6.0";
     public required string ScannerVersion { get; init; }
     public required Guid RepositoryId { get; init; }
     public required string RepositorySlug { get; init; }
@@ -180,6 +180,21 @@ public sealed record EntryPointBackend
     public required string Status { get; init; }
     public IReadOnlyList<BackendCall> Calls { get; init; } = [];
     public IReadOnlyList<UnfollowedPath> Unresolved { get; init; } = [];
+
+    /// <summary>1.6.0: the methods walked from the handler, one edge per method (shortest path), whether or not
+    /// they reach an outbound call site. At most <see cref="BackendReach.MaxFlowEdges"/>.</summary>
+    public IReadOnlyList<FlowEdge> Flow { get; init; } = [];
+
+    /// <summary>1.6.0: more methods were walked than <see cref="Flow"/> holds.</summary>
+    public bool FlowTruncated { get; init; }
+}
+
+/// <summary>One method reached from an entry point's handler (1.6.0). <see cref="Via"/> is the path, handler
+/// first and this method last, as in <see cref="BackendCall.Via"/>; its parent is the path without the last hop.</summary>
+public sealed record FlowEdge
+{
+    public required IReadOnlyList<string> Via { get; init; }
+    public required int Depth { get; init; }
 }
 
 public sealed record BackendCall

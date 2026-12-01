@@ -848,6 +848,14 @@ into this step as an optional input.
     library, `var x = factory.Create()`) is not followed and not guessed.
     Each method is visited once, so two paths to the same call show only the
     shortest.
+  - **Methods walked (artifact 1.6.0, scanner 1.8.0).** Each entry point also records `flow`: one
+    edge per method walked from the handler (`via`, handler first and the method last, and `depth`),
+    whether or not the method reaches an outbound call site, so the UI draws A → B → C for an
+    operation that calls no database, SOAP or REST service. The same visit-once rule applies (shortest
+    path to each method). At most 40 edges are kept; `flowTruncated` says more were walked. The
+    handler is the root, not an edge. `status` is unchanged: no means no detected call site, not
+    that the operation calls nothing. A repository scanned before 1.6.0 has an empty `flow` until it
+    is rescanned, and its flow shows only the paths to backend calls, as before.
   - The inventory records a database where it is configured (a connection
     string, `UseSqlServer`) and an HTTP client where it is registered
     (`AddHttpClient`), so no method an entry point walks contains their call

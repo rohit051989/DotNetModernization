@@ -57,7 +57,8 @@ function parseHop(hop: string, owner: string): { owner: string; method: string }
 /**
  * The call chain of one inbound operation as a tree: the handler, the methods it walks to reach each backend call
  * (`via`, merged where two calls share a prefix), and each backend call hung off the method that makes it. Paths that
- * were not followed hang off the handler, since they carry no hops of their own.
+ * were not followed hang off the handler, since they carry no hops of their own. The methods walked that reach no backend
+ * call (`row.flow`) are drawn too, so an operation that calls no database, SOAP or REST service still shows A -> B -> C.
  */
 export function buildFlow(row: EntryPointBackendRow): Flow {
   const nodes: FlowNode[] = [{ id: ROOT_ID, kind: 'method', owner: row.handler.type, method: row.handler.member ?? '', root: true }]
@@ -71,18 +72,27 @@ export function buildFlow(row: EntryPointBackendRow): Flow {
     edges.push({ id: `${from}>${node.id}`, from, to: node.id, kind })
   }
 
-  for (const call of row.calls) {
+  /** Adds the methods of one path (handler first), merged where paths share a prefix; returns the last one's id. */
+  const addPath = (via: string[]): string => {
     let parent = ROOT_ID
     let owner = row.handler.type
-    for (const hop of call.via.slice(1)) {          // the first hop is the handler, already the root
+    for (const hop of via.slice(1)) {               // the first hop is the handler, already the root
       const next = parseHop(hop, owner)
       owner = next.owner
       const id = `${parent}/${owner}.${next.method}`
       add({ id, kind: 'method', owner, method: next.method, root: false }, parent)
       parent = id
     }
-    add({ id: `call:${call.invocation_id}|${call.call_site.filePath}|${call.call_site.lineStart}`, kind: 'backend', call }, parent)
+    return parent
   }
+
+  // Backend calls first, so the cap never drops one for a plain method.
+  for (const call of row.calls) {
+    add({ id: `call:${call.invocation_id}|${call.call_site.filePath}|${call.call_site.lineStart}`, kind: 'backend', call }, addPath(call.via))
+  }
+
+  // The walked methods that reach none (a repository scanned before 1.6.0 has none recorded).
+  for (const edge of row.flow ?? []) addPath(edge.via)
 
   for (const path of row.unresolved) {
     add({ id: `unresolved:${path.reason}|${path.callSite.lineStart}`, kind: 'unresolved', reason: path.reason, filePath: path.callSite.filePath, line: path.callSite.lineStart }, ROOT_ID, 'unresolved')

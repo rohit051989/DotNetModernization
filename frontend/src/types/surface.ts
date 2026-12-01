@@ -343,6 +343,16 @@ export interface EntryPointBackendRow {
   status: BackendStatus
   calls: BackendCall[]
   unresolved: { reason: string; callSite: OutboundCallSite }[]
+  /** The methods walked from the handler (at most 40), whether or not they reach a backend call. Empty until a
+   * repository scanned before 1.6.0 is rescanned. */
+  flow: BackendFlowEdge[]
+  flow_truncated: boolean
+}
+
+/** One method reached from the handler: the path walked, handler first and this method last. */
+export interface BackendFlowEdge {
+  via: string[]
+  depth: number
 }
 
 export interface EntryPointBackend {

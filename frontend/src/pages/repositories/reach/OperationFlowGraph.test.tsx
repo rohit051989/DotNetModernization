@@ -55,6 +55,8 @@ const row: EntryPointBackendRow = {
     },
   ],
   unresolved: [],
+  flow: [],
+  flow_truncated: false,
 }
 
 describe('toRfNodes', () => {

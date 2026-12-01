@@ -44,6 +44,12 @@ items:
     call-http-binding: {reason: "Depends on which HTTP binding the service exposes and its security; to be written when a NetTcp client is converted."}
     keep-nettcp-certificate-security: {reason: "Needs the client's certificate conventions; to be written with the client's subject-matter expert."}
     migrate-to-service-protocol: {reason: "Follows the service's own rewrite; to be written once a service rewrite and its callers are converted together."}
+  wcf-non-http-client-binding:
+    queue-on-message-broker: {reason: "The broker, its client library and its topology are the client's choice; to be written with the client's subject-matter expert."}
+    wcf-non-http-client-remain-windows-hosted: {reason: "Out of scope for the Linux move: the caller stays on Windows, so there is nothing for the engine to change."}
+  wcf-non-http-service-binding:
+    keep-nettcp-on-corewcf: {reason: "Needs the client's certificate conventions for NetTcp on Linux; to be written with the client's subject-matter expert."}
+    wcf-non-http-service-remain-windows-hosted: {reason: "Out of scope for the Linux move: the service stays on Windows with its binding, so there is nothing for the engine to change."}
   windows-service-hosting:
     generic-host-cronjob: {reason: "Not met in a conversion yet; follows the console batch job's CronJob text, with the schedule the client sets."}
     generic-host-deployment: {reason: "Not met in a conversion yet; to be written with the deployment manifest conventions."}

@@ -25,7 +25,8 @@
 # directory-services-usage, encoding-default and fx-aspnet-mvc; and (2026-11-25) one shared text for
 # every resolution that keeps something unchanged (the `unchanged` section at the end); and (2026-11-26)
 # linq-to-sql-usage, system-web-in-library, wif-usage and windows-workflow-usage with every resolution, and
-# missing-dockerfile with its multi-stage Dockerfile.
+# missing-dockerfile with its multi-stage Dockerfile; and (2026-11-30) wcf-non-http-client-binding and
+# wcf-non-http-service-binding, each with its default resolution.
 # Name frameworks by role, never by version: "the target framework", "the project's current
 # framework" (in its SDK-style short form where a project file needs it). Each work item lists the
 # real values for its projects.
@@ -34,8 +35,7 @@
 # neither. Items whose own text is still to write: aspnet-webforms,
 # container-fixed-user-writable-path, directory-services-usage, encoding-default, fx-aspnet-mvc,
 # interactive-console-tool, modern-worker-service, msmq-usage,
-# package-not-approved, registry-access, system-drawing-common, wcf-nettcp-client,
-# wcf-non-http-client-binding, wcf-non-http-service-binding, windows-service,
+# package-not-approved, registry-access, system-drawing-common, wcf-nettcp-client, windows-service,
 # windows-service-hosting, winforms-desktop, wpf-desktop.
 
 items:
@@ -766,6 +766,81 @@ items:
         3. Move nothing of its configuration into another project unless a service's new host needs it,
            as that host's instruction says.
         4. Build the solution and run its tests.
+
+  wcf-non-http-client-binding:
+    guidance: |-
+      This project calls a WCF service over a binding that cannot work from a Linux container: a named
+      pipe (`netNamedPipeBinding`), a queue (`netMsmqBinding`, `msmqIntegrationBinding`), peer channel
+      (`netPeerTcpBinding`), or a `customBinding` on one of those transports. The binding is set on a
+      `<client>` endpoint in app.config or web.config, or built in code (`NetNamedPipeBinding`,
+      `NetMsmqBinding`, or a `CustomBinding` with a named-pipe, MSMQ or peer transport element). Named
+      pipes connect only processes on the same Windows machine, MSMQ does not exist on Linux, and peer
+      channel exists only on .NET Framework, so the call fails once the project runs in a container.
+    resolutions:
+      non-http-client-call-http-binding: |-
+        Call the same service over HTTPS, through an HTTP endpoint the service exposes for the same
+        contract. Make this change while the project still builds for its current framework:
+        `BasicHttpsBinding` and `WSHttpBinding` exist there, and on the target framework in the WCF client
+        package `System.ServiceModel.Http`, so the call keeps building after the retarget.
+        1. Find the service's HTTP endpoint for each contract this project calls: in the service's own
+           configuration when the service is in this repository, otherwise from the service's owner. If
+           the service has no HTTP endpoint for the contract, do not invent one: leave that call unchanged
+           and record in the task's notes that the service must expose an HTTP endpoint first.
+        2. Keep the service contract interfaces, the generated client or `ChannelFactory<T>` code and
+           every operation call exactly as they are. Only the binding and the address change.
+        3. In each `<client>` endpoint, replace the binding with `basicHttpsBinding`, or with
+           `wsHttpBinding` with transport security where the service's HTTP endpoint uses it. Replace its
+           entry under `<bindings>` with one for the new binding that keeps the same timeouts, message size
+           limits and reader quotas.
+        4. Where the binding is built in code, build `BasicHttpsBinding` (or `WSHttpBinding` with
+           `SecurityMode.Transport`) instead, with the same timeouts and size limits.
+        5. Read the endpoint's address from configuration (an environment variable in the container),
+           named after the service; never write it in code.
+        6. Carry over the call's credentials. Windows credentials over a named pipe do not cross to HTTP:
+           use the authentication the service's HTTP endpoint requires (a client certificate or a token),
+           referred to by its configuration name, never a secret value.
+        7. A queued call (MSMQ) becomes a request that waits for the service's reply. If the caller relies
+           on the queue to keep its messages while the service is down, leave that call unchanged and
+           record in the task's notes that it needs a message broker, for a person to decide.
+        8. Build, run the project's tests, and add a test that builds each changed client from
+           configuration and checks that it uses the new binding and an `https` address.
+
+  wcf-non-http-service-binding:
+    guidance: |-
+      This project exposes a WCF service over a binding its callers cannot use from a Linux container:
+      NetTcp (`netTcpBinding`), a named pipe (`netNamedPipeBinding`), a queue (`netMsmqBinding`,
+      `msmqIntegrationBinding`), peer channel (`netPeerTcpBinding`), or a `customBinding` on one of those
+      transports. It is set on a `<service>` endpoint, or by a `net.tcp`, `net.pipe` or `net.msmq` base
+      address, in web.config or app.config, or added in code where the service is hosted
+      (`AddServiceEndpoint`, CoreWCF's `NetTcpBinding`). Named pipes and MSMQ do not exist on Linux, and
+      NetTcp's default Windows security does not work there. The service's callers depend on this
+      transport, so this change gives them an HTTP endpoint to move to. How the service itself is
+      converted is its own instruction.
+    resolutions:
+      expose-http-endpoint: |-
+        Expose the same service contract over HTTP, beside the non-HTTP endpoint, so its callers can move
+        to it.
+        1. For each non-HTTP endpoint, add an endpoint for the same contract on `basicHttpsBinding`, or on
+           `wsHttpBinding` with transport security where callers use what only it carries (sessions,
+           reliable messaging). Keep the contract, its operations, its namespaces and the service's
+           implementation exactly as they are.
+        2. Give the new endpoint its own relative address under the service's base address, and an entry
+           under `<bindings>` with the same timeouts, message size limits and reader quotas as the existing
+           binding.
+        3. Where endpoints are added in code (`ServiceHost`, `AddServiceEndpoint`, CoreWCF's
+           `UseServiceModel`), add the new one there the same way, with its address from configuration.
+        4. Keep the endpoint's security: a client credential the old endpoint required stays required (a
+           Windows or certificate credential, as the HTTP binding supports it), referred to by its
+           configuration name, never a secret value. Where the service runs in a container, its host
+           listens on port 8080 and TLS is terminated by the route in front of it: there the new endpoint
+           uses the same binding without transport security, and callers still call its `https` address.
+        5. Keep the existing endpoint while any caller still uses it. If the service moves to a Linux
+           container in this conversion, remove the endpoints that cannot run there (named pipe, MSMQ, peer,
+           and NetTcp with Windows security), and record each removed address in the task's notes.
+        6. Record in the task's notes the new endpoint's address for each contract, for the callers
+           outside this repository.
+        7. Build, and add a test that hosts the service and calls one operation of each contract through
+           the new endpoint.
 
   asmx-service:
     guidance: |-

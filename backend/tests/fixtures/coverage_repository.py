@@ -14,12 +14,13 @@ Writes, into an empty folder:
                 old-style libraries using APIs only .NET Framework has (tests/fixtures/framework_only_repository.py):
                 LINQ to SQL, System.Web, WIF and directory services, Windows Workflow
     Nightly/    old-style console batch job: its App.config holds a Windows-authentication connection string, a
-                sensitive key, a vault reference and a WCF client endpoint over NetTcp
+                sensitive key, a vault reference and WCF client endpoints over NetTcp and a named pipe
     Prompt/     old-style interactive console tool, with an App.config that does not parse
     Poller/     old-style Windows Service (ServiceBase)
     Desk/       old-style WinForms application; Board/: old-style WPF application
     Shop/       classic ASP.NET Web Forms application; Web/: classic ASP.NET MVC application; Orders/: classic WCF
-                service; Legacy/: ASMX web service, with a Windows deploy script (tests/fixtures/guidance_repository.py)
+                service, also on a named pipe; Legacy/: ASMX web service, with a Windows deploy script
+                (tests/fixtures/guidance_repository.py)
     Etl/        an SSIS package project (tests/fixtures/guidance_repository.py)
     Modern/Api/     SDK-style ASP.NET Core API on net8.0 (a Startup class, IIS hosting, no health endpoint) with a
                     Dockerfile that runs as root on port 80 and chowns to a fixed user, and the PackageReferences the
@@ -255,6 +256,7 @@ JOB_FILES = {
   <system.serviceModel>
     <client>
       <endpoint name="Stock" address="net.tcp://stock.client-a.example:8090/stock" binding="netTcpBinding" contract="IStock" />
+      <endpoint name="Ledger" address="net.pipe://localhost/ledger" binding="netNamedPipeBinding" contract="ILedger" />
     </client>
   </system.serviceModel>
 </configuration>
@@ -465,12 +467,22 @@ def _from(fixture_files: dict, folders: tuple[str, ...]) -> dict:
     return {path: body for path, body in fixture_files.items() if path.split("/", 1)[0] in folders}
 
 
+# Orders' service also listens on a named pipe (wcf-non-http-service-binding); the guidance fixture itself is unchanged.
+_ORDERS_HTTP_ENDPOINT = '<endpoint address="" binding="basicHttpBinding" contract="Orders.IOrderService" />'
+ORDERS_WEB_CONFIG = guidance.FILES["Orders/Web.config"].replace(
+    _ORDERS_HTTP_ENDPOINT,
+    _ORDERS_HTTP_ENDPOINT + '\n        <endpoint address="net.pipe://localhost/orders" binding="netNamedPipeBinding" '
+                            'contract="Orders.IOrderService" />')
+assert ORDERS_WEB_CONFIG != guidance.FILES["Orders/Web.config"], "Orders/Web.config: its HTTP endpoint moved"
+
+
 def files(tag: str) -> dict[str, str]:
     """Every file of the repository, for the run's tag (the client feed's URL)."""
     out = {
         **CORE_FILES, **JOB_FILES, **DESKTOP_FILES, **SHOP_FILES, **MODERN_FILES,
         **_from(framework_only.FILES, ("Data", "WebKit", "Identity", "Flow")),
         **_from(guidance.FILES, ("Etl", "Orders", "Legacy", "Web", "lib", "packages")),
+        "Orders/Web.config": ORDERS_WEB_CONFIG,
         "NuGet.config": '<?xml version="1.0" encoding="utf-8"?>\n<configuration>\n  <packageSources>\n    <clear />\n'
                         f'    <add key="client-a" value="{FEED.format(tag=tag)}" />\n  </packageSources>\n</configuration>\n',
     }
@@ -513,6 +525,7 @@ EXPECTED: dict[str, set[tuple[str, str | None]]] = {
     "packages-config": {("Core/Core.csproj", None)},
     "console-batch-job": {("Nightly/Nightly.csproj", None)},
     "wcf-nettcp-client": {("Nightly/Nightly.csproj", None)},
+    "wcf-non-http-client-binding": {("Nightly/Nightly.csproj", None)},
     "interactive-console-tool": {("Prompt/Prompt.csproj", None)},
     "windows-service": {("Poller/Poller.csproj", None)},
     "winforms-desktop": {("Desk/Desk.csproj", None)},
@@ -521,6 +534,7 @@ EXPECTED: dict[str, set[tuple[str, str | None]]] = {
     "fx-aspnet-mvc": {("Web/Web.csproj", None)},
     "wcf-service": {("Orders/Orders.csproj", None)},
     "wcf-service-host": {("Orders/Orders.csproj", None)},
+    "wcf-non-http-service-binding": {("Orders/Orders.csproj", None)},
     "asmx-service": {("Legacy/Legacy.csproj", None)},
     "windows-build-pipeline": {("Legacy/Legacy.csproj", None), ("Modern/Worker/Worker.csproj", None)},
     "ssis-package": {("Etl/Etl.dtproj", None)},

@@ -19,7 +19,7 @@ function call(mechanism: string, via: string[], line: number, operation = 'Op'):
   }
 }
 
-function row(calls: BackendCall[], unresolved: EntryPointBackendRow['unresolved'] = []): EntryPointBackendRow {
+function row(calls: BackendCall[], unresolved: EntryPointBackendRow['unresolved'] = [], flow: string[][] = []): EntryPointBackendRow {
   return {
     number: 1,
     entry_point_id: 'ep',
@@ -30,6 +30,8 @@ function row(calls: BackendCall[], unresolved: EntryPointBackendRow['unresolved'
     status: 'yes',
     calls,
     unresolved,
+    flow: flow.map((via) => ({ via, depth: via.length - 1 })),
+    flow_truncated: false,
   }
 }
 
@@ -41,6 +43,28 @@ describe('buildFlow', () => {
     const flow = buildFlow(row([]))
     expect(methods(flow)).toEqual(['AccountController.Post'])
     expect(flow.edges).toEqual([])
+  })
+
+  it('draws the methods walked even when none reaches a backend call: A -> B -> C', () => {
+    const flow = buildFlow(row([], [], [['Post', 'AccountService.Open'], ['Post', 'AccountService.Open', 'AccountRepo.Load']]))
+    expect(methods(flow)).toEqual(['AccountController.Post', 'AccountService.Open', 'AccountRepo.Load'])
+    expect(flow.nodes.some((n) => n.kind === 'backend')).toBe(false)
+    expect(flow.edges.map((e) => [e.from, e.to])).toEqual([
+      [ROOT_ID, `${ROOT_ID}/AccountService.Open`],
+      [`${ROOT_ID}/AccountService.Open`, `${ROOT_ID}/AccountService.Open/AccountRepo.Load`],
+    ])
+  })
+
+  it('shows a walked method that reaches no call beside the path that does, without repeating shared methods', () => {
+    const flow = buildFlow(
+      row(
+        [call('database', ['Post', 'AccountService.Open', 'AccountRepo.Save'], 40)],
+        [],
+        [['Post', 'AccountService.Open'], ['Post', 'Logger.Write'], ['Post', 'AccountService.Open', 'AccountRepo.Save']],
+      ),
+    )
+    expect(methods(flow)).toEqual(['AccountController.Post', 'AccountService.Open', 'AccountRepo.Save', 'Logger.Write'])
+    expect(flow.nodes.filter((n) => n.kind === 'backend')).toHaveLength(1)
   })
 
   it('follows a chain across classes and hangs the backend call on the last method', () => {

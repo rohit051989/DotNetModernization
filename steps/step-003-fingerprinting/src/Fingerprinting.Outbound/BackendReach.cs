@@ -29,6 +29,9 @@ public static partial class BackendReach
 {
     public const int MaxDepth = 8;
 
+    /// <summary>The most methods recorded in one operation's walked tree (the UI draws at most as many).</summary>
+    public const int MaxFlowEdges = 40;
+
     public const string Yes = "yes";
     public const string No = "no";
     public const string Unresolved = "unresolved";
@@ -145,6 +148,8 @@ public static partial class BackendReach
         var calls = new Dictionary<(string, string, int), BackendCall>();
         var unfollowed = new Dictionary<(string, string, int), UnfollowedPath>();
         var visited = new HashSet<MethodDeclarationSyntax>();
+        var flow = new List<FlowEdge>();
+        var flowTruncated = false;
         var queue = new Queue<Step>();
         queue.Enqueue(new Step(handler, entryPoint.HandlerType, 0, [handler.Identifier.Text], [], false, false));
 
@@ -154,6 +159,20 @@ public static partial class BackendReach
             if (!visited.Add(step.Method))
             {
                 continue;
+            }
+
+            // The walked method tree (shortest path to each method), whether or not it reaches a call site. The
+            // handler itself is the root and is not an edge.
+            if (step.Depth > 0)
+            {
+                if (flow.Count < MaxFlowEdges)
+                {
+                    flow.Add(new FlowEdge { Via = step.Via, Depth = step.Depth });
+                }
+                else
+                {
+                    flowTruncated = true;
+                }
             }
 
             var file = index.Files[step.Method.SyntaxTree];
@@ -233,6 +252,8 @@ public static partial class BackendReach
             Status = orderedCalls.Count > 0 ? Yes : orderedUnfollowed.Count > 0 ? Unresolved : No,
             Calls = orderedCalls,
             Unresolved = orderedUnfollowed,
+            Flow = flow,
+            FlowTruncated = flowTruncated,
         };
     }
 

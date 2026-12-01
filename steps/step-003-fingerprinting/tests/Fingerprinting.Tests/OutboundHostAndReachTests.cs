@@ -297,6 +297,29 @@ public class OutboundHostAndReachTests
     }
 
     [Fact]
+    public void The_methods_walked_are_recorded_even_when_none_reaches_a_backend_call()
+    {
+        var reach = Run().Single(p => p.ProjectPath == Library).EntryPointBackend.ToDictionary(e => e.EntryPointId);
+
+        // No backend call is reached, yet the handler calls a method of another class: A -> B.
+        Assert.Equal(BackendReach.No, reach["ep-history"].Status);
+        var edge = Assert.Single(reach["ep-history"].Flow);
+        Assert.Equal(["GetTransferHistory", "TransferQueue.GetTransferHistory"], edge.Via);
+        Assert.Equal(1, edge.Depth);
+        Assert.False(reach["ep-history"].FlowTruncated);
+    }
+
+    [Fact]
+    public void The_flow_holds_the_path_to_each_backend_call_and_the_handler_is_its_root_not_an_edge()
+    {
+        var reach = Run(transferQueue: TransferQueueWithDatabase).Single(p => p.ProjectPath == Library).EntryPointBackend.ToDictionary(e => e.EntryPointId);
+        var history = Assert.Single(reach["ep-history"].Calls);
+        Assert.Contains(reach["ep-history"].Flow, f => f.Via.SequenceEqual(history.Via));
+        Assert.All(reach["ep-process"].Flow, f => Assert.True(f.Depth >= 1 && f.Via.Count == f.Depth + 1));
+        Assert.Contains(reach["ep-process"].Flow, f => f.Via.SequenceEqual(new[] { "ProcessTransferQueue", "Send" }));
+    }
+
+    [Fact]
     public void A_call_on_an_abstract_type_is_followed_into_the_class_deriving_from_it()
     {
         const string queue = """

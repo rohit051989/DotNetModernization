@@ -32,6 +32,7 @@ items:
   msmq-usage: 2
   event-log-usage: 2
   wcf-nettcp-client: 2
+  wcf-non-http-client-binding: 2
   windows-only-assembly-reference: 2
   linq-to-sql-usage: 2
   system-web-in-library: 2
@@ -56,6 +57,7 @@ items:
   fx-aspnet-mvc: 4
   wcf-service: 4
   wcf-service-host: 4
+  wcf-non-http-service-binding: 4
   wcf-iis-servicemodel: 4
   asmx-service: 4
   winforms-desktop: 4

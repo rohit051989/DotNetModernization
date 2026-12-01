@@ -137,11 +137,11 @@ public sealed class DependencyAssessmentTests : IDisposable
         SharedFrameworks.Load(Path.Combine(AppContext.BaseDirectory, "schemas", "shared-frameworks-1.0.0.json"));
 
     private async Task<DependencyAssessmentArtifact> RunProjects(IReadOnlyList<(string Path, IReadOnlyList<InputPackage> Packages)> projects, ILookupCache? cache = null, string? currentFramework = "net8.0",
-        string? projectSdk = null)
+        string? projectSdk = null, bool comparePublicFeed = true)
     {
         var lookup = new PackageLookup(cache ?? new MemoryLookupCache(), Path.Combine(_root, "packages"), TimeSpan.FromHours(24), forceRefresh: false,
             DateTimeOffset.Parse("2026-10-02T00:00:00Z"));
-        var pipeline = new DependencyPipeline(lookup, new DependencyOptions("net10.0", ComparePublicFeed: true, PublicFeedSource: _publicFeed, SharedFrameworks: Shared));
+        var pipeline = new DependencyPipeline(lookup, new DependencyOptions("net10.0", ComparePublicFeed: comparePublicFeed, PublicFeedSource: _publicFeed, SharedFrameworks: Shared));
         var input = new DependencyInput(RepositoryId, "fixture", "application-fingerprint",
             projects.Select(p => new DependencyInputProject(p.Path, Guid.Empty, null, currentFramework, p.Packages, projectSdk)).ToList(), []);
         return await pipeline.RunAsync(input, _repo, CancellationToken.None);
@@ -193,6 +193,98 @@ public sealed class DependencyAssessmentTests : IDisposable
         var json = Package(await Run([new InputPackage("Acme.Json", "1.0.0", "packagereference")]), "Acme.Json");
         Assert.Equal((FeedSources.NuGetOrgFallback, "nuget.org", Outcomes.Current), (json.FeedSource, json.FeedName, json.Outcome));
         Assert.Null(json.NotInClientFeed);
+    }
+
+    // ---------- 1.12.0: nuget.org answers a package no private feed holds ----------
+
+    [Fact]
+    public async Task A_package_on_no_private_feed_but_on_nuget_org_is_answered_by_nuget_org_even_with_clear()
+    {
+        // ClientFeedConfig has <clear/>: the fallback applies all the same. The private feed holds another package.
+        ClientFeedConfig();
+        Package(_clientFeed, "Acme.Other", "1.0.0", "net8.0", JsonV1);
+        Package(_publicFeed, "Acme.Json", "1.0.0", "net8.0", JsonV1);
+        Package(_publicFeed, "Acme.Json", "1.1.0", "net8.0", JsonV11);
+        Project("""    <PackageReference Include="Acme.Json" Version="1.0.0" />""", "class P { }");
+
+        var artifact = await Run([new InputPackage("Acme.Json", "1.0.0", "packagereference")]);
+        var json = Package(artifact, "Acme.Json");
+
+        Assert.Equal((FeedSources.NuGetOrgFallback, "nuget.org", "1.1.0"), (json.FeedSource, json.FeedName, json.RecommendedVersion));
+        Assert.NotEqual(Outcomes.Unknown, json.Outcome);
+        Assert.Null(json.UnknownCause);
+        Assert.Null(json.NotInClientFeed);
+        Assert.Contains("not on artifactory; answered by nuget.org", json.ListingNote);
+        ArtifactSchemas.Validate(artifact);
+    }
+
+    [Fact]
+    public async Task The_label_is_that_of_the_feed_that_answered_a_declared_nuget_org_is_public_a_private_feed_is_client_feed()
+    {
+        // The configuration declares nuget.org beside the private feed, so both are authorities. nuget.org's answer is
+        // served from the cache (no network); the package it holds is not on the private feed, and vice versa.
+        ClientFeedConfig("""<add key="nuget.org" value="https://api.nuget.org/v3/index.json" />""");
+        Package(_clientFeed, "Acme.Private", "1.0.0", "net8.0", JsonV1);
+        Project("""
+                <PackageReference Include="Acme.Public" Version="1.0.0" />
+                <PackageReference Include="Acme.Private" Version="1.0.0" />
+            """, "class P { }");
+        var cache = new MemoryLookupCache();
+        cache.Put(new CacheEntry
+        {
+            FeedUrl = "https://api.nuget.org/v3/index.json", PackageId = "acme.public", FetchedAt = DateTimeOffset.Parse("2026-10-01T23:00:00Z"),
+            Rule = PackageLookup.AnswerRule,
+            Versions = [new CachedVersion { Version = "1.0.0", DependencyFrameworks = ["net8.0"], Kind = PackageKinds.Build, Dependencies = [] }],
+        });
+
+        var artifact = await Run([new InputPackage("Acme.Public", "1.0.0", "packagereference"), new InputPackage("Acme.Private", "1.0.0", "packagereference")], cache);
+
+        var onNuGetOrg = Package(artifact, "Acme.Public");
+        Assert.Equal((FeedSources.NuGetOrgFallback, "nuget.org"), (onNuGetOrg.FeedSource, onNuGetOrg.FeedName));
+        var onPrivate = Package(artifact, "Acme.Private");
+        Assert.Equal((FeedSources.ClientFeed, "artifactory"), (onPrivate.FeedSource, onPrivate.FeedName));
+        ArtifactSchemas.Validate(artifact);
+    }
+
+    [Fact]
+    public async Task A_package_a_private_feed_holds_is_answered_by_it_not_by_nuget_org()
+    {
+        ClientFeedConfig();
+        Package(_clientFeed, "Acme.Json", "1.0.0", "net8.0", JsonV1);
+        Package(_publicFeed, "Acme.Json", "1.0.0", "net8.0", JsonV1);
+        Project("""    <PackageReference Include="Acme.Json" Version="1.0.0" />""", "class P { }");
+
+        var json = Package(await Run([new InputPackage("Acme.Json", "1.0.0", "packagereference")]), "Acme.Json");
+
+        Assert.Equal((FeedSources.ClientFeed, "artifactory"), (json.FeedSource, json.FeedName));
+        Assert.Null(json.ListingNote);
+    }
+
+    [Fact]
+    public async Task A_package_on_neither_a_private_feed_nor_nuget_org_is_still_unknown_not_on_feed()
+    {
+        ClientFeedConfig();
+        Package(_clientFeed, "Acme.Other", "1.0.0", "net8.0", JsonV1);
+        Project("""    <PackageReference Include="Acme.Json" Version="1.0.0" />""", "class P { }");
+
+        var artifact = await Run([new InputPackage("Acme.Json", "1.0.0", "packagereference")]);
+        var json = Package(artifact, "Acme.Json");
+
+        Assert.Equal((Outcomes.Unknown, UnknownCauses.NotOnFeed, FeedSources.ClientFeed), (json.Outcome, json.UnknownCause, json.FeedSource));
+        ArtifactSchemas.Validate(artifact);
+    }
+
+    [Fact]
+    public async Task Without_the_public_comparison_a_package_on_no_private_feed_gets_no_fallback()
+    {
+        ClientFeedConfig();
+        Package(_publicFeed, "Acme.Json", "1.0.0", "net8.0", JsonV1);
+        Project("""    <PackageReference Include="Acme.Json" Version="1.0.0" />""", "class P { }");
+
+        var artifact = await RunProjects([("src/App/App.csproj", [new InputPackage("Acme.Json", "1.0.0", "packagereference")])], comparePublicFeed: false);
+        var json = Package(artifact, "Acme.Json");
+
+        Assert.Equal((Outcomes.Unknown, UnknownCauses.NotOnFeed), (json.Outcome, json.UnknownCause));
     }
 
     [Fact]
@@ -249,6 +341,8 @@ public sealed class DependencyAssessmentTests : IDisposable
         Assert.Equal(Outcomes.Unknown, json.Outcome);
         Assert.Contains("locked", json.OutcomeReason);
         Assert.Null(json.RecommendedVersion);
+        // 1.12.0: nuget.org holds it, but a private feed that failed is not "not found": no fallback.
+        Assert.Equal(FeedSources.ClientFeed, json.FeedSource);
 
         var text = DeterministicJson.Serialize(artifact);
         Assert.DoesNotContain("ExampleFeedPw", text);

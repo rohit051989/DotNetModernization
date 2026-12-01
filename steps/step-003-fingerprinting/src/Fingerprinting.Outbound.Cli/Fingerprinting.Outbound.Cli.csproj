@@ -22,8 +22,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="..\..\schemas\outbound-invocation-inventory-1.5.0.schema.json">
-      <Link>schemas\outbound-invocation-inventory-1.5.0.schema.json</Link>
+    <Content Include="..\..\schemas\outbound-invocation-inventory-1.6.0.schema.json">
+      <Link>schemas\outbound-invocation-inventory-1.6.0.schema.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <Content Include="..\..\schemas\wcf-client-support-1.1.0.json">

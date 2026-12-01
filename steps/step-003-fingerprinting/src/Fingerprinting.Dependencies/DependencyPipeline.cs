@@ -56,8 +56,11 @@ public sealed class DependencyPipeline(PackageLookup lookup, DependencyOptions o
     /// <c>not_on_feed</c> reason suggests the Artifactory tab only when the engagement lists no artifactory or a
     /// consulted feed failed. 1.11.0: a version whose dependencies have no framework groups is judged by its lib/ref
     /// folders (<see cref="PackageLookup.FrameworksAsync"/>): one built only for .NET Framework has no compatible
-    /// version for a .NET (5+) target. Artifact unchanged.</summary>
-    public const string ScannerVersion = "1.11.0";
+    /// version for a .NET (5+) target. Artifact unchanged. 1.12.0: a package on none of the private feeds, which every
+    /// one answered, and on nuget.org is answered by nuget.org (<c>nuget_org_fallback</c>), with a <c>listingNote</c> naming
+    /// the feeds tried. <c>feedSource</c> is that of the feed that answered: a declared nuget.org beside a private feed is
+    /// <c>nuget_org_fallback</c>, not <c>client_feed</c>. Artifact unchanged.</summary>
+    public const string ScannerVersion = "1.12.0";
 
     /// <summary>1.10.0: a feed that reports at least this share of the versions it answered as unlisted, over at least
     /// <see cref="MostlyUnlistedMinimum"/> versions, is said to report nearly everything unlisted (summary.feedListing).
@@ -446,6 +449,19 @@ public sealed class DependencyPipeline(PackageLookup lookup, DependencyOptions o
             return (onlyUnlisted, Signals(declaration, onlyUnlisted, null));
         }
 
+        // 1.12.0: no private feed holds the package, every one answered, and nuget.org does: nuget.org answers, as it does
+        // when no private feed is declared. A package a private feed holds (only prereleases, say) is not this case, and
+        // a private feed that failed returned above: its silence is never a reason to ask nuget.org.
+        if (ordered.Count == 0 && candidates.Count == 0 && feeds is { UsingClientFeeds: true, Public: { } nugetOrg }
+            && publicCandidates.Any(c => allowPrerelease || !c.Version.IsPrerelease))
+        {
+            var fallbackFeeds = new FeedSet(feeds.All, [nugetOrg], UsingClientFeeds: false, Public: null);
+            var (answered, answeredSignals) = await AssessPackageAsync(repositoryId, project, declaration, fallbackFeeds, currentFramework, sharedFrameworks, loadSource, ct);
+            var tried = string.Join(", ", feeds.Authorities.Select(f => f.Name));
+            var fallbackNote = $"not on {tried}; answered by nuget.org";
+            return (answered with { ListingNote = answered.ListingNote is null ? fallbackNote : $"{fallbackNote}; {answered.ListingNote}" }, answeredSignals);
+        }
+
         if (ordered.Count == 0)
         {
             var gap = await PublicGapAsync(publicCandidates, allowPrerelease, null, feeds, ct);
@@ -519,7 +535,7 @@ public sealed class DependencyPipeline(PackageLookup lookup, DependencyOptions o
         {
             Recommended = recommended?.Version.ToNormalizedString(),
             Latest = latest!.Version.ToNormalizedString(),
-            FeedSource = SourceOf(feeds),
+            FeedSource = SourceOf(answering.Feed),
             FeedName = answering.Feed.Name,
             FeedUrl = answering.Feed.Url,
         };
@@ -706,6 +722,11 @@ public sealed class DependencyPipeline(PackageLookup lookup, DependencyOptions o
     }
 
     private static string SourceOf(FeedSet feeds) => feeds.UsingClientFeeds ? FeedSources.ClientFeed : FeedSources.NuGetOrgFallback;
+
+    /// <summary>1.12.0: the label of the feed that answered, by what it is: a nuget.org the configuration declares beside a
+    /// private feed is public, however many private feeds there are. (Before, any private feed made every answer
+    /// <c>client_feed</c>.)</summary>
+    private static string SourceOf(Feed answering) => answering.Role == Feed.RoleNuGetOrg ? FeedSources.NuGetOrgFallback : FeedSources.ClientFeed;
 
     /// <summary>Walks versions newest first until one supports the target.</summary>
     private async Task<(Candidate? Compatible, int Examined)> NewestCompatibleAsync(IReadOnlyList<Candidate> ordered, CancellationToken ct)

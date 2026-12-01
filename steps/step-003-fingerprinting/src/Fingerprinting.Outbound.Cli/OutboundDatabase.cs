@@ -98,8 +98,8 @@ public sealed class OutboundDatabase(string connectionString)
             {
                 await using var insert = new NpgsqlCommand(
                     """
-                    INSERT INTO entry_point_backend (entry_point_id, repository_id, project_id, status, calls, unresolved, step_execution_id)
-                    VALUES (@id, @rid, @pid, @status, @calls, @unresolved, @sid)
+                    INSERT INTO entry_point_backend (entry_point_id, repository_id, project_id, status, calls, unresolved, flow, flow_truncated, step_execution_id)
+                    VALUES (@id, @rid, @pid, @status, @calls, @unresolved, @flow, @flowTruncated, @sid)
                     """,
                     connection, transaction);
                 insert.Parameters.AddWithValue("id", reach.EntryPointId);
@@ -108,6 +108,8 @@ public sealed class OutboundDatabase(string connectionString)
                 insert.Parameters.AddWithValue("status", reach.Status);
                 insert.Parameters.Add(new NpgsqlParameter("calls", NpgsqlDbType.Jsonb) { Value = Json(reach.Calls) });
                 insert.Parameters.Add(new NpgsqlParameter("unresolved", NpgsqlDbType.Jsonb) { Value = Json(reach.Unresolved) });
+                insert.Parameters.Add(new NpgsqlParameter("flow", NpgsqlDbType.Jsonb) { Value = Json(reach.Flow) });
+                insert.Parameters.AddWithValue("flowTruncated", reach.FlowTruncated);
                 insert.Parameters.AddWithValue("sid", (object?)stepExecutionId ?? DBNull.Value);
                 await insert.ExecuteNonQueryAsync(cancellationToken);
             }
