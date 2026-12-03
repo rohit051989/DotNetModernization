@@ -225,6 +225,27 @@ class DescopedRepository(unittest.TestCase):
 
     # ---- issue 3: scope
 
+    def test_review_finding_a_test_file_of_a_project_left_out_is_never_a_file_a_work_item_changes(self):
+        """Review finding (2026-12-03): the impact of an in-scope project's change named a unit test file of a project
+        left out of the scope; the model dropped impact rows only by the change's own project."""
+        resolution = (self.db.query(models.ItemResolution).filter_by(item_id="datetime-now-usage", is_default=True).one().id)
+        self.db.add(models.ImpactSummary(repository_id=self.repo.id, engagement_id=TEST_ENGAGEMENT_ID,
+                                         item_id="datetime-now-usage", project_id=self.projects[JOBS].id, project_path=JOBS,
+                                         resolution_id=resolution, roles=["default"], effective=True, counts={}, changed=2,
+                                         created=0, to_review=0, confirmed=1, possible=1, rules_source="default"))
+        for file, certainty in (("Jobs/Clock.cs", "confirmed"), ("Archive/ClockTests.cs", "possible")):
+            self.db.add(models.WorkItemImpact(repository_id=self.repo.id, engagement_id=TEST_ENGAGEMENT_ID,
+                                              item_id="datetime-now-usage", project_id=self.projects[JOBS].id,
+                                              project_path=JOBS, resolution_id=resolution, file_repository_id=self.repo.id,
+                                              file_path=file, action="update", certainty=certainty, source="structural"))
+        self.db.commit()
+        model = self.model()
+        clock = next(i for i in model["items"] if i["id"] == "datetime-now-usage")
+        self.assertEqual([e["file"] for e in clock["impact"]], ["Jobs/Clock.cs"])
+        for engine, files in self.both(model).items():
+            work_item = next(t for p, t in files.items() if render.skill_name(resolution) in p)
+            self.assertNotIn("Archive/ClockTests.cs", work_item, engine)
+
     def test_issue_3_outbound_and_soap_sections_list_only_in_scope_configuration(self):
         model = self.model()
         self.assertEqual([o["host"] for o in model["outbound"]], ["jobs-db.client-a.example"])

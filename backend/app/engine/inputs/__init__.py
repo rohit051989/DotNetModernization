@@ -140,10 +140,13 @@ def without_applied(model: dict, applied: list[dict]) -> dict:
     return {**model, "items": items, "packages": packages, "deltas": deltas}
 
 
-def model_for(db, engagement_id: str, slug: str, applied: list[dict] | None = None, reorders: list[dict] | None = None):
-    """(the collected model, less what was `applied`, with the review's proposed `reorders` (app.engine.inputs.reorder);
-    the repository)."""
+def model_for(db, engagement_id: str, slug: str, applied: list[dict] | None = None, reorders: list[dict] | None = None,
+              amendments: list[dict] | None = None):
+    """(the collected model, less what was `applied`, with the review's proposed `reorders` (app.engine.inputs.reorder)
+    and its checked `amendments` (app.engine.inputs.amend: the accepted ones applied, every one recorded); the
+    repository)."""
     from app import models
+    from app.engine.inputs import amend
     from app.engine.inputs.collect import collect
 
     repository = (db.query(models.Repository).filter_by(engagement_id=engagement_id, slug=slug)
@@ -152,6 +155,8 @@ def model_for(db, engagement_id: str, slug: str, applied: list[dict] | None = No
     model = without_applied(model, applied) if applied else model
     if reorders:
         model["reorders"] = reorders
+    if amendments:
+        model = amend.apply(model, amendments, amend.catalog_lookup(db, engagement_id))
     return model, repository
 
 
@@ -186,12 +191,14 @@ def build_both(model: dict, repository_root: Path | None, warnings: list | None 
 
 
 def generate_both(db, engagement_id: str, slug: str, out: Path, applied: list[dict] | None = None,
-                  warnings: list | None = None, unguided: list | None = None, reorders: list[dict] | None = None
-                  ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+                  warnings: list | None = None, unguided: list | None = None, reorders: list[dict] | None = None,
+                  amendments: list[dict] | None = None) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
     """Writes both engines' inputs into `out`, from one model (build_both). `unguided`, when given, receives what has
     no engine-facing guidance (render.without_guidance), the same for both engines. `reorders`: the review's proposed
-    moves, applied where the order's rules allow and recorded in the decision sheet."""
-    model, repository = model_for(db, engagement_id, slug, applied, reorders)
+    moves, applied where the order's rules allow and recorded in the decision sheet. `amendments`: the review's checked
+    amendments (app.engine.inputs.amend), the accepted ones applied and every one recorded in the decision sheet."""
+    model, repository = (model_for(db, engagement_id, slug, applied, reorders, amendments) if amendments
+                         else model_for(db, engagement_id, slug, applied, reorders))
     files, missing = build_both(model, Path(repository.local_path), warnings)
     if unguided is not None:
         unguided.extend(rendering.without_guidance(model))

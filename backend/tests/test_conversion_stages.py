@@ -24,7 +24,8 @@ from unittest import mock
 from app.conversion import gitops
 from app.engine import convert, engines, external, paths, siblings, stages
 from app.engine import inputs as engine_inputs
-from app.engine.inputs import claude, reorder, render
+from app.engine.inputs import amend, claude, reorder, render
+from tests import test_review_amendments as amended_model
 from tests.fixtures import stand_in_skill as stand_in
 from tests.tiers import slow
 
@@ -278,7 +279,9 @@ class StagesOnAPreparedConversion(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name).resolve()
         self.root = self.tmp / "App"
-        for path in model()["files"]:
+        (self.root / "src" / "App").mkdir(parents=True)
+        (self.root / "src" / "App" / "Web.config").write_text(amended_model.WEB_CONFIG, encoding="utf-8")
+        for path in sorted(set(model()["files"]) | set(amended_model.model()["files"])):
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             (self.root / path).write_text("// made up\n" if path.endswith(".cs") else "<Project />\n"
                                           if path.endswith("proj") else "{}\n", encoding="utf-8")
@@ -305,11 +308,14 @@ class StagesOnAPreparedConversion(unittest.TestCase):
                                  for r in convert.records(TEST_ENGAGEMENT_ID, self.repo.slug)])
         self.addCleanup(lambda: shutil.rmtree(self.home, ignore_errors=True))
         self.settings = Settings(enabled=False)
+        self.model = model
 
-        def model_for(db, engagement_id, slug, applied=None, reorders=None):
-            m = model()
+        def model_for(db, engagement_id, slug, applied=None, reorders=None, amendments=None):
+            m = self.model()
             if reorders:
                 m["reorders"] = reorders
+            if amendments:
+                m = amend.apply(m, amendments, amended_model.lookup)
             return m, self.repo
 
         def planned(db, engagement_id, slug, base, branch, worktree, scope=None):
@@ -325,6 +331,7 @@ class StagesOnAPreparedConversion(unittest.TestCase):
                                 "left_for_agent": lambda *a: {}, "generate": lambda *a, **k: {}}),
                      (siblings, {"detect": lambda root: []}),
                      (engine_inputs, {"model_for": model_for}),
+                     (amend, {"catalog_lookup": lambda db, engagement_id: amended_model.lookup}),
                      (external, {"current": lambda db=None: external.configuration(self.settings)}))
         for target, kwargs in stand_ins:
             for attr, stand_in_ in kwargs.items():
@@ -518,8 +525,9 @@ class StagesOnAPreparedConversion(unittest.TestCase):
         refused = self.check()[stages.EXTERNAL]
         self.assertEqual(refused["status"], "refused")
         self.assertIn("secret check", refused["reason"])
-        # Fixed: kept on the branch, by the platform, and recorded.
+        # Fixed: kept in the worktree, never committed, and recorded.
         shutil.rmtree(wt / external.OUTPUT_DIR)
+        head = self.record()["head"]
         stand_in.write_external(wt, {"project-notes.md": "src/App references src/Lib; the library's project format "
                                                          "changes first.\n"})
         kept = self.check()[stages.EXTERNAL]
@@ -528,8 +536,12 @@ class StagesOnAPreparedConversion(unittest.TestCase):
         self.assertEqual(set(kept["result"]["promptChecksums"]), {"preparation", "conversion"})
         self.assertTrue(all(kept["result"]["promptChecksums"].values()))
         self.assertTrue(kept["result"]["at"])
-        self.assertEqual(_git(wt, "log", "-1", "--format=%s"), external.COMMIT_MESSAGE)
-        self.assertIn(f"{external.OUTPUT_DIR}/project-notes.md", _git(wt, "ls-files"))
+        self.assertEqual(_git(wt, "rev-parse", "HEAD"), head)                       # nothing committed
+        self.assertNotIn(external.OUTPUT_DIR, _git(wt, "ls-files"))
+        self.assertEqual(_git(wt, "status", "--porcelain"), "")                     # nor staged: git ignores it
+        self.assertTrue((wt / external.OUTPUT_DIR / "project-notes.md").is_file())
+        self.assertEqual([f["path"] for f in self.record()["externalOutput"]], [external.DONE_FILE,
+                                                                                 f"{external.OUTPUT_DIR}/project-notes.md"])
         self.assertEqual(convert.status(self.record())["state"], "prepared")
         # The conversion is current: the external tool's section is there, and Verify offers it.
         entry = self.tab()
@@ -538,6 +550,97 @@ class StagesOnAPreparedConversion(unittest.TestCase):
         self.assertEqual(convert.assistants()[external.ASSISTANT], stand_in.NAME)
         rec = convert.record_assistant(self.record(), external.ASSISTANT)
         self.assertEqual(convert.assistant_name(rec), stand_in.NAME)
+
+
+    # ---------------------------------------------------------------- the proof of 2026-12-03
+
+    def test_a_stand_in_review_with_valid_and_invalid_amendments(self):
+        """The valid amendments change both engines' inputs identically and are recorded; one touching an excluded
+        project is refused, and the rest still apply; each accepted one suggests a platform fix, on the tab and in the
+        export."""
+        from app.routers import conversion as routes
+
+        self.model = amended_model.model
+        wt = Path(self.prepare("new")["worktree"])
+        stand_in.mark_started(wt, stages.REVIEW)
+        excluded = {"kind": "add-work-item", "resolution": "applying-identity-provider-claims",
+                    "places": [{"file": amended_model.OLD_TEST_FILE, "line": 5}], **amended_model.AGREED}
+        stand_in.write_review(wt, [], [], amendments=[*amended_model.VALID, excluded])
+        review = self.check()[stages.REVIEW]
+        self.assertEqual(review["status"], "completed", review)
+        outcomes = review["result"]["amendments"]
+        self.assertEqual([o["outcome"] for o in outcomes], ["accepted"] * len(amended_model.VALID) + ["refused"])
+        self.assertEqual(outcomes[-1]["why"], f"`{amended_model.OLD_TEST_FILE}` is outside the conversion's scope")
+        self.assertEqual((review["result"]["amendmentsAccepted"], review["result"]["amendmentsRefused"]), (5, 1))
+        self.assertEqual(_git(wt, "log", "-1", "--format=%s"), stages.REVIEW_COMMIT)
+        self.assertEqual(convert.status(self.record())["state"], "prepared")
+        # Both engines, the same text: the correction, the work item added for an uncovered place, the record.
+        for name in ("applying-container-local-timezone", "applying-identity-provider-claims"):
+            copilot = (wt / paths.UPGRADE_SKILLS_DIR / f"{name}.md").read_text(encoding="utf-8")
+            claude_text = (wt / claude.skill_path(name)).read_text(encoding="utf-8")
+            self.assertEqual(claude.neutral(claude_text.split("\n---\n", 1)[1]).strip(),
+                             copilot.split("\n---\n", 1)[1].strip(), name)
+        self.assertIn("**From this conversion's review:**",
+                      (wt / paths.UPGRADE_SKILLS_DIR / "applying-container-local-timezone.md").read_text(encoding="utf-8"))
+        sheet = (wt / paths.PLATFORM_INPUTS_DIR / "decision-sheet.md").read_text(encoding="utf-8")
+        self.assertEqual(claude.neutral((wt / claude.INPUTS_DIR / "decision-sheet.md").read_text(encoding="utf-8")), sheet)
+        self.assertIn("Add `applying-identity-provider-claims` at `src/App/Group.cs:12`: accepted. Agreed with A Developer.",
+                      sheet)
+        self.assertIn(f"refused, `{amended_model.OLD_TEST_FILE}` is outside the conversion's scope", sheet)
+        # On the tab, and in the export an admin reads.
+        entry = self.tab()
+        self.assertEqual(len(entry.stages[0]["result"]["amendments"]), 6)
+        rows = [r for r in routes.export_review_amendments("json", self.db)["amendments"]
+                if r["repository"] == self.repo.name]
+        self.assertEqual(len(rows), 6)
+        self.assertEqual({r["fixKind"] for r in rows if r["outcome"] == "accepted"},
+                         {amend.FIX_GUIDANCE, amend.FIX_GENERATOR, amend.FIX_CATALOG})
+        csv_text = routes.export_review_amendments("csv", self.db).body.decode("utf-8")
+        self.assertIn("applying-container-local-timezone", csv_text)
+
+    def test_a_stand_in_external_output_refused_only_for_its_connection_string_then_redacted_and_kept(self):
+        from fastapi import HTTPException
+
+        self.enable_external()
+        wt = Path(self.prepare("new")["worktree"])
+        listed = self.check()
+        stages.skip(self.db, self.repo, 1, stages.REVIEW, "reviewed by hand", str(listed[stages.REVIEW]["version"]))
+        self.db.commit()
+        stand_in.mark_started(wt, stages.EXTERNAL)
+        stand_in.write_external(wt, amended_model.ExternalOutputSecrets.OUTPUT)
+        refused = self.check()[stages.EXTERNAL]
+        self.assertEqual(refused["status"], "refused")
+        self.assertEqual(refused["evidence"]["refusedBy"], stages.SECRET_CHECK)
+        self.assertTrue(refused["details"])
+        self.assertTrue(all("providerName" not in d and "Timeout" not in d for d in refused["details"]), refused["details"])
+        self.assertTrue(any("connection string" in d for d in refused["details"]))
+        with self.assertRaises(HTTPException):                                     # a stale copy: refused
+            stages.redact_external(self.db, self.repo, 1, str(refused["version"] + 3))
+        self.db.rollback()
+        kept = stages.redact_external(self.db, self.repo, 1, str(refused["version"]))
+        self.db.commit()
+        self.assertEqual(kept["status"], "completed", kept)
+        text = (wt / external.OUTPUT_DIR / "notes.md").read_text(encoding="utf-8")
+        self.assertIn("System.Data.SqlClient with a timeout of 120000", text)
+        self.assertIn("[not copied: src/App/Web.config, OrdersConnectionString@connectionString, line 4]", text)
+        self.assertNotIn("Sup3rS3cret", text)
+        self.assertEqual([(r["file"], r["line"], r["check"]) for r in kept["result"]["redacted"]],
+                         [(f"{external.OUTPUT_DIR}/notes.md", 2, "repository value")])
+        self.assertNotIn(external.OUTPUT_DIR, _git(wt, "ls-files"))                # kept, never committed
+        self.assertEqual(self.tab().current_stage, stages.CONVERSION)
+
+    def test_a_skipped_external_preparation_leaves_no_output(self):
+        self.enable_external()
+        wt = Path(self.prepare("new")["worktree"])
+        listed = self.check()
+        stages.skip(self.db, self.repo, 1, stages.REVIEW, "reviewed by hand", str(listed[stages.REVIEW]["version"]))
+        self.db.commit()
+        stand_in.write_external(wt, amended_model.ExternalOutputSecrets.OUTPUT)
+        refused = self.check()[stages.EXTERNAL]
+        self.assertEqual(refused["status"], "refused")
+        stages.skip(self.db, self.repo, 1, stages.EXTERNAL, "not this time", str(refused["version"]))
+        self.db.commit()
+        self.assertFalse((wt / external.OUTPUT_DIR).exists())
 
 
 if __name__ == "__main__":

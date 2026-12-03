@@ -41,7 +41,8 @@ edits inside them.
 
 **The addendum** (`assessment-addendum.md`), every section limited to in-scope files:
 
-- Changes required: each change, its approach, and its instruction (a work item) or "no instruction yet" (below).
+- Changes required: each change, its approach, and its instruction (a work item) or "no instruction yet" (below), or
+  "no work item: every place is left unchanged" (below, "A change with no place left").
 - Framework deltas and behavioural deltas on Linux, with where each is fixed.
 - Windows-only assumptions, deploy parameters and SOAP backends: only configuration files of in-scope projects. A file
   of an excluded project here is a gap.
@@ -111,15 +112,45 @@ own: leave it as it is, change nothing, and record it as left unchanged with the
 **The stages before the conversion.** The review skill, `reviewing-the-preparation`, is in both engines' inputs with
 the same text, beside the work items and never one of them (work items are the `applying-` skills). The folder
 `.conversion-stages/` at the worktree's root holds each stage's marker and output; its own `.gitignore` (`*`) keeps it out
-of git, so it never makes the conversion count as run. When a review's moves were applied, the platform rendered both
-engines' inputs again ("Reorder the conversion's work items as its review proposed (do not edit)") and the decision
-sheet's Ordering ends with "Changes to this order from the review": every move, accepted, or rejected with the fixed
-rule it would break (the project format first; a framework-only removal before its project's bridge or retarget;
-referenced projects first; the catalog's ordering rules). Each work item's Prerequisites follow the new order. When the
-external preparation ran, its output is committed by the platform under `.conversion-stages/external/output/` ("Add the
-external preparation's output for the conversion (do not edit)"), after passing the secret, self-containedness and scope
-checks. A move in the order that the Ordering does not record, a rejected move that was applied anyway, or a file the
-review or the external preparation changed outside its folder, is a gap.
+of git, so it never makes the conversion count as run, and nothing in it is ever staged or committed. When a review's
+moves or amendments were applied, the platform rendered both engines' inputs again ("Apply the review's moves and
+corrections to the conversion's work items (do not edit)"; before 2026-12-03, "Reorder the conversion's work items as its
+review proposed (do not edit)") and the decision sheet's Ordering ends with "Changes to this order from the review":
+every move, accepted, or rejected with the fixed rule it would break (the project format first; a framework-only removal
+before its project's bridge or retarget; referenced projects first; the catalog's ordering rules). Each work item's
+Prerequisites follow the new order. When the external preparation ran, its output is kept where it was written, under
+`.conversion-stages/external/output/`, never committed (a conversion prepared before 2026-12-03 may have it in a platform
+commit, "Add the external preparation's output for the conversion (do not edit)"), after passing the secret,
+self-containedness and scope checks. Only a real secret refuses it: a sensitive key with a value, a value shaped like a
+secret, or a secret value of the repository's configuration; an ordinary configuration value it copies (a provider
+name, a timeout) does not. An output refused for its secrets may have been kept with "Redact and keep": each secret
+replaced by `[not copied: <file>, <key>, line <n>]`, the output checked again, and the stage's record on the Conversion
+tab listing what was replaced. A skipped external preparation leaves no output. A move in the order that the Ordering
+does not record, a rejected move that was applied anyway, a file the review or the external preparation changed outside
+its folder, a secret value in the kept output, or any of it on the branch's history from this preparation, is a gap.
+
+**Amendments from the review.** With the developer's agreement, the review may also correct this conversion's
+instructions: text added to a work item, a file taken out of a work item, a work item for places nothing covered (the
+approach must be the engagement's own for that change), or a move. Each one is checked on its own, and a refused one
+does not stop the rest: never a file of a project outside the scope, never against the ordering's fixed rules, and its
+text passes the secret and self-containedness checks. The accepted ones are applied to this conversion only, both
+engines from one model: a correction appears in its work item after the main guidance (and after any engagement note),
+under "**From this conversion's review:**", with a line saying the correction is followed where the two disagree; a
+file taken out is gone from the work item's Files and "Files this changes", and any of its places in that file is under
+"Leave unchanged"; a place added says "(added by this conversion's review)". The decision sheet has "Amendments from the
+review": each amendment, accepted or refused with the reason, the person who agreed it and the review's reason. The
+catalog is never changed by an amendment: each accepted one names the platform fix it suggests (the resolution's engine
+guidance, the generator, or the catalog's detection or ordering), on the Conversion tab and in the export of suggested
+fixes (`GET /api/review-amendments`, or `python -m app.engine.inputs.amend export`). An amendment in a work item that the
+decision sheet does not record, one recorded without who agreed it, or a refused one that was applied anyway, is a gap.
+
+**A change with no place left.** A change whose approach has an instruction but applies to none of its places (each
+place is left unchanged: a directory query for other users under the identity-claims approach, say) has no work item.
+The addendum's Changes table says "no work item: every place is left unchanged", naming the work item that would apply
+it, and lists the change below the table; the decision sheet's Unresolved section lists its places; preparation's
+`incomplete` warning names it. A decided change that vanishes without that, or a work item the addendum names as a
+change's instruction whose file does not exist in either engine's inputs, is a gap. Places it should change are added by
+a review amendment, or by the catalog's detection.
 
 **Engagement guidance.** An engagement can add to the master catalog without forking it. A note on a resolution
 appears in that work item's "What to do" after the master guidance, under "**For this engagement:**", with a line
@@ -142,7 +173,9 @@ executing project. The `.dtproj` is not in the addendum's table of in-scope proj
 `.dtproj` marked update, is a gap.
 
 **Files.** Each work item's "Files" lists the files of its own in-scope projects and the repository's own pipeline,
-build and deployment files, never a file of another project (in scope or not).
+build and deployment files, never a file of another project (in scope or not). Neither "Files", "Files this changes"
+nor "Tests that use this code" names a file of a project left out of the scope or not converted by this track, a unit
+test project's files included: a test file of an excluded test project listed to update is a gap.
 
 **APIs only .NET Framework has, in a class library.** LINQ to SQL (`System.Data.Linq`, a `DataContext`, `.dbml` files),
 System.Web in a library (`HttpContext`, an `IHttpModule`, `System.Web.Configuration`), Windows Identity Foundation
@@ -212,9 +245,11 @@ each work item was committed, verify. Each says to expect the design questions f
 refreshed, kept or failed, with `message` and `details`), and two warnings shown on the Conversion tab: `warnings`
 (secret values named by reference instead of quoted) and `incomplete` ("Inputs incomplete": each change that has no
 instruction yet, each default answer that would keep something that cannot work on the target, each decision a person
-must make first, and each choice that cannot work with another, such as EF Core in a library on the bridge). A failed preparation is also shown under the repository's header.
+must make first, each choice that cannot work with another, such as EF Core in a library on the bridge, and each change
+with an instruction that applies to none of its places). A failed preparation is also shown under the repository's header.
 Each stage before the conversion has its status on the Conversion tab (waiting, in progress, completed, refused with the
-reason, skipped with the reason); the review's findings are listed there, never applied.
+reason, skipped with the reason); the review's findings are listed there, never applied, and its amendments with their
+outcome, who agreed each, and the platform fix each accepted one suggests.
 
 ## What is absent by design, and not a gap
 

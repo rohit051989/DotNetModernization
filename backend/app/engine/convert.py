@@ -341,7 +341,8 @@ def rendering_incomplete(unguided: list[dict]) -> dict | None:
 
 def _commit_inputs(db, engagement_id: str, slug: str, worktree: Path, applied: list[dict],
                    unguided: list | None = None, reorders: list[dict] | None = None,
-                   message: str = INPUTS_COMMIT) -> tuple[list[dict], dict[str, dict[str, str]], dict[str, str]]:
+                   message: str = INPUTS_COMMIT, amendments: list[dict] | None = None
+                   ) -> tuple[list[dict], dict[str, dict[str, str]], dict[str, str]]:
     """Generates both engines' inputs from one model and commits them together, as the platform. Returns ([{file,
     references}]: each input that names a secret value by its file, key and line instead of quoting it
     (app.engine.inputs.secrets); {engine: its files}; {engine: why it has none}). `unguided` receives what has no
@@ -350,7 +351,8 @@ def _commit_inputs(db, engagement_id: str, slug: str, worktree: Path, applied: l
 
     warnings: list[dict] = []
     files, missing = generate_both(db, engagement_id, slug, worktree, applied=applied, warnings=warnings,
-                                   unguided=unguided, reorders=reorders)
+                                   unguided=unguided, reorders=reorders,
+                                   **({"amendments": amendments} if amendments else {}))
     # Exactly the files generated, both engines', even where the repository's own ignore rules would hide one (.claude/
     # often is); never a folder, so a person's untracked file beside them stays out of the platform's commit.
     gitops.platform_commit(worktree, message, vocabulary=selfcontained.vocabulary(db), force=True,
@@ -358,14 +360,17 @@ def _commit_inputs(db, engagement_id: str, slug: str, worktree: Path, applied: l
     return warnings, files, missing
 
 
-def render_again(db, repository, rec: dict, *, reorders: list[dict] | None, message: str) -> dict:
-    """Both engines' inputs rendered again from the one content model, with the review's proposed moves (the stages
-    before the conversion, app.engine.stages), and committed as the platform; the record and the runbook follow. Only
-    for a conversion not run yet: the caller checks. Returns the record."""
+def render_again(db, repository, rec: dict, *, reorders: list[dict] | None, message: str,
+                 amendments: list[dict] | None = None) -> dict:
+    """Both engines' inputs rendered again from the one content model, with the review's proposed moves and its checked
+    amendments (the stages before the conversion, app.engine.stages; app.engine.inputs.amend), and committed as the
+    platform; the record and the runbook follow. Only for a conversion not run yet: the caller checks. Returns the
+    record."""
     worktree = Path(rec["worktree"])
     unguided: list[dict] = []
     secret_references, written, missing = _commit_inputs(db, repository.engagement_id, repository.slug, worktree,
-                                                         rec.get("applied") or [], unguided, reorders, message)
+                                                         rec.get("applied") or [], unguided, reorders, message,
+                                                         amendments)
     hazards = ((rec.get("engines") or {}).get(engines.CLAUDE) or {}).get("hazards") or []
     rec = {**rec, "head": gitops.head(worktree), "secretReferences": secret_references,
            "engines": _engines_of(written, missing, hazards, worktree),
@@ -376,15 +381,14 @@ def render_again(db, repository, rec: dict, *, reorders: list[dict] | None, mess
 
 
 def keep_external_output(db, repository, rec: dict, files: list[str]) -> dict:
-    """The external preparation's output, once it passed the platform's checks (app.engine.stages), committed by the
-    platform on the branch for the conversion; the record and the runbook follow. Returns the record."""
-    from app.engine import external
-    from app.engine.inputs import selfcontained
+    """The external preparation's output, once it passed the platform's checks (app.engine.stages): kept where it is, in
+    the worktree's stage folder, which git ignores, for the conversion to read. Never staged or committed (2026-12-03):
+    the record names each file and its sha256, and the runbook follows. Returns the record."""
+    import hashlib
 
     worktree = Path(rec["worktree"])
-    gitops.platform_commit(worktree, external.COMMIT_MESSAGE, vocabulary=selfcontained.vocabulary(db), force=True,
-                           paths=files)
-    rec = {**rec, "head": gitops.head(worktree), "externalOutput": files}
+    kept = [{"path": f, "sha256": hashlib.sha256((worktree / f).read_bytes()).hexdigest()} for f in files]
+    rec = {**rec, "externalOutput": kept}
     _write_record(rec)
     Path(rec["runbook"]).write_text(render_runbook(rec), encoding="utf-8", newline="\n")
     return rec

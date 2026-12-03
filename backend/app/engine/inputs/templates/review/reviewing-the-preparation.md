@@ -1,8 +1,9 @@
 # Reviewing this prepared conversion
 
 You are reviewing a conversion that has been prepared but not run. Nothing in this repository is converted yet. Your
-job is to read what the conversion will be told and the code it will change, and to report two things in one file:
-moves that would put the work items in a better order, and findings, each with its evidence.
+job is to read what the conversion will be told and the code it will change, and to report three things in one file:
+moves that would put the work items in a better order, amendments that correct this conversion's instructions (each
+agreed with the developer first), and findings, each with its evidence.
 
 **You change nothing.** Do not edit, create, delete, stage or commit any file, other than the one output file below.
 Do not run the conversion, do not start any work item, and do not build, restore or test anything that writes into
@@ -14,9 +15,11 @@ follow now.
 1. Start only once `${marker}` exists (the developer's first step writes it). If it does not, say so and stop.
 2. Read everything listed under "Where to look", then the in-scope code each work item names.
 3. Write `${output}` (the format is at the end), and nothing else. Then tell the developer you are done, with the
-   number of moves and findings.
+   number of moves, amendments and findings.
 
-You may ask the developer questions while you work, when the code and the inputs do not settle something.
+You may ask the developer questions while you work, when the code and the inputs do not settle something. **Agree each
+amendment with the developer before you write it**: say what it changes and why, from the code, and write it only when
+they agree, with their name. One they decline is not written; record it as a finding if it still matters.
 
 ## Where to look
 
@@ -65,8 +68,20 @@ where your moves come in (below).
 **The stages before the conversion.** This skill is in both engines' inputs with the same text; it is not a work
 item. The folder `.conversion-stages/` at the root is ignored by git and holds the stages' markers and outputs, yours
 among them: it is not a finding. If an earlier review's moves were applied, the decision sheet's Ordering ends with
-"Changes to this order from the review", each move with its outcome; a later preparation's own output may be committed
-under `.conversion-stages/external/output/`. A move applied but not recorded there is a finding.
+"Changes to this order from the review", each move with its outcome; a later preparation's own output is kept, never
+committed, under `.conversion-stages/external/output/`. A move applied but not recorded there is a finding.
+
+**Amendments from the review.** If an earlier review's amendments were applied, the decision sheet has "Amendments from
+the review", each with its outcome, the person who agreed it and the reason; an accepted correction appears in its work
+item under "From this conversion's review:", after the main guidance, and a place it added says "added by this
+conversion's review". An amendment applied but not recorded there, or one recorded without the person who agreed it, is
+a finding.
+
+**A change with no place left.** A change whose approach has an instruction but applies to none of its places has no
+work item: the addendum's Changes table says "no work item: every place is left unchanged", lists it below the table,
+and the decision sheet's Unresolved section lists its places. A change that vanishes without that, or a work item the
+addendum names as a change's instruction whose file does not exist, is a finding; places it should change are an
+amendment that adds them.
 
 **Engagement guidance.** A note on a work item appears after its main guidance under "For this engagement:", and the
 engagement's conventions appear in both engines' instructions. A note that stands in for missing main guidance is a
@@ -78,7 +93,8 @@ finding.
 project; the `.dtproj` and `.dtsx` files are listed as reference only.
 
 **Files.** Each work item's Files section lists files of its own in-scope projects and the repository's pipeline, build
-and deployment files, never a file of another project.
+and deployment files, never a file of another project. Neither Files, "Files this changes" nor "Tests that use this
+code" names a file of a project left out of scope, its test projects' files included.
 
 **APIs only .NET Framework has, in a class library.** LINQ to SQL, System.Web in a library, Windows Identity Foundation
 and Windows Workflow each have their own work item, one place per file, before that library's bridge or retarget.
@@ -137,6 +153,26 @@ one that breaks a fixed rule:
 
 Name work items exactly as their files are named (`applying-...`).
 
+## Proposing amendments
+
+An amendment corrects what this conversion is told, for this conversion only. Propose one only when the code shows the
+instructions would make the conversion do something wrong or leave something out, and **write it only once the
+developer has agreed it**, naming them in `agreedBy`. Four kinds:
+
+- `instruction`: text added to one work item (`workItem`, `text`): a correction or a missing step, in the work item's
+  own terms. It is shown after the work item's steps, and where the two disagree, the correction wins.
+- `remove-file`: a file taken out of one work item (`workItem`, `file`): out of its Files and "Files this changes"; any
+  of its places in that file is left unchanged.
+- `add-work-item`: places nothing covers, for a change's approach (`resolution`: the work item's name it has or would
+  have, `applying-...`, from the addendum's Changes table; ask the developer when the inputs do not name it), with
+  `places`, each a `file` and its `line`. The approach must be this conversion's own for that change; choosing another
+  is a decision for the developer to record, never an amendment.
+- `reorder`: a move, as above (`move`, `before` or `after`).
+
+The platform checks each one on its own and applies the rest when one is refused: never a file of a project outside
+the scope, never against the fixed rules above, and no secret or configuration value and nothing outside this
+repository in its text or reason. Each one is recorded in the decision sheet with the person who agreed it.
+
 ## The output file
 
 Write `${output}` as JSON, UTF-8, and nothing else:
@@ -147,6 +183,17 @@ Write `${output}` as JSON, UTF-8, and nothing else:
     {"move": "applying-<name>", "before": "applying-<name>", "reason": "why, from the code"},
     {"move": "applying-<name>", "after": "applying-<name>", "reason": "why, from the code"}
   ],
+  "amendments": [
+    {"kind": "instruction", "workItem": "applying-<name>", "text": "the correction",
+     "agreedBy": "the developer's name", "reason": "why, from the code"},
+    {"kind": "remove-file", "workItem": "applying-<name>", "file": "path/in/this/repository",
+     "agreedBy": "the developer's name", "reason": "why, from the code"},
+    {"kind": "add-work-item", "resolution": "applying-<name>",
+     "places": [{"file": "path/in/this/repository", "line": 42}],
+     "agreedBy": "the developer's name", "reason": "why, from the code"},
+    {"kind": "reorder", "move": "applying-<name>", "before": "applying-<name>",
+     "agreedBy": "the developer's name", "reason": "why, from the code"}
+  ],
   "findings": [
     {"summary": "what is missing or wrong, in a sentence",
      "evidence": "what you read: the file, the line and the text",
@@ -155,5 +202,6 @@ Write `${output}` as JSON, UTF-8, and nothing else:
 }
 ```
 
-Both lists may be empty. Every move has `move`, one of `before` or `after`, and a `reason`; every finding has a
-`summary` and its `evidence`. Quote no secret value and no configuration value: name the file, the key and the line.
+Every list may be empty. Every move has `move`, one of `before` or `after`, and a `reason`; every amendment has its
+`kind`, what that kind needs, `agreedBy` and a `reason`; every finding has a `summary` and its `evidence`. Quote no
+secret value and no configuration value: name the file, the key and the line.

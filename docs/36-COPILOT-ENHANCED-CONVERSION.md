@@ -1515,3 +1515,75 @@ Rule 20, for each engine:
   section starts Claude Code at the worktree's root. The parity test covers the skill and passes.
 - **The external tool**: not an engine of ours. Its sections come from the client's prompt files; nothing engine-specific
   is generated for it.
+
+## Part Q addendum — Review amendments, the external output, and two review findings (2026-12-03)
+
+A review of a prepared conversion at an installation, and the refusals of an external preparation's output there,
+found what the stages could not do and two gaps in what preparation produces (`app.engine.inputs.amend`,
+`app.engine.stages`, `app.engine.inputs.secrets`).
+
+- **Review amendments.** Beside its reorders, the review writes `amendments` in `review.json`, each agreed with the
+  person in the session first (`agreedBy`, `reason`; the skill says to agree each one before writing it):
+  `instruction` (text added to one work item: a correction or a missing step), `remove-file` (a file taken out of one
+  work item's Files and "Files this changes"; its places in that file are left unchanged), `add-work-item` (places
+  nothing covers, for a change's approach, named by the work item's name it has or would have; the approach must be the
+  engagement's own for that change, its decision or default: choosing another is a decision, never an amendment) and
+  `reorder` (a move, under the same rules as the reorders). On completion each one is checked on its own, and a refused
+  one is recorded with its reason while the rest apply: never against the scope (no file of a project left out or not
+  converted by this track, in a place or named in its text), never against the hard ordering rules, and its text and
+  reason pass the secret and self-containedness checks. The accepted ones are applied to this conversion only, by
+  rendering both engines again from the one content model with the amendments in it (`model_for(..., amendments)`), never
+  to the catalog: a correction appears in its work item under "From this conversion's review:", after the main guidance
+  and any engagement note, and is followed where the two disagree; a place added says "(added by this conversion's
+  review)". The decision sheet records each one under "Amendments from the review" with its outcome, the person who
+  agreed and the reason, by name only (a line that would quote a secret or a platform id is recorded without its text).
+  Each accepted one names the platform fix it suggests: the resolution's engine guidance (a correction), the generator
+  (a file taken out, or places it classified as left unchanged), or the catalog (places its detection did not find, or
+  an ordering its rules or phases put the other way round). The Conversion tab shows the amendments with their outcome,
+  who agreed and the suggested fix; the export (`GET /api/review-amendments`, CSV with `format=csv`, or
+  `python -m app.engine.inputs.amend export`) lists every review's, from the database, so a correction that recurs across
+  repositories is fixed once. The commit that applies the review is now "Apply the review's moves and corrections to the
+  conversion's work items (do not edit)". The amendments live in the stage's result (`conversion_stages.result`): no
+  schema change.
+- **The external output.**
+  - Only a real secret refuses it: a sensitive key with a value, a value shaped like a secret, or a secret value of the
+    repository's configuration. An XML element's sensitive name (`OrdersConnectionString`) names only the attribute that
+    holds its value (`value`, `connectionString`, `defaultValue`), so its `providerName`, and any other ordinary value (a
+    timeout), is no longer counted a secret value: this applies to the generated inputs too, where such values were
+    replaced by references for nothing.
+  - "Redact and keep" (`POST .../conversions/{n}/stages/external/redact`, the owner's, on the repository's machine,
+    If-Match): for an output the secret check refused, every secret is replaced, in place, by
+    `[not copied: <file>, <key>, line <n>]` (where the repository sets it; a value the repository does not hold is named
+    by the output file, its kind and its line), the output is checked again, every check, and kept when it passes. The
+    stage's record lists each replacement (file, line, check, what replaced it), never a value.
+  - The output folder is ignored by git and never staged: the output is kept in the worktree, for the conversion to read,
+    and the record names each file with its sha256 (`externalOutput`). The platform's commit never stages a path under
+    `.conversion-stages/`, even by name. A skipped external preparation's output is deleted; a redacted one's original
+    text is gone, replaced in place.
+  - The runbook's section and the message the agent receives tell it to name every configuration value by its file, key
+    and line instead of copying it.
+- **Finding: a decided approach with an instruction and places produced no work item.** Platform bug. Under
+  `identity-provider-claims`, only the signed-in user's identity and group checks are places to change; a change whose
+  places were all directory queries for other users had every place under "Leave unchanged", so no work item was written,
+  while the addendum's Changes table still named one as the change's instruction. Now such a change is said so: the table
+  says "no work item: every place is left unchanged", naming the work item that would apply it, and lists it below the
+  table; preparation's `incomplete` warning names it ("applies to none of its places"); the decision sheet's Unresolved
+  lists its places. When the code has places it should change that detection did not mark, the review adds them with an
+  `add-work-item` amendment, and its suggested fix points at the catalog.
+- **Finding: test files of projects left out of scope in a work item's files.** Platform bug. The model dropped an
+  impact row only when the change's own project was left out, so a unit test file of an excluded test project, under an
+  in-scope service's change, was listed under "Files this changes". The model now drops an impact row whose file (or
+  proposed file) belongs to a project left out, and rendering does the same for "Files this changes", "Files" and "Tests
+  that use this code" (`render.impact_of`). A reference row (read, never change) of a project this track does not
+  convert, such as an SSIS package's `.dtproj`, stays: it is the change's specification.
+
+Rule 20, for each engine:
+
+- **GitHub Copilot**: applied. Its work items carry the corrections and added places, lose the files taken out and the
+  out-of-scope test files; its addendum says when a change has no place left; its decision sheet records every
+  amendment; its review skill (`.github/skills/reviewing-the-preparation.md`) describes the amendments and says to agree
+  each one first.
+- **Claude Code**: applied. The same, through the one model: its skills, plan, addendum and decision sheet come from the
+  same rendering through the mechanics table, and its review skill has the same text. The parity test passes.
+- **The external tool**: not an engine of ours; its runbook section and message now say to name configuration values
+  by file, key and line, and its output is kept, never committed.

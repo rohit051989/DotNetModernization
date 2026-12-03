@@ -554,7 +554,9 @@ def collect(db: Session, repository: models.Repository) -> dict:
              AND s.item_id = w.item_id AND s.project_path = w.project_path AND s.resolution_id = w.resolution_id
             WHERE w.repository_id = :r AND w.source = 'structural' AND s.effective
             ORDER BY w.item_id, w.project_path, COALESCE(w.file_path, w.proposed_path), w.action"""), {"r": r}):
-        if project in excluded:
+        # Not only the change's own project: the file itself, a test project's included (review finding, 2026-12-03:
+        # unit test files of two projects left out were listed to update under an in-scope service's work item).
+        if project in excluded or not in_scope(file_path or proposed or project):
             continue
         impact.setdefault(item_id, []).append({
             "project": project, "resolution": resolution_id, "action": action, "file": file_path,

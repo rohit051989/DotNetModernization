@@ -41,6 +41,13 @@ MAX_LIST = 200
 # wrong one for a change a person decided to make. The engine does not change it; a person supplies the instruction.
 NO_GUIDANCE = "no instruction is written for this change yet: do not change it; a person supplies the instruction"
 NO_INSTRUCTION = "no instruction yet: do not change; a person supplies it"
+NO_PLACE = "no work item: every place is left unchanged"
+
+
+def _no_place(item: dict) -> str:
+    """The addendum's Instruction cell for a change with no place left: said so, with the work item's name it would
+    have, so a review can add the places it should change (app.engine.inputs.amend)."""
+    return f"{NO_PLACE} (`{skill_name(item['resolution']['id'])}` would apply it)"
 # Items whose default is to decide: a person answers them before the conversion (catalog: windows-only-assembly-reference,
 # raised from an assembly reference that only loads on Windows). Undecided, preparation's warning says so.
 DECIDE_FIRST = {"windows-only-assembly-reference"}
@@ -120,6 +127,9 @@ def _split_lines(item: dict) -> tuple[list[dict], list[dict]]:
     signal, changing, why = role
     apply, keep = [], []
     for occ in item["occurrences"]:
+        if occ.get("amended"):
+            apply.append(occ)               # a place this conversion's review agreed it applies to (app.engine.inputs.amend)
+            continue
         lines = occ["lines"] or []
         mine = [ln for ln in lines if ln.get("signal") == signal]
         rest = [ln for ln in lines if ln.get("signal") != signal and not any(m["line"] == ln["line"] for m in mine)]
@@ -139,6 +149,7 @@ def plan_item(item: dict) -> dict:
     res = item["resolution"]
     needs = RESOLUTION_NEEDS.get(res["id"], {}) if res else {}
     candidates, unresolved = _split_lines(item)
+    removed = set(item.get("removed_files") or [])
     apply = []
     for occ in candidates:
         value = _occurrence_value(occ)
@@ -147,6 +158,10 @@ def plan_item(item: dict) -> dict:
             why = "no approach is defined for this change"
         elif not res.get("guidance"):
             why = NO_GUIDANCE
+        elif occ.get("file") in removed:
+            from app.engine.inputs import amend
+
+            why = amend.REMOVED_BY_REVIEW
         for rule in needs.get("cannot_apply", []) if why is None else []:
             if "always" in rule:
                 why = rule["always"]
@@ -195,6 +210,9 @@ def without_guidance(model: dict) -> list[dict]:
             out.append({"item": item["id"], "resolution": res["id"] if res else None, "missing": "item", **named})
         if res is not None and res.get("guidance") and not phase_set(item):
             out.append({"item": item["id"], "resolution": res["id"], "missing": "phase", **named})
+        if res is not None and res.get("guidance") and item["occurrences"] and not _applies(item):
+            out.append({"item": item["id"], "resolution": res["id"], "missing": "place",
+                        "left": places_left(item), **named})
         if item["id"] in DECIDE_FIRST and not item.get("decided"):
             # Its default has an instruction (leave it unchanged), but a person decides before the conversion runs.
             out.append({"item": item["id"], "resolution": res["id"] if res else None, "missing": "decision",
@@ -218,7 +236,7 @@ def incomplete(model_or_missing) -> dict | None:
     what cannot work on the target. None when nothing is missing. Takes the model, or without_guidance's list."""
     missing = model_or_missing if isinstance(model_or_missing, list) else without_guidance(model_or_missing)
     deciding = {m["item"] for m in missing if m["missing"] == "decision"}
-    gaps = [m for m in missing if m["missing"] in ("default", "decision", "phase", "conflict")
+    gaps = [m for m in missing if m["missing"] in ("default", "decision", "phase", "conflict", "place")
             or (m["missing"] == "resolution" and m["item"] not in deciding)]     # one line per change
     if not gaps:
         return None
@@ -229,6 +247,10 @@ def incomplete(model_or_missing) -> dict | None:
             details.append(f"{m['change']}: no instruction yet ({m['why']})")
         elif m["missing"] == "conflict":
             details.append(m["why"])
+        elif m["missing"] == "place":
+            details.append(f"{m['change']}: {m['approach']} ({'chosen' if m['decided'] else 'default'}) applies to none of "
+                           f"its places: all {m['left']} are left unchanged, so it has no work item. If the code has "
+                           "places it should change, the review can add them, or the catalog's detection needs them")
         elif m["missing"] == "phase":
             details.append(f"{m['change']}: {m['approach']} has no phase set in the catalog; its work item is placed with "
                            f"phase {DEFAULT_PHASE} ({PHASES[DEFAULT_PHASE].lower()}) until an admin sets it in the "
@@ -443,23 +465,52 @@ def concerned_files(model: dict, item: dict) -> list[str]:
         return []
     wanted = {o["file"] for o in item["occurrences"] if o.get("file")}
     wanted |= {o["project"] for o in item["occurrences"] if o.get("project")}
-    wanted |= {e["file"] for e in item["impact"] if e.get("file") and e.get("action") != "reference"}
+    wanted |= {e["file"] for e in impact_of(model, item) if e.get("file") and e.get("action") != "reference"}
     # Gap 7 (2026-11-25): the files of a kind it touches (build, deployment, CI, container, project settings) only where
     # they belong to one of this item's own projects or to no project at all (the repository's pipeline and deployment):
     # never a batch file or manifest of another project, in scope or not.
-    scope = model.get("scope") or {}
-    left = {p["path"] for p in scope.get("excluded") or []} | {p["path"] for p in scope.get("notConverted") or []}
-    every = [p["path"] for p in model.get("projects") or []] + sorted(left)
+    left, every = _left_out(model)
     own = {o["project"] for o in item["occurrences"] if o.get("project")} | {e["project"] for e in item["impact"]
                                                                               if e.get("project")}
     kinds = PACKAGE_KINDS if item["id"].startswith("package-") else tuple(FILE_KINDS)
     wanted |= {f for f in existing if any(FILE_KINDS[k].search(f) for k in kinds) and _owner(f, every) in own | {None}}
     # Never a file of a project outside the conversion's scope (Part O), nor of one this track does not convert.
     wanted = {f for f in wanted if _owner(f, every) not in left}
+    # Never a file this conversion's review took out of the work item (app.engine.inputs.amend).
+    wanted -= set(item.get("removed_files") or [])
     # Never a file in a restored package folder (packages/<id>.<version>/): a package's own scripts are not the
     # repository's build files (related issue 3: vendored tools/*.ps1 were listed under a work item).
     return sorted(f for f in wanted & existing
                   if not paths.is_under(f, paths.GENERATED_INPUT_PATHS) and not paths.restored_package(f))
+
+
+def _left_out(model: dict) -> tuple[set[str], list[str]]:
+    """(the projects outside the conversion: left out of its scope, or not converted by this track; every project, kept
+    and left out, for finding a file's owner)."""
+    scope = model.get("scope") or {}
+    left = {p["path"] for p in scope.get("excluded") or []} | {p["path"] for p in scope.get("notConverted") or []}
+    return left, [p["path"] for p in model.get("projects") or []] + sorted(left)
+
+
+def impact_of(model: dict, item: dict) -> list[dict]:
+    """The item's impact rows (Files this changes) for this conversion: never a file, or a proposed new one, in a project
+    outside its scope, a test project's included (review finding, 2026-12-03: unit test files of two projects left out
+    were listed to update), and never a file this conversion's review took out of the work item."""
+    left, every = _left_out(model)
+    excluded = {p["path"] for p in (model.get("scope") or {}).get("excluded") or []}
+    removed = set(item.get("removed_files") or [])
+    out = []
+    for e in item.get("impact") or []:
+        target = e.get("file") or e.get("proposed")
+        owner = _owner(target.replace("*", "x"), every) if target and left else None
+        # A file to read, never change, of a project this track does not convert (an SSIS package's .dtproj) is the
+        # change's specification and stays; nothing of a project left out of the scope does.
+        if owner in excluded or (owner in left and e.get("action") != "reference"):
+            continue
+        if e.get("file") in removed:
+            continue
+        out.append(e)
+    return out
 
 
 def _owner(path: str, projects: list[str]) -> str | None:
@@ -476,8 +527,11 @@ def tests_of(model: dict, item: dict) -> list[dict]:
     """The tests that exercise the code this item's instruction touches (test-coverage-assessment's mapping): every
     mapping from a file of its places or impact. Named in the instruction, so that no instruction conflicts with the
     rule never to delete or edit a test (Part N: conversion 2 removed FileLoggerProvider and its two tests)."""
-    touched = {o["file"] for o in item["occurrences"] if o.get("file")} | {e["file"] for e in item["impact"] if e.get("file")}
-    return [m for m in model.get("test_mappings") or [] if m["source_file"] in touched]
+    touched = {o["file"] for o in item["occurrences"] if o.get("file")} | {e["file"] for e in impact_of(model, item)
+                                                                           if e.get("file")}
+    left, every = _left_out(model)
+    return [m for m in model.get("test_mappings") or [] if m["source_file"] in touched
+            and not (left and _owner(m["test_file"], every) in left)]
 
 
 def sdk_short_form(framework: str | None) -> str | None:
@@ -569,6 +623,13 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
     if res.get("engagement_note"):
         out += ["", "**For this engagement:**", "", res["engagement_note"].strip(), "",
                 "Where this note and the steps above disagree, follow this note: it is this engagement's decision."]
+    if res.get("review_notes"):
+        # Corrections agreed in this conversion's review (app.engine.inputs.amend): this conversion only.
+        out += ["", "**From this conversion's review:**", ""]
+        for note in res["review_notes"]:
+            out += [note["text"].strip(), ""]
+        out += ["Where this correction and the steps above disagree, follow the correction: it was agreed for this "
+                "conversion when its preparation was reviewed."]
     out += frameworks_section(model, item)
     if item["id"] == "windows-build-pipeline" and _built(model):
         out += ["", f"The Linux build pipeline builds {_built(model)}, not the repository's other solutions: the "
@@ -602,7 +663,8 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
             found = f": {' '.join(what)}" if what else ""
             ambiguous = (line or {}).get("certainty") == "ambiguous" or occ["certainty"] == "possible"
             out.append(f"- {_site(occ, line)} ({occ['project']}){found}"
-                       f"{' (this call site is ambiguous: confirm before changing)' if ambiguous else ''}")
+                       f"{' (this call site is ambiguous: confirm before changing)' if ambiguous else ''}"
+                       f"{' (added by this conversion' + chr(39) + 's review)' if occ.get('amended') else ''}")
     total = len({_site(o, ln) for o in plan["apply"] for ln in o["lines"] or [None]})
     if total > count:
         out.append(f"- ... and {total - count} more of the same kind: find them by the same pattern.")
@@ -662,16 +724,17 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
                     "(an init container, a ConfigMap, a script, a job) unless this instruction says a decision chose "
                     "that."]
 
-    if item["impact"]:
+    impact = impact_of(model, item)
+    if impact:
         out += ["", "## Files this changes", "", "| Action | File | Project | Certainty |", "|---|---|---|---|"]
-        for e in item["impact"][:MAX_LIST]:
+        for e in impact[:MAX_LIST]:
             target = e["file"] or f"new: {e['proposed']}"
             action = "reference (read, never change)" if e.get("action") == "reference" else e.get("action")
             out.append(f"| {action} | `{_md(target)}` | {_md(e['project'])} | {_md(e['certainty'])} |")
-        if any(e.get("action") == "reference" for e in item["impact"]):
+        if any(e.get("action") == "reference" for e in impact):
             out += ["", "A file marked reference is the specification of this change: read it, and never change, move or "
                     "delete it."]
-        if any(e.get("action") == "create" for e in item["impact"]):
+        if any(e.get("action") == "create" for e in impact):
             out += ["", "A new file is created where its row says (`*` stands for the names you choose). A new test "
                     "project for in-scope code is created beside the project it tests and added to the conversion's "
                     "solution."]
@@ -732,14 +795,24 @@ def addendum(model: dict) -> str:
     out += ["## Changes required", "", "| Change | Approach | Instruction | Places | Files changed |", "|---|---|---|---|---|"]
     for item in model["items"]:
         res = item["resolution"]
-        instruction = f"`{skill_name(res['id'])}`" if res is not None and res.get("guidance") else NO_INSTRUCTION
+        instruction = (f"`{skill_name(res['id'])}`" if _applies(item) else _no_place(item) if res is not None
+                       and res.get("guidance") else NO_INSTRUCTION)
         out.append(f"| {_md(item['name'])} | {_md(res['name'] if res else 'none')} | {instruction} | "
-                   f"{sum(max(1, len(o['lines'])) for o in item['occurrences'])} | {len(item['impact'])} |")
+                   f"{sum(max(1, len(o['lines'])) for o in item['occurrences'])} | {len(impact_of(model, item))} |")
     out += ["", "Each change with an instruction has a custom upgrade instruction under `.github/upgrades/skills/`, "
             "named in the table."]
     if any(not (i["resolution"] or {}).get("guidance") for i in model["items"]):
         out += ["", f"A change marked \"{NO_INSTRUCTION}\" has no instruction yet. Do not make it, and do not choose an "
                 "approach for it yourself: its places stay as they are until a person supplies the instruction."]
+    unplaced = unplaced_items(model)
+    if unplaced:
+        # Review finding (2026-12-03): a decided approach with an instruction whose places all ended under "leave
+        # unchanged" had no work item, and the table named one that was never written.
+        out += ["", f"A change marked \"{NO_PLACE}\" has an instruction, but it applies to none of the places found: "
+                "every place is left unchanged, as the decision sheet's Unresolved section says, so there is no work item "
+                "for it. Do not make it elsewhere, and do not choose another approach for it yourself:", ""]
+        out += [f"- {_md(i['name'])}: {_md(i['resolution']['name'])} ({_status(i['decided'])}), "
+                f"{places_left(i)} place(s) left unchanged" for i in unplaced]
     scope = model.get("scope") or {}
     if scope.get("excluded"):
         out += ["", "## Conversion scope", "",
@@ -950,6 +1023,9 @@ def decision_sheet(model: dict) -> str:
                 "referenced projects first; the catalog's ordering rules). The order above includes the accepted ones; "
                 "a rejected one names the rule it would break.", ""]
         out += [f"- {_md(reorder.describe(o))}" for o in moved]
+    from app.engine.inputs import amend
+
+    out += amend.sheet_lines(model)
 
     out += ["", "## To supply before deployment", "",
             "Values a default approach needs that nobody has supplied. The conversion references each by name and "
@@ -1187,6 +1263,18 @@ def _applies(item: dict) -> bool:
     return item["resolution"] is not None and bool(item["resolution"].get("guidance")) and bool(plan_item(item)["apply"])
 
 
+def places_left(item: dict) -> int:
+    """How many places an item leaves unchanged, each file and line once (as the decision sheet's Unresolved lists them)."""
+    return len({_site(o, ln) for o in plan_item(item)["unresolved"] for ln in o["lines"] or [None]})
+
+
+def unplaced_items(model: dict) -> list[dict]:
+    """The changes whose approach has an instruction but applies to none of their places, all of them left unchanged:
+    no work item, said so in the addendum and in preparation's warnings, never dropped silently."""
+    return [i for i in model["items"] if i["resolution"] is not None and i["resolution"].get("guidance")
+            and i["occurrences"] and not _applies(i)]
+
+
 # The phases of a conversion's plan (36-COPILOT-ENHANCED-CONVERSION "Phases"): every catalog resolution has one
 # (item_resolutions.phase, seeded from seed/data/phases.yaml). A resolution with none counts as platform and deployment.
 # Replacing framework-only dependencies comes before the libraries (2026-11-26): on one project, the work item that removes
@@ -1341,8 +1429,9 @@ def _plan(model: dict) -> tuple[list[dict], list[dict]]:
 
 
 REVIEW_DESCRIPTION = ("Review this prepared conversion before it is run: read its inputs and the in-scope code, and "
-                      "write proposed reorders of the work items and findings, with evidence, to one output file. Use "
-                      "only when the developer asks for the review; never while converting.")
+                      "write proposed reorders of the work items, amendments agreed with the developer and findings, "
+                      "with evidence, to one output file. Use only when the developer asks for the review; never while "
+                      "converting.")
 
 
 def review_skill(engine: str) -> str:

@@ -4,10 +4,14 @@ with the platform (36-COPILOT-ENHANCED-CONVERSION "Stages before the conversion"
 When enabled, every conversion has an external preparation stage after the review. A person runs it from the Conversion
 tab's runbook in whatever tool the skill's plugin supports (Claude Code, GitHub Copilot, Devin ...): the runbook names no
 tool-specific step beyond how to invoke the skill, and that comes from the preparation prompt file. The skill writes only
-to its own output folder in the worktree; the platform keeps that output (commits it on the branch, for the conversion)
-only once it passes the secret, self-containedness and scope checks, and records the skill, the prompt files' checksums
-and the time. The conversion stage then has a runbook section of its own under the display name, built from the
-conversion prompt file, and Verify offers it as the assistant that did the conversion.
+to its own output folder in the worktree, which git ignores; the platform keeps that output where it is, for the
+conversion, never staged or committed (2026-12-03), only once it passes the secret, self-containedness and scope checks,
+and records the skill, the prompt files' checksums, each file's checksum and the time. Only a real secret refuses it (a
+sensitive key with a value, a value shaped like a secret, a secret value of the repository's configuration): an
+ordinary configuration value it copies (a provider name, a timeout) does not. An output refused for its secrets can be
+redacted and kept (app.engine.stages.redact_external); a skipped stage's output is deleted. The conversion stage then
+has a runbook section of its own under the display name, built from the conversion prompt file, and Verify offers it
+as the assistant that did the conversion.
 
 Settings (all optional; app.config): EXTERNAL_PREPARATION_ENABLED, EXTERNAL_PREPARATION_NAME (the display name),
 EXTERNAL_PREPARATION_PLUGINS (comma-separated), EXTERNAL_PREPARATION_SKILL, EXTERNAL_PREPARATION_PROMPT_FILE and
@@ -24,7 +28,6 @@ from app.engine import paths
 ASSISTANT = "external"                       # the value Verify records for a conversion done with it
 OUTPUT_DIR = f"{paths.STAGES_DIR}/external/output"
 DONE_FILE = f"{OUTPUT_DIR}/COMPLETED.md"     # written last: the output is complete
-COMMIT_MESSAGE = "Add the external preparation's output for the conversion (do not edit)"
 
 
 @dataclass
@@ -123,10 +126,12 @@ def checksums(c: Configuration) -> dict[str, str | None]:
 def where_to_write() -> str:
     """The platform's paragraph after the preparation prompt: where the skill writes, and that it writes nothing else."""
     return (f"Write everything you produce into the folder `{OUTPUT_DIR}/` at the root of this folder, and nothing "
-            "outside it: change, create or delete no other file, and commit nothing. When you are done, write "
-            f"`{DONE_FILE}` last, saying in a few lines what you wrote. The output is checked before the conversion may "
-            "use it: quote no secret or configuration value (name its file, key and line instead), refer to nothing "
-            "outside this repository, and leave every project as it is.")
+            "outside it: change, create or delete no other file, and commit or stage nothing (git ignores that folder). "
+            f"When you are done, write `{DONE_FILE}` last, saying in a few lines what you wrote. The output is checked "
+            "before the conversion may use it. Name every configuration value by its file, key and line, for example "
+            "`src/App/Web.config, connectionStrings/Orders, line 12`, instead of copying it: never copy a connection "
+            "string, password, token or key, which refuses the output. Refer to nothing outside this repository, and "
+            "leave every project as it is.")
 
 
 def preparation_message(c: Configuration) -> str:

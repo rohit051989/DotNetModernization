@@ -517,8 +517,12 @@ the conversion"; `StagesSection.tsx`): review, the external preparation when ena
 platform reads the evidence in the worktree again) and **Skip** with a reason, for the repository's owner or an admin.
 Only the current stage's runbook is shown: the review's for the assistant chosen, or the external preparation's; the
 conversion's first message and runbook appear once the stages before it are completed or skipped. A completed review
-shows its moves, each accepted or rejected with the rule, and its findings with their evidence, for a person to act on;
-none is applied. There is no engine to choose for a repository or an engagement. A
+shows its moves, each accepted or rejected with the rule, its amendments (2026-12-03), each accepted or refused with the
+reason, who agreed it and the platform fix an accepted one suggests, with a link to the export of every review's
+suggested fixes (CSV), and its findings with their evidence, for a person to act on; no finding is applied. An external
+preparation refused by the secret check offers **Redact and keep** (the owner's): its secrets are replaced by where they
+are, it is checked again and kept; a completed one says its files are kept in the worktree, never committed, and lists
+what was redacted. There is no engine to choose for a repository or an engagement. A
 conversion prepared before both engines says "Prepared for one engine only" and how to add the other (rescan, while it
 has not been run; else start the next conversion). Each conversion lists the untracked files a person left in its
 worktree, which never make it count as run, and says why one counts as run. A preparation that kept a conversion says

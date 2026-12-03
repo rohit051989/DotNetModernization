@@ -629,6 +629,52 @@ def skip_conversion_stage(repository_id: uuid.UUID, number: int, stage: str, pay
 
 
 @router.post(
+    "/repositories/{repository_id}/conversions/{number}/stages/external/redact",
+    response_model=StagesOut,
+    summary="Redact and keep: replace every secret in a refused external preparation output by where it is, check "
+            "it again and keep it (version-checked: If-Match)",
+    operation_id="redact_external_output",
+    responses={404: {"model": ErrorResponse, "description": "Repository, conversion or stage not found."},
+               409: {"model": ErrorResponse, "description": "Stale copy, or the output was not refused by the secret check."},
+               428: {"model": ErrorResponse, "description": "No If-Match version."}},
+)
+def redact_external_output(repository_id: uuid.UUID, number: int, if_match: str | None = Header(None),
+                           db: Session = Depends(get_db)):
+    from app.engine import external, stages
+
+    repo = _repository(db, repository_id)
+    _record_or_404(repo, number)
+    try:
+        stages.redact_external(db, repo, number, if_match)
+    except stages.StageNotFound as missing:
+        raise error(404, str(missing), code="NOT_FOUND") from None
+    except ValueError as refused:
+        raise error(409, f"Not redacted: {refused}.", code="REDACT_REFUSED") from None
+    shared.publish(db, repo)
+    db.commit()
+    listed = stages.listing(db, repo, number, stages.present(external.current(db).enabled))
+    return StagesOut(stages=listed, current_stage=stages.current_stage(listed))
+
+
+@router.get(
+    "/review-amendments",
+    summary="Every amendment the reviews of prepared conversions made, with the platform fix each suggests "
+            "(catalog, engine guidance or generator): JSON, or CSV with format=csv",
+    operation_id="export_review_amendments",
+)
+def export_review_amendments(format: str = "json", db: Session = Depends(get_db)):
+    from fastapi.responses import Response
+
+    from app.engine.inputs import amend
+
+    rows = amend.export_rows(db)
+    if format == "csv":
+        return Response(amend.to_csv(rows), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": 'attachment; filename="review-amendments.csv"'})
+    return {"amendments": rows}
+
+
+@router.post(
     "/repositories/{repository_id}/conversions",
     response_model=LaunchedOut,
     status_code=202,

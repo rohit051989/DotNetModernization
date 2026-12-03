@@ -140,6 +140,9 @@ def _from_json(node, path: str, out: list[tuple[str, str]], sensitive: bool = Fa
 
 
 XDT = "http://schemas.microsoft.com/XML-Document-Transform"      # xdt:Transform, xdt:Locator: how, never what
+# The attributes that hold the value an element's name or key names (<add key="ApiToken" value="..."/>, a Web Deploy
+# <setParameter name="DbPassword" value="..."/> or <parameter name="..." defaultValue="..."/>).
+NAMED_VALUE_ATTRIBUTES = {"value", "connectionstring", "defaultvalue"}
 
 
 def _local(name: str) -> str:
@@ -151,7 +154,8 @@ def _from_xml(text: str, out: list[tuple[str, str]]) -> None:
     """A Web Deploy SetParameters file is configuration like any other: a parameter's value is secret when its name
     is sensitive (DbPassword) or the value has a secret's shape, never because a SetParameters file sets it.
 
-    An element's name or key names its attributes' values. An element with neither (<connectionStrings>,
+    An element's name or key names the attribute that holds its value (`value`, `connectionString`, `defaultValue`);
+    every other attribute (a providerName, a timeout) is judged by its own name and value. An element with neither (<connectionStrings>,
     <clientCredentials>) names only its own text by its tag: its attributes are judged by their own names and values,
     so a tag that sounds sensitive does not make every attribute under it a secret. A configuration transform's own
     attributes (xdt:Transform="Replace", xdt:Locator) say how to transform, never a value, and are ignored."""
@@ -168,7 +172,11 @@ def _from_xml(text: str, out: list[tuple[str, str]]) -> None:
             if attr.startswith(f"{{{XDT}}}") or attr in ("name", "key") or not value:
                 continue
             attr = _local(attr)
-            sensitive = attr.lower() == "connectionstring" or is_sensitive_key(attr) or bool(named and is_sensitive_key(named))
+            # The element's name names only the attribute that holds its value: <add name="OrdersConnectionString"
+            # connectionString="..." providerName="System.Data.SqlClient"/> has one secret, not two. Its other
+            # attributes are judged by their own names and values (2026-12-03: a provider name refused an output).
+            sensitive = attr.lower() == "connectionstring" or is_sensitive_key(attr) or bool(
+                named and is_sensitive_key(named) and attr.lower() in NAMED_VALUE_ATTRIBUTES)
             key = f"{named or tag}@{attr}"
             out.extend(_secret(key, value, sensitive))
             if sensitive or looks_like_connection_string(value):
@@ -352,6 +360,48 @@ def redact_files(files: dict[str, str], repository_root: Path | None, paths: set
     return out
 
 
+def not_copied(file: str, key: str, line: int | None) -> str:
+    """What an external preparation's redacted output says in place of a secret (2026-12-03): where it is, never what."""
+    key = str(key).replace("[", "(").replace("]", ")")
+    return f"[not copied: {file}, {key}" + (f", line {line}]" if line else "]")
+
+
+def _in_reference(text: str, m: re.Match) -> bool:
+    """True when the match lies inside a reference the platform wrote in place of a secret ("[not copied: ...]")."""
+    return any(r.start() <= m.start() and m.end() <= r.end() for r in REFERENCE.finditer(text))
+
+
+def redact_output(files: dict[str, str], repository_root: Path | None, paths: set[str] | None = None
+                  ) -> tuple[dict[str, str], list[dict]]:
+    """("Redact and keep", the external preparation, 2026-12-03) the files with every secret replaced by
+    "[not copied: <file>, <key>, line <n>]", and what was replaced: [{file, line, check, replacedBy}], never the value.
+    A repository's own secret value is named by where the repository sets it; a value only shaped like a secret by the
+    output file, its kind and its line there."""
+    values = repository_values(repository_root) if repository_root is not None else []
+    paths = _paths(repository_root, paths)
+    out, done = {}, []
+    for path, text in sorted(files.items()):
+        for secret in sorted(values, key=lambda s: -len(s["value"])):
+            for m in reversed(_found(text, secret["value"], paths)):
+                if _in_reference(text, m):
+                    continue
+                replaced_by = not_copied(secret["file"], secret["key"], secret.get("line"))
+                done.append({"file": path, "line": text.count("\n", 0, m.start()) + 1, "check": "repository value",
+                             "replacedBy": replaced_by})
+                text = text[:m.start()] + replaced_by + text[m.end():]
+        for _ in range(MAX_REPLACEMENTS):
+            found = [(c, m) for c, m in shapes_in(text) if not _in_path(text, m, paths) and not _in_reference(text, m)]
+            if not found:
+                break
+            check_name, m = min(found, key=lambda x: x[1].start())
+            line = text.count("\n", 0, m.start()) + 1
+            replaced_by = not_copied(path, check_name, line)
+            done.append({"file": path, "line": line, "check": check_name, "replacedBy": replaced_by})
+            text = text[:m.start()] + replaced_by + text[m.end():]
+        out[path] = text
+    return out, sorted(done, key=lambda d: (d["file"], d["line"]))
+
+
 def warnings(files: dict[str, str]) -> list[dict]:
     """[{file, references}]: each generated file that names a secret by reference instead of quoting it, and how
     many it names."""
@@ -367,7 +417,7 @@ def check(files: dict[str, str], repository_root: Path | None, paths: set[str] |
     findings = []
     for path, text in sorted(files.items()):
         for check_name, m in shapes_in(text):
-            if _in_path(text, m, paths):
+            if _in_path(text, m, paths) or _in_reference(text, m):
                 continue
             line = text.count("\n", 0, m.start()) + 1
             findings.append({"file": path, "check": check_name, "detail": f"line {line}"})

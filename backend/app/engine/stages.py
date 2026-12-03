@@ -17,13 +17,17 @@ reason, by the repository's owner (or an admin); a skip carries a version check.
 and recorded in the activity log. A preparation that makes the conversion again (a rescan's refresh) resets every stage
 to waiting and clears the worktree's stage folder.
 
-- **Review** (our own skill, `reviewing-the-preparation`, in both engines' inputs): it writes proposed reorders and
-  findings. On completion each move is checked against the hard ordering rules (app.engine.inputs.reorder); the
-  accepted ones are applied by rendering both engines' inputs again from the one content model, and every move,
-  accepted or rejected with the rule, is recorded in the decision sheet. Findings are shown on the Conversion tab, never
-  applied. The review may change no other file.
+- **Review** (our own skill, `reviewing-the-preparation`, in both engines' inputs): it writes proposed reorders, its
+  amendments (each agreed with the person first: app.engine.inputs.amend) and findings. On completion each move is
+  checked against the hard ordering rules (app.engine.inputs.reorder) and each amendment against the scope, the same
+  rules and the secret and self-containedness checks; the accepted ones are applied by rendering both engines' inputs
+  again from the one content model, and every move and amendment, accepted or refused with the reason, is recorded in
+  the decision sheet. Each accepted amendment names the platform fix it suggests. Findings are shown on the Conversion
+  tab, never applied. The review may change no other file.
 - **External preparation** (app.engine.external): its output must pass the secret, self-containedness and scope checks
-  (written only inside its folder, nothing else changed) before the platform commits it on the branch.
+  (written only inside its folder, nothing else changed) before the platform keeps it, where it is: the stage folder is
+  never staged. An output refused for its secrets can be redacted and kept ("Redact and keep": every secret replaced by
+  where it is, then checked again); a skipped stage's output is deleted.
 - **Conversion**: the existing runbook (both engines, and the external one under its display name when enabled). Its
   runbook appears once the stages before it are completed or skipped.
 
@@ -49,7 +53,7 @@ NAMES = {REVIEW: "Review", EXTERNAL: "External preparation", CONVERSION: "Conver
 MARKER = "STARTED"
 REVIEW_OUTPUT = f"{paths.STAGES_DIR}/review/review.json"
 IGNORE_FILE = f"{paths.STAGES_DIR}/.gitignore"
-REVIEW_COMMIT = "Reorder the conversion's work items as its review proposed (do not edit)"
+REVIEW_COMMIT = "Apply the review's moves and corrections to the conversion's work items (do not edit)"
 
 
 def marker_path(stage: str) -> str:
@@ -214,6 +218,13 @@ def skip(db: Session, repo: models.Repository, number: int, stage: str, reason: 
     if row.status == COMPLETED:
         raise ValueError(f"the {NAMES[stage].lower()} stage is completed: there is nothing to skip")
     _change(db, repo, row, SKIPPED, reason=reason.strip())
+    if stage == EXTERNAL:
+        # Its output, refused or unfinished, is not kept: deleted with the skip, so nothing of it lies in the worktree.
+        from app.conversion import gitops
+
+        folder = Path(rec["worktree"]) / external.OUTPUT_DIR
+        if folder.exists():
+            gitops._rmtree(folder)
     db.flush()
     return view(row)
 
@@ -297,9 +308,13 @@ def parse_review(text: str) -> tuple[dict | None, list[str]]:
         data = json.loads(text)
     except ValueError as error:
         return None, [f"{REVIEW_OUTPUT} is not JSON: {error}"]
+    from app.engine.inputs import amend
+
     problems = []
     if not isinstance(data, dict):
         return None, [f"{REVIEW_OUTPUT} must hold an object with `reorders` and `findings`"]
+    amendments, amendment_problems = amend.parse(data.get("amendments"))
+    problems += amendment_problems
     reorders, findings = data.get("reorders", []), data.get("findings", [])
     if not isinstance(reorders, list):
         problems.append("`reorders` must be a list")
@@ -327,8 +342,9 @@ def parse_review(text: str) -> tuple[dict | None, list[str]]:
             problems.append(f"finding {n} has no `evidence`")
     if problems:
         return None, problems
-    return {"reorders": reorders, "findings": [{"summary": str(f["summary"]).strip(), "evidence": str(f["evidence"]).strip(),
-                                                "files": [str(x) for x in f.get("files") or []]} for f in findings]}, []
+    return {"reorders": reorders, "amendments": amendments,
+            "findings": [{"summary": str(f["summary"]).strip(), "evidence": str(f["evidence"]).strip(),
+                          "files": [str(x) for x in f.get("files") or []]} for f in findings]}, []
 
 
 def _check_review(db, repo, rec, row, output: Path, evidence: dict) -> dict | None:
@@ -354,41 +370,55 @@ def _check_review(db, repo, rec, row, output: Path, evidence: dict) -> dict | No
                 details=changed, evidence=evidence)
         return None
     try:
-        outcomes, applied, why_not, rec2 = apply_review(db, repo, rec, data["reorders"])
+        outcomes, amended, applied, why_not, rec2 = apply_review(db, repo, rec, data["reorders"], data["amendments"])
     except (SecretFound, NotSelfContained) as error:
         from app.steps.conversion_preparation import problem
 
         summary, details = problem(error)
-        _change(db, repo, row, REFUSED, reason="the inputs with the review's moves would not pass the platform's checks: "
-                + summary, details=details, evidence=evidence)
+        _change(db, repo, row, REFUSED, reason="the inputs with the review's moves and amendments would not pass the "
+                "platform's checks: " + summary, details=details, evidence=evidence)
         return None
-    result = {"reorders": outcomes, "findings": data["findings"], "applied": applied, "notApplied": why_not,
+    from app.auth import actor as actors
+
+    result = {"reorders": outcomes, "amendments": amended, "findings": data["findings"], "applied": applied,
+              "notApplied": why_not,
               "accepted": sum(1 for o in outcomes if o["outcome"] == "accepted"),
               "rejected": sum(1 for o in outcomes if o["outcome"] == "rejected"),
+              "amendmentsAccepted": sum(1 for a in amended if a["outcome"] == "accepted"),
+              "amendmentsRefused": sum(1 for a in amended if a["outcome"] == "refused"),
+              "checkedBy": (actors.current() or actors.SYSTEM).label(),
               "head": (rec2 or rec).get("head")}
     _change(db, repo, row, COMPLETED, evidence=evidence, result=result,
             summary=f"conversion {rec['number']}: review completed: {result['accepted']} move(s) accepted, "
-                    f"{result['rejected']} rejected, {len(data['findings'])} finding(s)")
+                    f"{result['rejected']} rejected, {result['amendmentsAccepted']} amendment(s) accepted, "
+                    f"{result['amendmentsRefused']} refused, {len(data['findings'])} finding(s)")
     return rec2
 
 
-def apply_review(db, repo, rec: dict, moves: list[dict]) -> tuple[list[dict], bool, str | None, dict | None]:
-    """(every move with its outcome; whether the inputs were rendered again; why not; the record when it changed). The
-    inputs are rendered again, both engines from one model, whenever the review proposed a move, so the decision sheet
-    records each one; only while the conversion has not been run."""
+def apply_review(db, repo, rec: dict, moves: list[dict], amendments: list[dict] | None = None
+                 ) -> tuple[list[dict], list[dict], bool, str | None, dict | None]:
+    """(every move with its outcome; every amendment with its outcome, why and suggested fix; whether the inputs were
+    rendered again; why not; the record when it changed). Each amendment is checked on its own (app.engine.inputs.amend):
+    a refused one is recorded and the rest apply. The inputs are rendered again, both engines from one model, whenever
+    the review proposed a move or an amendment, so the decision sheet records each one; only while the conversion has
+    not been run."""
     from app.engine import convert
-    from app.engine.inputs import model_for, render
+    from app.engine.inputs import amend, model_for, render
 
-    model, _ = model_for(db, repo.engagement_id, repo.slug, rec.get("applied") or [])
+    model, repository = model_for(db, repo.engagement_id, repo.slug, rec.get("applied") or [])
+    checked = amend.validate(model, amendments or [], moves=moves, lookup=amend.catalog_lookup(db, repo.engagement_id),
+                             root=Path(repository.local_path) if repository.local_path else None,
+                             vocabulary=model.get("vocabulary"))
     model["reorders"] = moves
     outcomes = render.reorder_outcomes(model)
-    if not moves:
-        return outcomes, False, None, None
+    if not moves and not checked:
+        return outcomes, checked, False, None, None
     worktree = Path(rec["worktree"])
     why = convert.not_run_because(convert.worktree_state(worktree, rec["baseline"]))
     if why:
-        return outcomes, False, f"not applied: the conversion counts as run ({why})", None
-    return outcomes, True, None, convert.render_again(db, repo, rec, reorders=moves, message=REVIEW_COMMIT)
+        return outcomes, checked, False, f"not applied: the conversion counts as run ({why})", None
+    return outcomes, checked, True, None, convert.render_again(db, repo, rec, reorders=moves, message=REVIEW_COMMIT,
+                                                               amendments=checked)
 
 
 # ---------------------------------------------------------------- the external preparation
@@ -427,9 +457,11 @@ def _check_external(db, repo, rec, row, done: Path, evidence: dict, config) -> d
     found = secrets.check(texts, root)
     if found:
         _change(db, repo, row, REFUSED, reason=f"secret check: {len(found)} finding(s) in the output; name a secret by its "
-                "file, key and line instead of quoting it",
-                details=[f"{f['file']}: {f['check']} ({f['detail']})" for f in found], evidence=evidence)
+                "file, key and line instead of quoting it, or press Redact and keep",
+                details=[f"{f['file']}: {f['check']} ({f['detail']})" for f in found],
+                evidence={**evidence, "refusedBy": SECRET_CHECK})
         return None
+    evidence.pop("refusedBy", None)
     loose = selfcontained.check(texts, selfcontained.vocabulary(db), root)
     if loose:
         _change(db, repo, row, REFUSED, reason=f"self-containedness check: {len(loose)} finding(s) in the output; it may "
@@ -439,10 +471,49 @@ def _check_external(db, repo, rec, row, done: Path, evidence: dict, config) -> d
     rec2 = convert.keep_external_output(db, repo, rec, sorted(files))
     result = {"skill": config.skill, "name": config.label, "plugins": config.plugins,
               "promptChecksums": external.checksums(config), "at": _now(), "files": sorted(files),
-              "commit": rec2.get("head")}
+              "kept": "in the worktree's stage folder, ignored by git: never committed",
+              "redacted": evidence.get("redacted") or []}
     _change(db, repo, row, COMPLETED, evidence=evidence, result=result,
-            summary=f"conversion {rec['number']}: external preparation completed: {len(files)} file(s) kept")
+            summary=f"conversion {rec['number']}: external preparation completed: {len(files)} file(s) kept"
+                    + (f", {len(result['redacted'])} secret(s) redacted" if result["redacted"] else ""))
     return rec2
+
+
+SECRET_CHECK = "secret check"
+
+
+def redact_external(db: Session, repo: models.Repository, number: int, if_match: str | None) -> dict:
+    """"Redact and keep" (2026-12-03): an external preparation's output refused by the secret check has every secret
+    replaced by where it is ("[not copied: <file>, <key>, line <n>]"), in place, so the refused text is gone from the
+    worktree; then it is checked again, every check, and kept when it passes. The record lists what was redacted, never
+    a value. Version-checked; only for an output the secret check refused."""
+    from app.auth import versions
+    from app.engine import convert, external
+    from app.engine.inputs import secrets
+
+    rec = convert.record(repo.engagement_id, repo.slug, number)
+    if rec is None:
+        raise StageNotFound(f"{repo.slug} has no conversion {number}")
+    config = external.current(db)
+    if EXTERNAL not in present(config.enabled):
+        raise StageNotFound(f"conversion {number} has no stage '{EXTERNAL}'")
+    rows = ensure(db, repo, rec, config.enabled)
+    row = rows[EXTERNAL]
+    versions.check(db, row.version, if_match, "repository", str(repo.id), "the external preparation stage")
+    if row.status != REFUSED or (row.evidence or {}).get("refusedBy") != SECRET_CHECK:
+        raise ValueError("only an output the secret check refused can be redacted")
+    worktree = Path(rec["worktree"])
+    folder = worktree / external.OUTPUT_DIR
+    files = {f.relative_to(worktree).as_posix(): f for f in sorted(folder.rglob("*")) if f.is_file()}
+    texts = {p: f.read_bytes().decode("utf-8") for p, f in files.items()}          # its own line endings, kept
+    redacted, done = secrets.redact_output(texts, Path(repo.local_path))
+    for path, text in redacted.items():
+        if text != texts[path]:
+            files[path].write_text(text, encoding="utf-8", newline="")
+    row.evidence = {**(row.evidence or {}), "redacted": [*((row.evidence or {}).get("redacted") or []), *done]}
+    db.flush()
+    check(db, repo, rec)
+    return view(rows[EXTERNAL])
 
 
 # ---------------------------------------------------------------- the conversion
@@ -490,8 +561,9 @@ def review_message(engine: str) -> str:
     skill = (f"the skill `{paths.REVIEW_SKILL}` (`{claude.skill_path(paths.REVIEW_SKILL)}`)" if engine == engines.CLAUDE
              else f"the skill in `{paths.SKILLS_DIR}/{paths.REVIEW_SKILL}.md`")
     return (f"Review this prepared conversion with {skill}. Do not convert anything and change no file: write only "
-            f"`{REVIEW_OUTPUT}`, as the skill says. Ask me when the code and the inputs do not settle something. Tell me "
-            "when you are done, with the number of moves and findings.")
+            f"`{REVIEW_OUTPUT}`, as the skill says. Ask me when the code and the inputs do not settle something, and agree "
+            "each amendment with me before you write it. Tell me when you are done, with the number of moves, amendments "
+            "and findings.")
 
 
 def review_section(rec: dict, engine: str) -> str:
@@ -508,8 +580,10 @@ def review_section(rec: dict, engine: str) -> str:
         f"## Review, with {engines.name(engine)}",
         "",
         "Optional, before the conversion: an assistant reads what the conversion will be told and the in-scope code, and "
-        "proposes moves in the order of the work items and findings, each with its evidence. It changes nothing else. "
-        "To leave it out, press **Skip** on the Conversion tab and give the reason.",
+        "proposes moves in the order of the work items, amendments to this conversion's instructions (a correction to a "
+        "work item's text, a file taken out of a work item, a work item for places nothing covers), each agreed with you "
+        "first, and findings, each with its evidence. It changes nothing else. To leave it out, press **Skip** on the "
+        "Conversion tab and give the reason.",
         "",
         "1. Mark the start, in PowerShell:",
         "",
@@ -521,12 +595,15 @@ def review_section(rec: dict, engine: str) -> str:
         "",
         "   > " + review_message(engine),
         "",
-        "4. Answer its questions. It writes `" + REVIEW_OUTPUT + "` and says it is done.",
+        "4. Answer its questions, and agree or decline each amendment it proposes: it writes only the ones you agree, "
+        "with your name. It writes `" + REVIEW_OUTPUT + "` and says it is done.",
         "5. On the Conversion tab, press **Check result**. The platform checks the file and that nothing else changed. "
-        "Each move is checked against the order's fixed rules; the accepted ones are applied to both assistants' inputs, "
-        "and every move, accepted or rejected with the rule, is recorded in the decision sheet. Findings are shown on the "
-        "tab, for you to act on; none is applied. A refused output names the reason: have it corrected, then press "
-        "**Check result** again.",
+        "Each move is checked against the order's fixed rules, and each amendment against the conversion's scope, the "
+        "same rules and the secret and self-containedness checks; the accepted ones are applied to both assistants' "
+        "inputs, for this conversion only, and every move and amendment, accepted or refused with the reason, is recorded "
+        "in the decision sheet. Each accepted amendment names the platform fix it suggests, on the tab and in the export "
+        "of suggested fixes. Findings are shown on the tab, for you to act on; none is applied. A refused output names "
+        "the reason: have it corrected, then press **Check result** again.",
         ""])
 
 
@@ -543,7 +620,11 @@ def external_section(rec: dict, config) -> str:
     return "\n".join([
         head, "",
         f"After the review: {config.label} prepares this conversion further, in the tool you use it with. It writes only "
-        f"into `{external.OUTPUT_DIR}/`. To leave it out, press **Skip** on the Conversion tab and give the reason.", "",
+        f"into `{external.OUTPUT_DIR}/`, which git ignores: its output stays in the worktree and is never committed. To "
+        "leave it out, press **Skip** on the Conversion tab and give the reason; its output is deleted then.", "",
+        "It names every configuration value by its file, key and line (for example `src/App/Web.config, "
+        "connectionStrings/Orders, line 12`) and never copies one: a connection string, password, token or key copied "
+        "into the output refuses it. The message below says so.", "",
         "1. Mark the start, in PowerShell:", "",
         f"   ```powershell\n   {marker_command(rec, EXTERNAL)}\n   ```", "",
         f"2. Open the worktree's folder `{rec['worktree']}` in the tool you use with {config.label}.",
@@ -551,9 +632,11 @@ def external_section(rec: dict, config) -> str:
         "```text", external.preparation_message(config), "```", "",
         f"4. Answer its questions. It writes `{external.DONE_FILE}` last.",
         "5. On the Conversion tab, press **Check result**. Its output must pass the secret, self-containedness and scope "
-        "checks (written only inside its folder, nothing else changed); then the platform commits it on the branch, for "
-        "the conversion, and records the skill, the prompt files' checksums and the time. A refused output names the "
-        "reason: have it corrected, then press **Check result** again.", ""])
+        "checks (written only inside its folder, nothing else changed); then the platform keeps it in the worktree for "
+        "the conversion, never committed, and records the skill, the prompt files' checksums, each file's checksum and "
+        "the time. A refused output names the reason: have it corrected, then press **Check result** again. One refused "
+        "only for its secrets can be kept with **Redact and keep**: every secret is replaced by `[not copied: <file>, "
+        "<key>, line <n>]`, the output is checked again, and the record lists what was redacted.", ""])
 
 
 def external_conversion_section(rec: dict, config) -> str:

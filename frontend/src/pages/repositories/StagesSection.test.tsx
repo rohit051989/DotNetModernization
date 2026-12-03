@@ -3,10 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConversionEntry, ConversionStage } from '../../types/conversion'
 import { StagesSection } from './StagesSection'
 
-const api = vi.hoisted(() => ({ checkConversionStages: vi.fn(), skipConversionStage: vi.fn() }))
+const api = vi.hoisted(() => ({ checkConversionStages: vi.fn(), skipConversionStage: vi.fn(), redactExternalOutput: vi.fn() }))
 vi.mock('../../api/conversion', () => ({
   checkConversionStages: api.checkConversionStages,
   skipConversionStage: api.skipConversionStage,
+  redactExternalOutput: api.redactExternalOutput,
+  reviewAmendmentsCsvHref: () => '/api/review-amendments?format=csv',
 }))
 
 afterEach(() => {
@@ -79,5 +81,53 @@ describe('the stages before the conversion', () => {
       entry={entry([stage('review', 'waiting'), stage('conversion', 'waiting')], 'review')} />)
     expect((screen.getByText('Check result') as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByText('Skip')).toBeNull()
+  })
+
+  it('shows each amendment with its outcome, who agreed, and the platform fix it suggests, with the export', () => {
+    render(<StagesSection repositoryId="r" viewed="github-copilot" refusal={null} onChanged={() => {}}
+      entry={entry([
+        stage('review', 'completed', { result: {
+          reorders: [], findings: [], applied: true, accepted: 0, rejected: 0, amendmentsAccepted: 1, amendmentsRefused: 1,
+          amendments: [
+            { n: 1, kind: 'add-work-item', outcome: 'accepted', agreedBy: 'A Developer', reason: 'the group check',
+              resolution: 'identity-provider-claims', places: [{ file: 'src/App/Group.cs', line: 12 }],
+              fix: { kind: 'catalog', item: 'i', resolution: 'r', subject: 'Claims (Directory)', detail: '1 place(s) not given' } },
+            { n: 2, kind: 'remove-file', outcome: 'refused', why: 'outside the conversion’s scope', agreedBy: 'A Developer',
+              reason: 'old tests', workItem: 'applying-x', file: 'tests/Old/T.cs' },
+          ] } }),
+        stage('conversion', 'waiting'),
+      ], 'conversion')} />)
+    const list = screen.getByTestId('review-amendments')
+    expect(list.textContent).toContain('applying-identity-provider-claims at src/App/Group.cs:12')
+    expect(list.textContent).toContain('Agreed with A Developer.')
+    expect(list.textContent).toContain('Suggested platform fix (catalog): Claims (Directory): 1 place(s) not given')
+    expect(list.textContent).toContain('refused, outside the conversion’s scope')
+    expect(screen.getByText('export suggested platform fixes').getAttribute('href')).toBe('/api/review-amendments?format=csv')
+  })
+
+  it('offers Redact and keep for an output the secret check refused, with the version shown; lists what was redacted', async () => {
+    api.redactExternalOutput.mockResolvedValue({ stages: [], current_stage: 'conversion' })
+    const { unmount } = render(<StagesSection repositoryId="r" viewed="github-copilot" refusal={null} onChanged={() => {}}
+      entry={entry([stage('review', 'skipped'),
+        stage('external', 'refused', { reason: 'secret check: 1 finding(s)', evidence: { refusedBy: 'secret check' } }),
+        stage('conversion', 'waiting')], 'external')} />)
+    await act(async () => { fireEvent.click(screen.getByTestId('redact-external')) })
+    expect(api.redactExternalOutput).toHaveBeenCalledWith('r', 1, 2)
+    unmount()
+    render(<StagesSection repositoryId="r" viewed="github-copilot" refusal={null} onChanged={() => {}}
+      entry={entry([stage('review', 'skipped'),
+        stage('external', 'completed', { result: { name: 'Tidy Prep', skill: 'tidy-prep', files: ['a.md'], redacted: [
+          { file: 'notes.md', line: 2, check: 'repository value', replacedBy: '[not copied: Web.config, X@connectionString, line 4]' }] } }),
+        stage('conversion', 'waiting')], 'conversion')} />)
+    expect(screen.queryByTestId('redact-external')).toBeNull()
+    expect(screen.getByTestId('external-result').textContent).toContain('never committed')
+    expect(screen.getByTestId('external-redacted').textContent).toContain('notes.md, line 2: repository value')
+  })
+
+  it('offers no Redact and keep for an output refused by another check', () => {
+    render(<StagesSection repositoryId="r" viewed="github-copilot" refusal={null} onChanged={() => {}}
+      entry={entry([stage('review', 'skipped'), stage('external', 'refused', { reason: 'scope check' }),
+        stage('conversion', 'waiting')], 'external')} />)
+    expect(screen.queryByTestId('redact-external')).toBeNull()
   })
 })

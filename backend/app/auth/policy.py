@@ -59,6 +59,8 @@ RULES: dict[tuple[str, str], str] = {
     # with a reason, is the owner's.
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/check"): OWNER,
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip"): OWNER,
+    # Redact and keep: an external preparation output refused for its secrets, redacted in its worktree and kept.
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/external/redact"): OWNER,
     # Which of its projects its conversions cover: saving prepares an unrun conversion again, on its machine.
     ("PUT", "/api/repositories/{repository_id}/scope"): OWNER,
     # A job on the owner's repository.
@@ -77,6 +79,7 @@ ON_ITS_MACHINE = {
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/verify"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/check"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip"),
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/external/redact"),
     ("PUT", "/api/repositories/{repository_id}/scope"),
 }
 

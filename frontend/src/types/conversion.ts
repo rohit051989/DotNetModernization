@@ -254,17 +254,58 @@ export interface ReviewFinding {
   files: string[]
 }
 
+/** The platform fix an accepted amendment suggests, so a correction that recurs is fixed once for every repository. */
+export interface SuggestedFix {
+  kind: 'guidance' | 'generator' | 'catalog'
+  item: string | null
+  resolution: string | null
+  subject: string
+  detail: string
+}
+
+/** One amendment of the review (app.engine.inputs.amend), agreed with the person named, with its outcome. */
+export interface ReviewAmendment {
+  n: number
+  kind: 'instruction' | 'remove-file' | 'add-work-item' | 'reorder' | null
+  outcome: 'accepted' | 'refused'
+  why?: string
+  agreedBy?: string
+  reason?: string
+  workItem?: string
+  text?: string
+  file?: string
+  item?: string | null
+  resolution?: string
+  places?: { file: string; line: number | null }[]
+  move?: string
+  before?: string
+  after?: string
+  fix?: SuggestedFix
+}
+
+/** One secret Redact and keep replaced in the external preparation's output: where, never the value. */
+export interface Redaction {
+  file: string
+  line: number
+  check: string
+  replacedBy: string
+}
+
 export interface ConversionStage {
   stage: StageName
   name: string
   status: StageStatus
   reason: string | null
   details: string[]
-  evidence: Record<string, string>
-  /** The review's: its moves with their outcome and its findings; the external preparation's: the skill, the prompt
-   * files' checksums, the time and the files kept. */
+  evidence: Record<string, unknown>
+  /** The review's: its moves and amendments with their outcome, and its findings; the external preparation's: the
+   * skill, the prompt files' checksums, the time, the files kept and what was redacted. */
   result: {
     reorders?: ReviewMove[]
+    amendments?: ReviewAmendment[]
+    amendmentsAccepted?: number
+    amendmentsRefused?: number
+    checkedBy?: string
     findings?: ReviewFinding[]
     applied?: boolean
     notApplied?: string | null
@@ -275,6 +316,7 @@ export interface ConversionStage {
     promptChecksums?: Record<string, string | null>
     at?: string
     files?: string[]
+    redacted?: Redaction[]
   }
   version: number
   updatedBy: string | null

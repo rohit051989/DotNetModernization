@@ -40,6 +40,21 @@ export function checkConversionStages(repositoryId: string, number: number) {
   )
 }
 
+/** Redact and keep: every secret in the external preparation's refused output is replaced by where it is, the output
+ * is checked again and kept; `version` is the stage's as shown. */
+export function redactExternalOutput(repositoryId: string, number: number, version: number) {
+  return api.post<{ stages: ConversionStage[]; current_stage: StageName | null }>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/stages/external/redact`,
+    undefined,
+    { version },
+  )
+}
+
+/** The export of every review amendment with the platform fix it suggests, as CSV. */
+export function reviewAmendmentsCsvHref() {
+  return apiUrl('/api/review-amendments?format=csv')
+}
+
 /** Skips a stage, with a reason; `version` is the stage's as shown (a skip from a stale copy is refused). */
 export function skipConversionStage(repositoryId: string, number: number, stage: StageName, reason: string, version: number) {
   return api.post<{ stages: ConversionStage[]; current_stage: StageName | null }>(

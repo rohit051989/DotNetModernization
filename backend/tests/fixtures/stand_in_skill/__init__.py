@@ -45,14 +45,16 @@ def mark_started(worktree: Path, stage: str) -> Path:
     return marker
 
 
-def write_review(worktree: Path, reorders: list[dict], findings: list[dict], raw: str | None = None) -> Path:
-    """What the review skill writes: its one output file (or `raw` text, for an output that fails the checks)."""
+def write_review(worktree: Path, reorders: list[dict], findings: list[dict], raw: str | None = None,
+                 amendments: list[dict] | None = None) -> Path:
+    """What the review skill writes: its one output file (or `raw` text, for an output that fails the checks), with the
+    amendments the developer agreed, when given."""
     from app.engine import stages
 
     out = worktree / stages.REVIEW_OUTPUT
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(raw if raw is not None else json.dumps({"reorders": reorders, "findings": findings}, indent=2),
-                   encoding="utf-8")
+    data = {"reorders": reorders, "findings": findings, **({"amendments": amendments} if amendments is not None else {})}
+    out.write_text(raw if raw is not None else json.dumps(data, indent=2), encoding="utf-8")
     return out
 
 

@@ -90,9 +90,17 @@ def platform_commit(worktree: Path, message: str, *, paths: list[str] | None = N
     stage those paths even where the repository's ignore rules match them."""
     from app.engine.inputs import selfcontained
 
+    from app.engine import paths as engine_paths
+
     findings = selfcontained.check_commit_message(message, vocabulary)
     if findings:
         raise CommitRefused("commit message refused: " + "; ".join(f"{f['check']} ({f['match']})" for f in findings))
+    if paths:
+        # The stages' folder (markers, the review's and the external preparation's outputs) is never staged, even when
+        # asked by name with force: what it holds stays in the worktree, ignored by git (2026-12-03).
+        paths = [p for p in paths if not engine_paths.is_under(p, (engine_paths.STAGES_DIR, engine_paths.STAGES_DIR + "/"))]
+        if not paths:
+            raise CommitRefused("nothing to commit: the stage folder is never staged")
     if paths:
         git(worktree, "add", *(["-f"] if force else []), "--", *paths)
     else:

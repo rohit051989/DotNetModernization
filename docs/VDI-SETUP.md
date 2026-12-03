@@ -1841,6 +1841,23 @@ hand. Everything else an update brings, bootstrap applies by itself. Apply every
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
 
+#### 2026-12-03, (commit "Review amendments, Redact and keep, and two review findings"): prepare unrun conversions again
+
+Update, bootstrap and restart the backend. No migration, no new setting and nothing new for the mirror: the review's
+amendments and the external preparation's redactions are kept in the stage's existing record.
+
+- A conversion prepared but not yet run: prepare it again (rescan, or save its scope again) to get the two fixes in its
+  inputs. A decided change whose places are all left unchanged is now said so in the addendum and in "Inputs
+  incomplete", instead of naming a work item that was never written; and a work item no longer lists a file of a test
+  project left out of the scope. Preparing again resets its stages, so run its review after that.
+- The review may now write amendments, each agreed with you in the session; the Conversion tab shows them and the
+  platform fix each suggests, and an admin exports them (Conversion tab, "export suggested platform fixes", or
+  `python -m app.engine.inputs.amend export`).
+- The external preparation's output is now kept in the worktree and never committed. One kept before this update stays
+  in its platform commit on that conversion's branch; nothing to do. An output refused only for its secrets can now be
+  kept with **Redact and keep**, and one refused for a provider name or another ordinary configuration value is no
+  longer refused: press **Check result** again.
+
 #### 2026-12-01, (commit of "Added call method hiearchy", imported, and "Join the migration heads; WCF non-HTTP binding texts"): rescan
 
 Update, bootstrap and restart the backend. Bootstrap republishes the dependency-assessment and outbound inventory step
