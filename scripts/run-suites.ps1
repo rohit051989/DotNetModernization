@@ -55,6 +55,10 @@
 .PARAMETER Shards
     How many processes the backend tests are split across, each with its own schema. Default: 6.
 
+.PARAMETER TestTimeLimitMinutes
+    Each backend test's time limit, in minutes of awake time: past it the test fails, naming itself, its shard and what
+    it was waiting on. Default: PLATFORM_TEST_TIME_LIMIT_MINUTES, else 10. A test may set its own (tests/limits.py).
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\run-suites.ps1
 
@@ -72,7 +76,8 @@ param(
     [string[]]$Paths = @(),
     [switch]$List,
     [int]$MaxParallel = 0,
-    [int]$Shards = 6
+    [int]$Shards = 6,
+    [double]$TestTimeLimitMinutes = 0
 )
 
 $ErrorActionPreference = 'Continue'
@@ -148,6 +153,7 @@ if (@($chosen | Where-Object { $_.name -in @('backend', 'backend tests') }).Coun
     }
 }
 $env:PLATFORM_TESTS_TIER = $Tier
+if ($TestTimeLimitMinutes -gt 0) { $env:PLATFORM_TEST_TIME_LIMIT_MINUTES = "$TestTimeLimitMinutes" }
 
 # ---- How to run each: a command, its folder, and its lane (suites in one lane run one after another)
 $shardsScript = Join-Path $root 'scripts\backend_shards.py'

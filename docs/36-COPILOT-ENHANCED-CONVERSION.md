@@ -1662,3 +1662,34 @@ Rule 20, for each engine:
   (no test project) and its characterization skill carry every change; the windows-service work item has its guidance.
 - **Claude Code**: applied. The same, from the one model through the mechanics table: its plan follows the same order,
   and its skills, `CLAUDE.md`, addendum and decision sheet carry the same text. The parity test passes.
+
+## Part Q addendum — Group checks through the code's own directory helper; each test's time limit (2026-12-04)
+
+- **An account's group check through a directory helper.** The reviewed code never reads the signed-in user's identity:
+  a service operation takes an account ID as a parameter, and a service reads that account's groups (`memberof`, with a
+  filter on `samaccountname`) through the code's own directory helper, which searches with any filter as the process
+  account. Nothing marked it a current-user check, so `identity-provider-claims` had no place and no work item (finding 1
+  of the first review). Fingerprinting 1.13.0 marks a method that asks for `memberof` with a filter on one account
+  (`samaccountname` or `userprincipalname`, with a value, never a literal: `filters.Add("samaccountname", login)`,
+  `filters["samaccountname"] = login`, or an LDAP filter built around a value) as `CURRENT_USER_IDENTITY_CHECK`, at its
+  `memberof`, with the value "directory group membership of one account (memberOf)". The helper itself, a group's
+  members (`member`), another person's details and a fixed service account stay directory lookups, under "Leave
+  unchanged". No new signal, value kind or field. The resolution's guidance adds: a place that reads the groups of an
+  account the caller passes in takes the signed-in caller's group claims when that account is the caller's own, and
+  keeps the directory lookup for any other account, saying so in the task's notes; the code ties the account to nobody,
+  so a conversion cannot assume every caller asks for itself.
+- **Each backend test's time limit.** The shard runner gives every test a limit, 10 minutes of awake time by default
+  (`PLATFORM_TEST_TIME_LIMIT_MINUTES`, `run-suites.ps1 -TestTimeLimitMinutes`, `backend_shards.py --time-limit-minutes`);
+  a test that needs longer says so (`tests.limits.time_limit`; catalog coverage's every-resolution test has 45). A watchdog
+  ticks every 5 seconds and counts only the time between ticks: a longer gap is the machine asleep, reported and not
+  counted. Past the limit the test fails, naming itself and its shard, with what it was waiting on (its stack in the
+  platform's code, its child processes, which are then ended, and its shard's database lock waits); a test that still
+  does not return within a minute stops its shard, which says so. The two 41-minute stalls of the 2026-12-04 full run
+  were the machine in Modern Standby (08:01:52 to 08:40:31, after a change of power source), not a lock or a file the
+  shards share; so was the 14-hour stall of the night before.
+
+Rule 20, for each engine:
+
+- **GitHub Copilot**: applied. The identity work item lists the group check as its place and carries the added sentence;
+  the other lookups are under "Leave unchanged".
+- **Claude Code**: applied. The same, from the one model through the mechanics table. The parity test passes.

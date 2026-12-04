@@ -115,8 +115,9 @@ code" names a file of a project left out of scope, its test projects' files incl
 **APIs only .NET Framework has, in a class library.** LINQ to SQL, System.Web in a library, Windows Identity Foundation
 and Windows Workflow each have their own work item, one place per file, before that library's bridge or retarget.
 
-**The identity-claims work item.** Its places are the signed-in user's identity and group checks, each once; a directory
-query for other users is under "Leave unchanged".
+**The identity-claims work item.** Its places are the signed-in user's identity and group checks, each once, a lookup
+of one account's groups (`memberof`) through the code's own directory helper included; a directory query for other
+users (a group's members, a person's details, the helper itself) is under "Leave unchanged".
 
 **An application on .NET Framework moving to a container.** It gets the Dockerfile and manifest work items, and a web
 application the health endpoint work item, after its own conversion; the probes call the paths the health endpoint

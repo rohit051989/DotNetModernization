@@ -176,7 +176,75 @@ namespace Core
     "lib/Vendor.Crypto.dll": "not a real assembly: a vendor's assembly kept in the repository\n",
     "Data/Data.csproj": _project("Data", [
         '<Reference Include="System" />', '<Reference Include="System.DirectoryServices" />', _ref("Core"),
-    ], ["People.cs"]),
+    ], ["People.cs", "DirectoryHelper.cs", "PersonLookup.cs"]),
+    # Shaped like the reviewed code's directory lookups (2026-12-04): the code's own helper searches with any filter, as
+    # the process account; the service reads one account's groups (memberof) through it, the account passed in by the
+    # caller; and it looks up other people: a group's members, each member's details.
+    "Data/DirectoryHelper.cs": """using System.Collections;
+using System.Collections.Generic;
+using System.DirectoryServices;
+
+namespace Data
+{
+    public static class DirectoryHelper
+    {
+        public static List<Dictionary<string, string>> Search(Hashtable filters, string[] properties, bool multi)
+        {
+            var entry = new DirectoryEntry("LDAP://directory.client-a.example", null, null, AuthenticationTypes.Secure);
+            var searcher = new DirectorySearcher(entry);
+            searcher.PropertiesToLoad.AddRange(properties);
+            var found = new List<Dictionary<string, string>>();
+            foreach (SearchResult result in searcher.FindAll())
+            {
+                var row = new Dictionary<string, string>();
+                foreach (string key in properties)
+                    row[key] = string.Join("|", result.Properties[key].Cast<object>());
+                found.Add(row);
+            }
+            return found;
+        }
+    }
+}
+""",
+    "Data/PersonLookup.cs": """using System.Collections;
+using System.Collections.Generic;
+
+namespace Data
+{
+    public class PersonLookup
+    {
+        public List<string> GetTeamCodesByAccountId(string accountId)
+        {
+            string login = accountId.Substring(accountId.IndexOf('\\\\') + 1);
+            var filters = new Hashtable();
+            filters.Add("samaccountname", login);
+            string[] properties = { "memberof" };
+            var found = DirectoryHelper.Search(filters, properties, true);
+            var codes = new List<string>();
+            foreach (string group in found[0]["memberof"].Split('|'))
+                if (group.IndexOf("CN=GRP_TEAM-") == 0) codes.Add(group.Substring(12, group.IndexOf(',') - 12));
+            return codes;
+        }
+
+        public List<string> GetTeamMembers(string teamCode)
+        {
+            var filters = new Hashtable();
+            filters.Add("samaccountname", "GRP_TEAM-" + teamCode);
+            string[] properties = { "samaccountname", "member" };
+            var found = DirectoryHelper.Search(filters, properties, true);
+            return new List<string>(found[0]["member"].Split('|'));
+        }
+
+        public string GetPersonMail(string distinguishedName)
+        {
+            var filters = new Hashtable();
+            filters.Add("distinguishedname", distinguishedName);
+            string[] properties = { "userprincipalname", "mail" };
+            return DirectoryHelper.Search(filters, properties, false)[0]["mail"];
+        }
+    }
+}
+""",
     "Data/People.cs": """using System.DirectoryServices;
 
 namespace Data

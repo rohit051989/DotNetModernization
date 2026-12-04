@@ -312,6 +312,11 @@ public sealed class ApiUsageExtractor : IFingerprintExtractor
                         break;
                 }
             }
+
+            if (!file.IsGenerated)
+            {
+                MatchGroupLookups(root, file.RelativePath, accumulator);
+            }
         }
 
         if (scan.Truncated)
@@ -358,6 +363,73 @@ public sealed class ApiUsageExtractor : IFingerprintExtractor
             Add(accumulator, "REGISTRY_ACCESS_USAGE", SignalCategories.HostingIndicator,
                 $"Microsoft.Win32.RegistryKey.{member}", path, access, QualifiedMember);
         }
+    }
+
+    /// <summary>The value of a directory lookup of one account's group membership (CURRENT_USER_IDENTITY_CHECK).</summary>
+    public const string GroupMembershipLookup = "directory group membership of one account (memberOf)";
+
+    // The attributes that name one account in a directory filter.
+    private static readonly string[] AccountAttributes = ["samaccountname", "userprincipalname"];
+
+    /// <summary>
+    /// 1.13.0: a directory lookup of one account's group membership, written in a method directly (a DirectorySearcher
+    /// with a filter on the account and memberOf among its properties) or through the code's own directory helper (a
+    /// filter keyed on the account, `filters.Add("samaccountname", account)`, and "memberof" in the properties it asks
+    /// for). It is a current-user identity check: the groups a token's claims carry. One signal per such method, at its
+    /// "memberof". A group's members ("member"), another person's details, or a filter on a literal account are not:
+    /// they stay directory lookups. Syntax only: the account is a value, never a literal.
+    /// </summary>
+    private static void MatchGroupLookups(SyntaxNode root, string path, SignalAccumulator accumulator)
+    {
+        foreach (var method in root.DescendantNodes().OfType<BaseMethodDeclarationSyntax>())
+        {
+            var body = (SyntaxNode?)method.Body ?? method.ExpressionBody;
+            if (body is null)
+            {
+                continue;
+            }
+
+            var literals = body.DescendantNodes().OfType<LiteralExpressionSyntax>()
+                .Where(l => l.IsKind(SyntaxKind.StringLiteralExpression)).ToList();
+            var memberOf = literals.FirstOrDefault(l => string.Equals(l.Token.ValueText, "memberof", StringComparison.OrdinalIgnoreCase));
+            if (memberOf is null)
+            {
+                continue;
+            }
+
+            var oneAccount = literals.Any(IsOneAccountFilter)
+                || body.DescendantNodes().OfType<InterpolatedStringExpressionSyntax>().Any(s =>
+                    s.Contents.OfType<InterpolationSyntax>().Any()
+                    && AccountAttributes.Any(a => s.ToString().Contains("(" + a + "=", StringComparison.OrdinalIgnoreCase)));
+            if (oneAccount)
+            {
+                Add(accumulator, CurrentUserIdentityCheck, SignalCategories.SourceConstruct, GroupMembershipLookup, path,
+                    memberOf, NameOnly);
+            }
+        }
+    }
+
+    private static bool IsOneAccountFilter(LiteralExpressionSyntax literal)
+    {
+        var text = literal.Token.ValueText;
+        if (AccountAttributes.Any(a => string.Equals(text, a, StringComparison.OrdinalIgnoreCase)))
+        {
+            // filters.Add("samaccountname", account): a key and a value that is not a literal.
+            if (literal.Parent is ArgumentSyntax { Parent: ArgumentListSyntax { Arguments: { Count: 2 } args } }
+                && args[0].Expression == literal && args[1].Expression is not LiteralExpressionSyntax)
+            {
+                return true;
+            }
+
+            // filters["samaccountname"] = account.
+            return literal.Parent is ArgumentSyntax { Parent: BracketedArgumentListSyntax { Parent: ElementAccessExpressionSyntax access } }
+                   && access.Parent is AssignmentExpressionSyntax assignment && assignment.Left == access
+                   && assignment.Right is not LiteralExpressionSyntax;
+        }
+
+        // "(sAMAccountName=" + account + ")": an LDAP filter built around a value.
+        return literal.Parent is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.AddExpression }
+               && AccountAttributes.Any(a => text.Contains("(" + a + "=", StringComparison.OrdinalIgnoreCase));
     }
 
     private static void MatchMethodCall(InvocationExpressionSyntax invocation, string path, SignalAccumulator accumulator)

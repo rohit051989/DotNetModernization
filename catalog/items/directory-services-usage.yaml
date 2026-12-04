@@ -62,7 +62,10 @@ resolutions:
     2. Replace each listed place: the signed-in user's identity and group checks. A user's name, e-mail
        address or identifier comes from the matching claim of the signed-in `ClaimsPrincipal`; a group
        membership check becomes a claim check (`User.IsInRole`, or an authorization policy with
-       `RequireClaim`).
+       `RequireClaim`). A place that reads the groups of an account the caller passes in (an account
+       parameter, through the code's own directory helper or not) takes the signed-in caller's group
+       claims when that account is the caller's own; for any other account it keeps the directory
+       lookup as it is, and the task's notes say so.
     3. Name the claim each check reads in configuration, so it follows the identity provider's claim
        names; never hard-code a group's name, distinguished name or identifier in code.
     4. Where the code needs directory data a token cannot carry (another user's details, a group's

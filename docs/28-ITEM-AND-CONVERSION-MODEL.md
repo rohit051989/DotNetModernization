@@ -477,6 +477,9 @@ come from registry 1.17.0: APIs only .NET Framework has, in class libraries. Eac
 occurrence, on whichever lines (`occurrence_source.also` joins a file's existing occurrence with the same value).
 `directory-services-usage` also locates the signed-in user's identity checks (`CURRENT_USER_IDENTITY_CHECK`), through an
 `atLeast` group its first condition always meets: a signal can locate places without being a reason the item applies.
+From fingerprinting 1.13.0 (2026-12-04) that signal also marks a directory lookup of one account's groups: a method that
+asks for `memberof` with a filter on one account (`samaccountname` or `userprincipalname`, with a value, never a
+literal), directly or through the code's own directory helper.
 
 Every active resolution has `engine_guidance` or is on the reviewed allow-list,
 `backend/app/seed/data/engine_guidance_allowlist.yaml`, with a reason; a test keeps it so. Guidance

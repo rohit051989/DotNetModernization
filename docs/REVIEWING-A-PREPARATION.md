@@ -236,9 +236,14 @@ use is never the classic MVC / Web API change: that change needs an application 
 self-hosting `Main`), and an incremental-adapters work item that lists only a library is a gap.
 
 **The identity-claims work item.** Its places are the signed-in user's identity and group checks
-(`WindowsIdentity.GetCurrent`, `UserPrincipal.Current`, `IsInRole`), each listed once; a directory query for other
-users or groups is under "Leave unchanged" (a token cannot carry it) and in the decision sheet's Unresolved. A place
-listed twice, or a lookup of other users among the places to change, is a gap.
+(`WindowsIdentity.GetCurrent`, `UserPrincipal.Current`, `IsInRole`), each listed once, and a directory lookup of one
+account's groups (its `memberOf`, by `samaccountname` or `userprincipalname`), written directly or through the code's
+own directory helper: the place is the method that asks for `memberof`, with the value "directory group membership of
+one account (memberOf)". Its guidance says that a place reading the groups of an account the caller passes in takes the
+caller's group claims only when that account is the caller's own. A directory query for other users or groups (a
+group's members, a person's details, the helper itself) is under "Leave unchanged" (a token cannot carry it) and in the
+decision sheet's Unresolved. A place listed twice, a lookup of other users among the places to change, or an account's
+group check through a helper left out of the places, is a gap.
 
 **An application on .NET Framework moving to a container.** When a .NET Framework application's chosen approach lands
 it in a container on the target framework (a WCF or ASMX service rewritten or moved to CoreWCF, a Windows Service or a

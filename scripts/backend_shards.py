@@ -11,6 +11,8 @@ __init__.py), so shards never share data. The modules are spread over the shards
 counts as the median.
 
 --tier quick leaves out the tests marked slow (backend\\tests\\tiers.py); --tier full (the default) runs them all.
+Each test has a time limit (--time-limit-minutes, else PLATFORM_TEST_TIME_LIMIT_MINUTES, else 10; backend\\tests\\
+limits.py), counted in awake time: past it the test fails, naming itself, its shard and what it was waiting on.
 --timings FILE writes each module's and each test's duration (seconds) as JSON; --record also rewrites
 backend\\tests\\durations.json from this run, when every module ran. --report N prints the N slowest modules and tests.
 
@@ -99,25 +101,186 @@ def _part(tests: list, k: int, n: int) -> list:
 # ---------------------------------------------------------------- one shard
 
 
+class TestTimeLimit(AssertionError):
+    """A test ran past its time limit (backend\\tests\\limits.py)."""
+
+
+# The watchdog's tick, and the gap between two ticks taken as the machine asleep rather than the test running.
+TICK = 5.0
+ASLEEP_AFTER = 60.0
+# After the limit and the child processes are ended: how long the test has to return (PLATFORM_TEST_TIME_LIMIT_GRACE_SECONDS).
+GRACE = float(os.environ.get("PLATFORM_TEST_TIME_LIMIT_GRACE_SECONDS") or 60)
+TICK = float(os.environ.get("PLATFORM_TEST_TIME_LIMIT_TICK_SECONDS") or TICK)
+
+
+def _children(pid: int) -> list[dict]:
+    """The process tree under `pid`, each {pid, name, command}: what a test waits on is most often a child process."""
+    try:
+        if os.name == "nt":
+            listed = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                     "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine"
+                                     " | ConvertTo-Json -Compress"], capture_output=True, text=True, timeout=60).stdout
+            rows = [{"pid": r["ProcessId"], "ppid": r["ParentProcessId"], "name": r["Name"],
+                     "command": r.get("CommandLine") or ""} for r in json.loads(listed or "[]")]
+        else:
+            listed = subprocess.run(["ps", "-eo", "pid=,ppid=,comm=,args="], capture_output=True, text=True, timeout=60).stdout
+            rows = []
+            for line in listed.splitlines():
+                parts = line.split(None, 3)
+                if len(parts) >= 3:
+                    rows.append({"pid": int(parts[0]), "ppid": int(parts[1]), "name": parts[2],
+                                 "command": parts[3] if len(parts) > 3 else ""})
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    rows = [r for r in rows if "Get-CimInstance Win32_Process" not in r["command"] and "ps -eo" not in r["command"]]
+    found, todo = [], [pid]
+    while todo:
+        parent = todo.pop()
+        for r in rows:
+            if r["ppid"] == parent and r["pid"] != pid and r not in found:
+                found.append(r)
+                todo.append(r["pid"])
+    return found
+
+
+def _lock_waits(schema: str | None) -> list[str]:
+    """This shard's database sessions waiting on a lock, and who holds it."""
+    if not schema:
+        return []
+    try:
+        from sqlalchemy import create_engine, text
+
+        from app.config import settings
+
+        engine = create_engine(settings.database_url, connect_args={"application_name": "platform-test-watchdog"})
+        with engine.connect() as connection:
+            rows = connection.execute(text("""
+                SELECT a.pid, a.wait_event_type, a.wait_event, left(a.query, 160), pg_blocking_pids(a.pid)
+                FROM pg_stat_activity a WHERE a.application_name = :schema AND a.wait_event_type = 'Lock'"""),
+                {"schema": schema}).all()
+        engine.dispose()
+        return [f"session {pid} waits on a {kind} {event} lock held by {', '.join(map(str, holders)) or 'nobody known'}: {query}"
+                for pid, kind, event, query, holders in rows]
+    except Exception as error:                              # the report never fails for want of a database
+        return [f"lock waits not read: {error}"]
+
+
+def _stack(thread_id: int) -> list[str]:
+    """Where the test's thread is now: its innermost frames in the platform's own code, last first."""
+    import traceback
+
+    frame = sys._current_frames().get(thread_id)
+    if frame is None:
+        return []
+    frames = [f for f in traceback.extract_stack(frame) if str(BACKEND) in f.filename or str(ROOT / "scripts") in f.filename]
+    return [f"{Path(f.filename).relative_to(ROOT).as_posix()}:{f.lineno} in {f.name}: {f.line}" for f in frames[-6:]][::-1]
+
+
+def _end(processes: list[dict]) -> None:
+    for p in processes:
+        try:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(p["pid"])], capture_output=True, timeout=60)
+            else:
+                os.kill(p["pid"], 9)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+class Watchdog:
+    """One test's time limit, counted in awake time. Past it: the test is failed with a report of what it was waiting on
+    (its stack, its child processes, its shard's lock waits), its child processes are ended so it can return, and if it
+    still has not after GRACE, the shard writes what it has and stops, naming the test."""
+
+    def __init__(self, test, limit: float, shard: str, on_stuck):
+        import threading
+
+        self.test, self.limit, self.shard, self.on_stuck = test, limit, shard, on_stuck
+        self.awake, self.asleep, self.report = 0.0, 0.0, None
+        self.done = threading.Event()
+        self.main = threading.get_ident()
+        self.thread = threading.Thread(target=self._watch, daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.done.set()
+
+    def _watch(self) -> None:
+        last = time.monotonic()
+        while not self.done.wait(TICK):
+            now = time.monotonic()
+            gap, last = now - last, now
+            if gap > ASLEEP_AFTER:
+                self.asleep += gap                 # the machine slept: not the test's time
+                continue
+            self.awake += gap
+            if self.awake >= self.limit:
+                self._expire()
+                return
+
+    def _expire(self) -> None:
+        children = _children(os.getpid())
+        said = f"{self.limit / 60:.0f} min" if self.limit >= 60 else f"{self.limit:.0f} s"
+        lines = [f"{self.test.id()} ran past its time limit of {said} of awake time, in shard "
+                 f"{self.shard}" + (f" (the machine also slept {self.asleep / 60:.0f} min, not counted)" if self.asleep else "")]
+        stack = _stack(self.main)
+        lines += ["waiting in:"] + [f"  {s}" for s in stack] if stack else ["waiting in: not known"]
+        lines += ["child processes, ended now:"] + [f"  {c['pid']} {c['name']}: {c['command'][:200]}" for c in children] \
+            if children else ["child processes: none"]
+        waits = _lock_waits(os.environ.get("PLATFORM_TEST_SCHEMA"))
+        lines += ["database lock waits:"] + [f"  {w}" for w in waits] if waits else ["database lock waits: none"]
+        self.report = "\n".join(lines)
+        print("\nTIME LIMIT: " + self.report, file=sys.stderr, flush=True)
+        _end(children)
+        if not self.done.wait(GRACE):
+            self.on_stuck(self)
+
+
 def worker(out: Path, modules: list[str]) -> int:
     sys.path.insert(0, str(BACKEND))
     os.chdir(BACKEND)
     import unittest
 
+    from tests import limits
+
     tests: dict[str, float] = {}
     module_times: dict[str, float] = {}
+    shard = os.environ.get("PLATFORM_TEST_SHARD", "?")
+
+    def stuck(dog: Watchdog) -> None:
+        """The test never returned, even with its child processes ended: record it failed and stop this shard."""
+        result.failures.append((dog.test, dog.report + f"\nit did not return within {GRACE:.0f} s after that: shard "
+                                                       f"{shard} stopped here; its remaining tests did not run."))
+        write(stopped=dog.test.id())
+        sys.stderr.flush()
+        os._exit(1)
 
     class Timed(unittest.TextTestResult):
         def startTest(self, test):
             self._began = time.perf_counter()
+            self._dog = Watchdog(test, limits.seconds_for(test), shard, stuck)
             super().startTest(test)
 
         def stopTest(self, test):
+            self._dog.stop()
+            if self._dog.report is not None:
+                try:
+                    raise TestTimeLimit(self._dog.report)
+                except TestTimeLimit:
+                    self.addFailure(test, sys.exc_info())
             tests[test.id()] = round(time.perf_counter() - self._began, 3)
             super().stopTest(test)
 
     loader = unittest.TestLoader()
     result = Timed(unittest.runner._WritelnDecorator(sys.stderr), descriptions=True, verbosity=1)
+
+    def write(stopped: str | None = None) -> None:
+        out.write_text(json.dumps({
+            "schema": os.environ.get("PLATFORM_TEST_SCHEMA"),   # this shard's own, set by importing backend\tests
+            "modules": module_times, "tests": tests, "ran": result.testsRun, "skipped": len(result.skipped),
+            "failures": sorted(t.id() for t, _ in result.failures), "errors": sorted(t.id() for t, _ in result.errors),
+            "unexpected_successes": len(result.unexpectedSuccesses), "stopped": stopped,
+        }, indent=1, sort_keys=True), encoding="utf-8")
     began = time.perf_counter()
     def flat(suite):
         for t in suite:
@@ -150,12 +313,7 @@ def worker(out: Path, modules: list[str]) -> int:
     details = [f"{name}={n}" for name, n in (("failures", len(result.failures)), ("errors", len(result.errors)),
                                              ("skipped", len(result.skipped))) if n]
     stream.writeln(("OK" if ok else "FAILED") + (f" ({', '.join(details)})" if details else ""))
-    out.write_text(json.dumps({
-        "schema": os.environ.get("PLATFORM_TEST_SCHEMA"),   # this shard's own, set by importing backend\tests
-        "modules": module_times, "tests": tests, "ran": result.testsRun, "skipped": len(result.skipped),
-        "failures": sorted(t.id() for t, _ in result.failures), "errors": sorted(t.id() for t, _ in result.errors),
-        "unexpected_successes": len(result.unexpectedSuccesses),
-    }, indent=1, sort_keys=True), encoding="utf-8")
+    write()
     sys.stderr.flush()
     return 0 if ok else 1
 
@@ -175,7 +333,8 @@ def run(shards: int, tier: str, modules: list[str], log_dir: Path) -> tuple[int,
         log = log_dir / f"shard-{n}.log"
         handle = log.open("w", encoding="utf-8")
         process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--worker", "--out", str(out), *group],
-                                   cwd=BACKEND, env=env, stdout=handle, stderr=subprocess.STDOUT)
+                                   cwd=BACKEND, env={**env, "PLATFORM_TEST_SHARD": str(n)}, stdout=handle,
+                                   stderr=subprocess.STDOUT)
         running.append({"n": n, "process": process, "handle": handle, "out": out, "log": log, "modules": group,
                         "began": time.monotonic()})
     merged = {"modules": {}, "tests": {}, "ran": 0, "skipped": 0, "failures": [], "errors": []}
@@ -198,6 +357,8 @@ def run(shards: int, tier: str, modules: list[str], log_dir: Path) -> tuple[int,
             merged["errors"] += data["errors"]
         state = "passed" if code == 0 else f"FAILED (exit {code})"
         ran = f"{data['ran']} tests" if data else "no result written"
+        if data and data.get("stopped"):
+            ran += f"; stopped at {data['stopped']}, past its time limit: the shard's remaining tests did not run"
         print(f"   shard {shard['n']}: {state}, {ran}, {minutes:.1f} min ({len(shard['modules'])} modules)", flush=True)
         if code != 0:
             failed.append(shard)
@@ -236,6 +397,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--record", action="store_true", help="rewrite backend\\tests\\durations.json from this run")
     parser.add_argument("--report", type=int, default=0, help="print the N slowest modules and tests")
     parser.add_argument("--log-dir", help="where each shard's log goes (default: a new temporary folder)")
+    parser.add_argument("--time-limit-minutes", type=float,
+                        help="each test's time limit, in minutes of awake time (default PLATFORM_TEST_TIME_LIMIT_MINUTES, "
+                             "else 10; backend/tests/limits.py)")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--out", help=argparse.SUPPRESS)
     parser.add_argument("names", nargs="*", help=argparse.SUPPRESS)
@@ -243,6 +407,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.worker:
         return worker(Path(args.out), args.names)
 
+    if args.time_limit_minutes:
+        os.environ["PLATFORM_TEST_TIME_LIMIT_MINUTES"] = str(args.time_limit_minutes)
     every = modules_of_suite()
     modules = args.modules or every
     log_dir = Path(args.log_dir) if args.log_dir else Path(tempfile.mkdtemp(prefix="mp-backend-shards-"))

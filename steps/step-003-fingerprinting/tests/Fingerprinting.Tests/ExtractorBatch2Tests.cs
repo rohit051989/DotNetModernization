@@ -1009,6 +1009,93 @@ public sealed class ExtractorBatch2Tests
     }
 
     [Fact]
+    public async Task ApiUsage_finds_one_accounts_group_lookup_through_the_codes_own_directory_helper()
+    {
+        // Shaped like a reviewed repository's code (2026-12-04): a directory helper searching with any filter, a service
+        // reading one account's memberOf through it, and two lookups of other people: a group's members, and a person.
+        using var repo = new TempRepo();
+        repo.Write("Directory/DirectoryHelper.cs", """
+            using System.Collections;
+            using System.Collections.Generic;
+            using System.DirectoryServices;
+            public static class DirectoryHelper
+            {
+                public static List<Dictionary<string, string>> Search(Hashtable filters, string[] properties, int limit, bool multi)
+                {
+                    var entry = new DirectoryEntry(Settings.Path, null, null, AuthenticationTypes.Secure);
+                    var searcher = new DirectorySearcher(entry);
+                    searcher.PropertiesToLoad.Add("samaccountname");
+                    searcher.Filter = "(&(objectClass=user))";
+                    return new List<Dictionary<string, string>>();
+                }
+            }
+            """);
+        repo.Write("Services/PersonLookup.cs", """
+            using System.Collections;
+            using System.Collections.Generic;
+            public class PersonLookup
+            {
+                public List<string> GetTeamCodesByAccountId(string accountId)
+                {
+                    string login = accountId.Substring(accountId.IndexOf('\\') + 1);
+                    var filters = new Hashtable();
+                    filters.Add("samaccountname", login);
+                    string[] properties = { "memberof" };
+                    var found = DirectoryHelper.Search(filters, properties, 30, true);
+                    var codes = new List<string>();
+                    foreach (var group in found[0]["memberof"].Split('|'))
+                        if (group.IndexOf("CN=GRP_TEAM-") == 0) codes.Add(group.Substring(12));
+                    return codes;
+                }
+
+                public List<string> GetTeamMembers(string teamCode)
+                {
+                    var filters = new Hashtable();
+                    filters.Add("samaccountname", "GRP_TEAM-" + teamCode);
+                    string[] properties = { "samaccountname", "member" };
+                    DirectoryHelper.Search(filters, properties, 30, true);
+                    return new List<string>();
+                }
+
+                private string GetPerson(Hashtable filters)
+                {
+                    string[] properties = { "userprincipalname", "displayname", "mail" };
+                    DirectoryHelper.Search(filters, properties, 30, false);
+                    return "";
+                }
+
+                public string GroupsOf(string login)
+                {
+                    using var searcher = new System.DirectoryServices.DirectorySearcher("(sAMAccountName=" + login + ")");
+                    searcher.PropertiesToLoad.Add("memberOf");
+                    return searcher.FindOne()?.Path;
+                }
+
+                public string FixedAccount()
+                {
+                    var filters = new Hashtable();
+                    filters.Add("samaccountname", "svc-batch");
+                    string[] properties = { "memberof" };
+                    DirectoryHelper.Search(filters, properties, 30, true);
+                    return "";
+                }
+            }
+            """);
+
+        var signals = await Extract(new ApiUsageExtractor(), repo);
+
+        var checks = signals.Where(s => s.Name == ApiUsageExtractor.CurrentUserIdentityCheck).ToList();
+        var check = Assert.Single(checks);
+        Assert.Equal((ApiUsageExtractor.GroupMembershipLookup, "Services/PersonLookup.cs"), (check.Value, check.SourcePath));
+        // The account's group check, through the helper, and the same written directly; never the group's members, a
+        // person's details or a fixed service account.
+        Assert.Equal([("PersonLookup", "GetTeamCodesByAccountId", 10), ("PersonLookup", "GroupsOf", 37)],
+            check.Evidence.Select(e => (e.DeclaringType, e.Member, e.LineStart)).OrderBy(e => e.LineStart).ToList());
+        // The helper itself is a directory lookup, unchanged.
+        Assert.Contains(signals, s => s.Name == "DIRECTORY_SERVICES_USAGE" && s.SourcePath == "Directory/DirectoryHelper.cs");
+    }
+
+    [Fact]
     public async Task PathLiteral_reads_no_hostname_in_a_claim_type_or_an_xml_namespace()
     {
         using var repo = new TempRepo();

@@ -24,6 +24,8 @@ from unittest import mock
 
 from sqlalchemy import text
 
+from tests.limits import time_limit
+
 from app import models
 from app.config import settings
 from app.db import SessionLocal
@@ -195,6 +197,7 @@ class CatalogCoverageOnAScannedRepository(unittest.TestCase):
                 missing.append(f"{item_id}: not at {absent}; found at {sorted((p, f or '') for p, f in found.get(item_id, set()))}")
         self.assertEqual(missing, [], "\n".join(missing))
 
+    @time_limit(minutes=45)         # every resolution in turn, both engines each: 20 to 27 minutes on a loaded machine
     def test_2_every_resolution_with_guidance_reaches_both_engines_in_plan_order_with_no_gap(self):
         failures = []
         for item_id in sorted(fixture.EXPECTED):

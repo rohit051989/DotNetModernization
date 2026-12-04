@@ -228,7 +228,8 @@ class LayeredRepository(unittest.TestCase):
         blockers = {(lib["project"], b["what"]) for lib in model["class_libraries"] for b in lib.get("blockers") or []}
         self.assertEqual(blockers, {("Common/Common.csproj", "Legacy.WebApi 5.2.2"), ("Common/Common.csproj", "Vendor.Crypto"),
                                     ("Data/Data.csproj", "System.DirectoryServices (Active Directory) usage")})
-        self.assertEqual(len(render.bridge_blocked(model)), 3)
+        self.assertEqual(len(render.bridge_blocked(model)),
+                         sum(len(lib.get("blockers") or []) for lib in model["class_libraries"]))
         for engine, texts in files.items():
             with self.subTest(engine=engine):
                 sheet = self.one(texts, "decision-sheet.md")
@@ -261,6 +262,37 @@ class LayeredRepository(unittest.TestCase):
                     self.assertIn("2 project(s) are outside this conversion's scope", scope)
                     self.assertNotIn("Build/Scan.proj", scope)
                     self.assertIn("| Scan | `Build/Scan.proj` |", self.section(body, "## Not converted by this track"))
+
+    def test_2_an_accounts_group_check_through_the_directory_helper_is_a_place_of_the_identity_work_item(self):
+        """Item 2 (2026-12-04): the code reads one account's groups (memberof) through its own directory helper. With
+        identity-provider-claims chosen, that check is the identity work item's place in both engines; the helper itself,
+        a group's members and another person's details stay under "Leave unchanged"."""
+        self.db.query(models.EngagementDecision).filter_by(engagement_id=self.ENGAGEMENT).delete()
+        self.db.add(models.EngagementDecision(engagement_id=self.ENGAGEMENT, item_id="directory-services-usage",
+                                              resolution_id="identity-provider-claims", status="approved",
+                                              approver_name="Test", rationale="chosen for the test"))
+        self.db.commit()
+        try:
+            model, files = self.inputs()
+            item = next(i for i in model["items"] if i["id"] == "directory-services-usage")
+            plan = render.plan_item(item)
+            places = sorted(render._site(o, (o["lines"] or [None])[0]).strip("`") for o in plan["apply"])
+            self.assertEqual(places, ["Data/PersonLookup.cs:13"])
+            kept = sorted({o["file"] for o in plan["unresolved"]})
+            self.assertEqual(kept, ["Data/DirectoryHelper.cs", "Data/People.cs"])
+            for engine, texts in files.items():
+                with self.subTest(engine=engine):
+                    skill = self.skill(texts, engine, "applying-identity-provider-claims")
+                    self.assertIn("- `Data/PersonLookup.cs:13` (Data/Data.csproj): `directory group membership of one "
+                                  "account (memberOf)`", self.section(skill, "## Places"))
+                    unchanged = self.section(skill, "## Leave unchanged")
+                    self.assertIn("`Data/DirectoryHelper.cs:", unchanged)
+                    self.assertIn("`Data/People.cs:9`", unchanged)
+                    self.assertNotIn("PersonLookup.cs:2", unchanged)   # GetTeamMembers and GetPersonMail are no places
+                    self.assertIn("for any other account it keeps the directory lookup", " ".join(skill.split()))
+        finally:
+            self.db.query(models.EngagementDecision).filter_by(engagement_id=self.ENGAGEMENT).delete()
+            self.db.commit()
 
     def test_windows_service_guidance_reaches_both_engines(self):
         """The windows-service default's guidance (2026-12-03), from the catalog, in both engines' work item."""

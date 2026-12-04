@@ -1842,6 +1842,14 @@ hand. Everything else an update brings, bootstrap applies by itself. Apply every
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
 
+#### 2026-12-04, (commit "Group checks through a directory helper, and each test's time limit"): rescan
+
+Update, bootstrap and restart the backend. No migration, no new setting for the platform and nothing new for the mirror.
+Bootstrap rebuilds the step programs and seeds the identity-claims guidance's added sentence.
+
+- Rescan each repository whose code reads an account's groups through its own directory helper: the check becomes a
+  place of the identity-claims work item. Then prepare its unrun conversions again (the rescan does it).
+
 #### 2026-12-03, (commit "Format transition points, one verdict per package, and review findings 3 to 9"): rescan, then prepare unrun conversions again
 
 Update, bootstrap and restart the backend. No migration and nothing new for the mirror. Bootstrap rebuilds the step
