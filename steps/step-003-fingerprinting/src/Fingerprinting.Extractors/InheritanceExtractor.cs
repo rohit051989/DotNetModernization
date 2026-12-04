@@ -17,24 +17,9 @@ public sealed class InheritanceExtractor : IFingerprintExtractor
 
     public string Name => ExtractorName;
 
-    private static readonly IReadOnlyDictionary<string, string> Rules =
-        new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["Page"] = "PAGE_BASE_CLASS",
-            ["UserControl"] = "USER_CONTROL_BASE_CLASS",
-            ["Controller"] = "CONTROLLER_BASE_CLASS",
-            ["ApiController"] = "API_CONTROLLER_BASE_CLASS",
-            ["ControllerBase"] = "CONTROLLER_BASE_BASE_CLASS",
-            ["ServiceBase"] = "SERVICE_BASE_BASE_CLASS",
-            ["BackgroundService"] = "BACKGROUND_SERVICE_BASE_CLASS",
-            ["IHostedService"] = "IHOSTED_SERVICE_BASE_CLASS",
-            ["DbContext"] = "DB_CONTEXT_BASE_CLASS",
-            ["MasterPage"] = "MASTER_PAGE_BASE_CLASS",
-            ["IHttpHandler"] = "IHTTP_HANDLER_BASE_CLASS",
-            ["IHttpModule"] = "IHTTP_MODULE_BASE_CLASS",
-            // Registry 1.17.0: LINQ to SQL's context, which has no implementation on the target framework.
-            ["DataContext"] = "DATACONTEXT_BASE_CLASS",
-        };
+    /// <summary>The rules live in Fingerprinting.Analysis (<see cref="Fingerprinting.Analysis.BaseClassSignals"/>), so
+    /// outbound-invocation-inventory's backend reach finds a data context by the same rule.</summary>
+    private static IReadOnlyDictionary<string, string> Rules => Fingerprinting.Analysis.BaseClassSignals.Rules;
 
     public bool CanProcess(ProjectContext context) => Directory.Exists(context.ProjectDirectory);
 

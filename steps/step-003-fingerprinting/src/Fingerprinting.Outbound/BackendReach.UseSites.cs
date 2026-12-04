@@ -14,17 +14,23 @@ namespace Fingerprinting.Outbound;
 /// </summary>
 public static partial class BackendReach
 {
-    private static readonly HashSet<string> ContextBases = new(StringComparer.Ordinal)
-    {
-        "DbContext", "IdentityDbContext", "ObjectContext",
-    };
+    /// <summary>The bases a context class lists: Entity Framework's, and LINQ to SQL's <c>DataContext</c> by the very rule
+    /// the linq-to-sql-usage catalog item is detected by (<see cref="BaseClassSignals.DataContext"/>).</summary>
+    private static readonly HashSet<string> ContextBases = new(
+        new[] { "DbContext", "IdentityDbContext", "ObjectContext" }.Concat(BaseClassSignals.BasesFor(BaseClassSignals.DataContext)),
+        StringComparer.Ordinal);
 
-    /// <summary>A member of a context that reaches the database besides its sets.</summary>
+    /// <summary>A member of a context that reaches the database besides its sets: Entity Framework's, and LINQ to SQL's
+    /// <c>GetTable&lt;T&gt;</c>, <c>SubmitChanges</c>, <c>ExecuteQuery</c> and <c>ExecuteCommand</c>.</summary>
     private static readonly HashSet<string> ContextMembers = new(StringComparer.Ordinal)
     {
         "Database", "Set", "Entry", "Add", "AddAsync", "AddRange", "AddRangeAsync", "Remove", "RemoveRange", "Update", "UpdateRange",
         "Attach", "Find", "FindAsync",
+        "GetTable", "SubmitChanges", "ExecuteQuery", "ExecuteCommand",
     };
+
+    /// <summary>The property types that are a context's sets: Entity Framework's, and LINQ to SQL's <c>Table&lt;T&gt;</c>.</summary>
+    private static readonly HashSet<string> SetTypes = new(StringComparer.Ordinal) { "DbSet", "DbQuery", "Table" };
 
     private const int MaxMembersInLabel = 3;
 
@@ -164,7 +170,7 @@ public static partial class BackendReach
         var names = ConnectionNames(pairs, contexts, index);
         var targets = contexts.ToDictionary(
             c => c,
-            c => databases.Where(d => names.TryGetValue(c, out var n) && n.Contains(d.Database!.Name!)).ToList(),
+            c => databases.Where(d => names.TryGetValue(c, out var n) && NamesConnection(n, d.Database!.Name!)).ToList(),
             StringComparer.Ordinal);
         var sets = contexts.ToDictionary(c => c, c => SetNames(c, index, new HashSet<string>(StringComparer.Ordinal)), StringComparer.Ordinal);
 
@@ -202,31 +208,74 @@ public static partial class BackendReach
                     AddHeld(holders, parameter.Identifier.Text, parameter.Type, contexts);
                 }
 
-                foreach (var declaration in method.DescendantNodes().OfType<VariableDeclarationSyntax>())
+                AddLocals(holders, method, contexts);
+                found.AddRange(UsesIn(method, holders, sets, targets, file));
+            }
+        }
+
+        // A lambda in top-level statements (a minimal API handler: app.MapGet("/x", (OrdersDb db) => …)): its parameters
+        // and locals of a context type.
+        foreach (var file in index.Files.Values.Where(f => f.Root.Members.OfType<GlobalStatementSyntax>().Any()))
+        {
+            var lambdas = file.Root.Members.OfType<GlobalStatementSyntax>().SelectMany(g => g.DescendantNodes().OfType<ParenthesizedLambdaExpressionSyntax>());
+            foreach (var lambda in lambdas)
+            {
+                var holders = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var parameter in lambda.ParameterList.Parameters)
                 {
-                    foreach (var variable in declaration.Variables)
-                    {
-                        AddHeld(holders, variable.Identifier.Text, declaration.Type, contexts);
-                    }
+                    AddHeld(holders, parameter.Identifier.Text, parameter.Type, contexts);
                 }
 
-                if (holders.Count == 0)
-                {
-                    continue;
-                }
-
-                foreach (var group in ContextUses(method, holders, sets).GroupBy(u => u.Context, StringComparer.Ordinal))
-                {
-                    var first = group.OrderBy(u => u.Top.SpanStart).First();
-                    var members = string.Join(", ", group.Select(u => u.Member).Distinct(StringComparer.Ordinal).Take(MaxMembersInLabel));
-                    var at = CallSiteOf(file, first.Top);
-                    found.AddRange(targets[group.Key].Select(t => new Site(t.InvocationId, Mechanisms.Database, $"{t.Database!.Name}: {members}", at)));
-                }
+                AddLocals(holders, lambda, contexts);
+                found.AddRange(UsesIn(lambda, holders, sets, targets, file));
             }
         }
 
         return found;
     }
+
+    /// <summary>Locals of a context type: declared with it, or <c>var db = new ShopDataContext(…)</c>.</summary>
+    private static void AddLocals(Dictionary<string, string> holders, SyntaxNode scope, IReadOnlySet<string> contexts)
+    {
+        foreach (var declaration in scope.DescendantNodes().OfType<VariableDeclarationSyntax>())
+        {
+            foreach (var variable in declaration.Variables)
+            {
+                var type = declaration.Type.IsVar && variable.Initializer?.Value is ObjectCreationExpressionSyntax creation
+                    ? creation.Type
+                    : declaration.Type;
+                AddHeld(holders, variable.Identifier.Text, type, contexts);
+            }
+        }
+    }
+
+    /// <summary>One call per context used in <paramref name="scope"/>, to each database that context reaches.</summary>
+    private static IEnumerable<Site> UsesIn(
+        SyntaxNode scope, IReadOnlyDictionary<string, string> holders, IReadOnlyDictionary<string, HashSet<string>> sets,
+        IReadOnlyDictionary<string, List<Invocation>> targets, ParsedFile file)
+    {
+        if (holders.Count == 0)
+        {
+            yield break;
+        }
+
+        foreach (var group in ContextUses(scope, holders, sets).GroupBy(u => u.Context, StringComparer.Ordinal))
+        {
+            var first = group.OrderBy(u => u.Top.SpanStart).First();
+            var members = string.Join(", ", group.Select(u => u.Member).Distinct(StringComparer.Ordinal).Take(MaxMembersInLabel));
+            var at = CallSiteOf(file, first.Top);
+            foreach (var target in targets[group.Key])
+            {
+                yield return new Site(target.InvocationId, Mechanisms.Database, $"{target.Database!.Name}: {members}", at);
+            }
+        }
+    }
+
+    /// <summary>Whether a connection name the code carries is the database's: the same name, or the setting a LINQ to SQL
+    /// designer reads (<c>Settings.Default.ShopConnectionString</c>), which configuration names in full
+    /// (<c>App.Properties.Settings.ShopConnectionString</c>).</summary>
+    private static bool NamesConnection(IReadOnlySet<string> names, string database) =>
+        names.Contains(database) || names.Any(n => database.EndsWith(".Settings." + n, StringComparison.Ordinal));
 
     /// <summary>The repository's context classes: those listing a context base, directly or through another.</summary>
     private static HashSet<string> ContextTypes(IEnumerable<DeclaredType> types)
@@ -271,7 +320,28 @@ public static partial class BackendReach
         {
             if (contexts.Contains(type.Name))
             {
-                Add(type.Name, type.Syntax, type);   // OnConfiguring / constructor: GetConnectionString("name")
+                Add(type.Name, type.Syntax, type);   // OnConfiguring / constructor: GetConnectionString("name"), ConnectionStrings["name"]
+
+                // A LINQ to SQL designer constructor: base(global::App.Properties.Settings.Default.ShopConnectionString, mappingSource).
+                foreach (var initializer in type.Syntax.DescendantNodes().OfType<ConstructorInitializerSyntax>())
+                {
+                    var settings = initializer.ArgumentList.Arguments.Select(a => a.Expression).OfType<MemberAccessExpressionSyntax>()
+                        .Where(m => m.Expression is MemberAccessExpressionSyntax { Name.Identifier.Text: "Default" } owner
+                                    && owner.Expression.ToString().EndsWith("Settings", StringComparison.Ordinal));
+                    foreach (var setting in settings)
+                    {
+                        names[type.Name].Add(setting.Name.Identifier.Text);
+                    }
+                }
+            }
+
+            // new ShopDataContext(ConfigurationManager.ConnectionStrings["Shop"].ConnectionString), wherever it is made.
+            foreach (var creation in type.Syntax.DescendantNodes().OfType<ObjectCreationExpressionSyntax>())
+            {
+                if (DeclaredTypeName(creation.Type) is { } created && contexts.Contains(created) && creation.ArgumentList is { } arguments)
+                {
+                    Add(created, arguments, type);
+                }
             }
 
             foreach (var call in type.Syntax.DescendantNodes().OfType<InvocationExpressionSyntax>())
@@ -307,7 +377,7 @@ public static partial class BackendReach
         foreach (var type in index.ByName[context])
         {
             sets.UnionWith(type.Syntax.Members.OfType<PropertyDeclarationSyntax>()
-                .Where(p => DeclaredTypeName(p.Type) is "DbSet" or "DbQuery")
+                .Where(p => DeclaredTypeName(p.Type) is { } setType && SetTypes.Contains(setType))
                 .Select(p => p.Identifier.Text));
             foreach (var baseName in type.BaseNames.Where(b => index.ByName.Contains(b)))
             {
@@ -340,10 +410,10 @@ public static partial class BackendReach
     /// <summary>Each use of a held context in a method: <c>_db.Accounts…</c>, <c>this._db.SaveChangesAsync()</c>. The
     /// node is the whole chain, so its line is where the statement reads.</summary>
     private static List<(SyntaxNode Top, string Context, string Member)> ContextUses(
-        MethodDeclarationSyntax method, IReadOnlyDictionary<string, string> holders, IReadOnlyDictionary<string, HashSet<string>> sets)
+        SyntaxNode scope, IReadOnlyDictionary<string, string> holders, IReadOnlyDictionary<string, HashSet<string>> sets)
     {
         var uses = new List<(SyntaxNode, string, string)>();
-        foreach (var identifier in method.DescendantNodes().OfType<IdentifierNameSyntax>())
+        foreach (var identifier in scope.DescendantNodes().OfType<IdentifierNameSyntax>())
         {
             if (!holders.TryGetValue(identifier.Identifier.Text, out var context))
             {

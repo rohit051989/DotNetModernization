@@ -5,7 +5,7 @@ import { LimitedList } from '../../components/LimitedList'
 import { useToast } from '../../components/Toast'
 import type { ConversionScope, ScopeProblem, ScopeProject, ScopeSolution } from '../../types/scope'
 import { counted } from './repositoryTabs'
-import { changes, problems, sameDraft, setSolution, solutionState, type Draft } from './scopeDraft'
+import { changes, problems, sameDraft, setSolution, solutionState, testsLeftOut, type Draft } from './scopeDraft'
 
 interface RepositoryScopeSectionProps {
   repositoryId: string
@@ -81,6 +81,7 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
   }, [discardToken, discard])
 
   const warnings = useMemo(() => (scope ? problems(scope.projects, draft) : []), [scope, draft])
+  const untested = useMemo(() => (scope ? testsLeftOut(scope.projects, draft) : []), [scope, draft])
 
   if (failed) return <p className="text-sm text-red-600">{failed}</p>
   if (!scope) return <p className="text-sm text-neutral-400">Loading scope…</p>
@@ -291,6 +292,7 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
       {!refused && warnings.length > 0 && (
         <ProblemList problems={warnings} title={counted(warnings.length, 'warning')} tone="amber" testId="scope-warnings" name={name} onFix={fix} />
       )}
+      {untested.length > 0 && <TestsLeftOut untested={untested} name={name} />}
 
       {reviewing && (
         <div className="space-y-2 rounded border border-violet-200 bg-violet-50 px-3 py-2 text-sm" data-testid="scope-summary">
@@ -301,6 +303,7 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
             {counted(change.workItemsOut, 'work item')} move out of scope; {counted(change.workItemsBack, 'work item')} move back into scope.
           </p>
           <p className="text-xs text-neutral-600">{scope.on_save.note}</p>
+          {untested.length > 0 && <TestsLeftOut untested={untested} name={name} />}
           <label className="block text-xs text-neutral-700">
             Reason (optional)
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 text-sm" />
@@ -498,5 +501,25 @@ function SolutionRow({
         </div>
       )}
     </li>
+  )
+}
+
+/** Review finding 6 (2026-12-03): test projects of kept projects left out of the scope. Saving is allowed; verification
+ * cannot run their tests, and with every test project out, the conversion's own solution holds no test. */
+function TestsLeftOut({ untested, name }: { untested: { project: { path: string; name: string }; tests: string[] }[]; name: (path?: string) => string }) {
+  return (
+    <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" data-testid="scope-tests-left-out">
+      <p className="font-medium">
+        {untested.length} test project{untested.length === 1 ? '' : 's'} of kept projects left out: verification cannot run their tests.
+      </p>
+      <ul className="mt-1 list-disc pl-4">
+        {untested.map((t) => (
+          <li key={t.project.path}>
+            {t.project.name} tests {t.tests.map(name).join(', ')}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1">Keep them to have their tests checked, or save as it is: the conversion is told which tests it can run, even when none.</p>
+    </div>
   )
 }

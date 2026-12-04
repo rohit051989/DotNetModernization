@@ -122,6 +122,23 @@ describe('RepositoryScopeSection', () => {
     expect(dirty).toHaveBeenLastCalledWith(false)
   })
 
+  it("leaving out a kept project's test project warns, in the draft and before saving, and still saves", async () => {
+    const scope = scopeWith([], 0)
+    scope.projects = scope.projects.map((p) => (p.name === 'Old' ? { ...p, isTest: true } : p))
+    server.scope = scope
+    await open()
+    expect(screen.queryByTestId('scope-tests-left-out')).toBeNull()
+    await click(box('Project Old'))
+    expect(screen.getByTestId('scope-tests-left-out').textContent).toContain('1 test project of kept projects left out: verification cannot run their tests.')
+    expect(screen.getByTestId('scope-tests-left-out').textContent).toContain('Old tests Core')
+    expect(screen.queryByTestId('scope-warnings')).toBeNull()
+    await click(button('Save…'))
+    expect(within(screen.getByTestId('scope-summary')).getByTestId('scope-tests-left-out')).toBeTruthy()
+    server.save.mockResolvedValue({ version: 1, newlyExcluded: [P('Old')], reIncluded: [], reprepare_job_execution_id: null, note: 'Saved.', warnings: [] })
+    await click(button('Save scope'))
+    expect(server.save).toHaveBeenCalledWith('r', [P('Old')], null, 0)
+  })
+
   it('Discard changes returns to the saved scope', async () => {
     server.scope = scopeWith([P('Old')], 1)
     await open()

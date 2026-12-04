@@ -40,6 +40,15 @@ export function problems(projects: readonly ScopeProject[], excluded: Draft): Sc
   return out
 }
 
+/** The test projects the draft leaves out that test a kept project (they reference it): verification cannot run their
+ * tests, and the conversion's own solution may hold no test at all. A warning, never a reason to refuse the save. */
+export function testsLeftOut(projects: readonly ScopeProject[], excluded: Draft): { project: ScopeProject; tests: string[] }[] {
+  return projects
+    .filter((p) => p.isTest && excluded.has(p.path))
+    .map((p) => ({ project: p, tests: p.dependsOn.filter((d) => !excluded.has(d)) }))
+    .filter((t) => t.tests.length > 0)
+}
+
 export type SolutionState = 'all' | 'some' | 'none'
 
 /** A solution's own checkbox: whether all, some or none of its projects are kept. */

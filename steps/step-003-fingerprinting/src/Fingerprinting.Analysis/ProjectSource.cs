@@ -128,9 +128,14 @@ public sealed class ProjectSource
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            if (fileLimit is { } most)
+            if (fileLimit is { } most && most <= TimeSpan.Zero)
             {
-                limit.CancelAfter(most);
+                // Cancelled now: CancelAfter(0) fires on a timer, and under load a small file was parsed before it did.
+                limit.Cancel();
+            }
+            else if (fileLimit is { } limitTime)
+            {
+                limit.CancelAfter(limitTime);
             }
 
             try

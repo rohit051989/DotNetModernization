@@ -132,20 +132,21 @@ public sealed partial class HttpHandlerDetector : IEntryPointDetector
             }
 
             var path = role == "handler" ? ashx.FirstOrDefault(a => a.Class == type.Name).Path ?? registration?.Path : null;
-            var member = type.Syntax.Members.OfType<MethodDeclarationSyntax>().FirstOrDefault(m =>
-                m.Identifier.Text is "ProcessRequest" or "ProcessRequestAsync" or "BeginProcessRequest" or "Init");
+            var member = RunMethod(type);
             var (start, end) = member is null ? SyntaxHelpers.MemberLines(type.Syntax) : SyntaxHelpers.MemberLines(member);
             var handler = new HandlerLocation
             {
                 Type = type.Name,
                 Namespace = type.Namespace,
-                Member = member?.Identifier.Text,
+                // 2.6.0: inherited when not its own, so the backend reach walks it from there.
+                Member = member?.Identifier.Text ?? DefaultRunMethod(role),
                 FilePath = type.File.RelativePath,
                 LineStart = start,
                 LineEnd = end,
             };
             yield return Entry(context, handler, role, type.Namespace is null ? type.Name : $"{type.Namespace}.{type.Name}",
-                path, registration, inRepository: true, new AuthorisationState().AddAttributes(type.Syntax.AttributeLists));
+                path, registration, inRepository: true, new AuthorisationState().AddAttributes(type.Syntax.AttributeLists),
+                identity: (type.Namespace, member?.Identifier.Text));
         }
 
         // Registered types with no source here: one entry per (role, type),
@@ -154,23 +155,62 @@ public sealed partial class HttpHandlerDetector : IEntryPointDetector
         {
             var first = group.First();
             var (file, line) = SplitWhere(first.Where);
+            var registeredNamespace = first.TypeFullName.Contains('.') ? first.TypeFullName[..first.TypeFullName.LastIndexOf('.')] : null;
             var handler = new HandlerLocation
             {
                 Type = SimpleName(first.TypeFullName),
-                Namespace = first.TypeFullName.Contains('.') ? first.TypeFullName[..first.TypeFullName.LastIndexOf('.')] : null,
+                Namespace = registeredNamespace,
                 Member = null,
                 FilePath = file,
                 LineStart = line,
                 LineEnd = line,
             };
             var merged = first with { Where = string.Join("; ", group.Select(r => r.Where)), Section = string.Join("; ", group.Select(r => r.Section).Distinct()) };
+
+            // 2.6.0: declared in another project of the repository: located at its declaration, with the method that
+            // runs it. The identity stays the registration's, so the entry point's id does not change.
+            var declared = DeclaredElsewhere(context, first.TypeFullName);
+            if (declared is not null)
+            {
+                var member = RunMethod(declared);
+                var (start, end) = member is null ? SyntaxHelpers.MemberLines(declared.Syntax) : SyntaxHelpers.MemberLines(member);
+                var located = handler with
+                {
+                    Namespace = declared.Namespace,
+                    Member = member?.Identifier.Text ?? DefaultRunMethod(first.Role),
+                    FilePath = declared.File.RelativePath,
+                    LineStart = start,
+                    LineEnd = end,
+                };
+                yield return Entry(context, located, first.Role, first.TypeFullName, first.Path, merged, inRepository: true,
+                    new AuthorisationState().AddAttributes(declared.Syntax.AttributeLists), identity: (registeredNamespace, null));
+                continue;
+            }
+
             yield return Entry(context, handler, first.Role, first.TypeFullName, first.Path, merged, inRepository: false, new AuthorisationState());
         }
     }
 
+    /// <summary>The method that runs a handler or module, when the type declares it.</summary>
+    private static MethodDeclarationSyntax? RunMethod(DeclaredType type) =>
+        type.Syntax.Members.OfType<MethodDeclarationSyntax>().FirstOrDefault(m =>
+            m.Identifier.Text is "ProcessRequest" or "ProcessRequestAsync" or "BeginProcessRequest" or "Init");
+
+    /// <summary>The method that runs a handler or module whose own declaration does not have it: inherited.</summary>
+    private static string DefaultRunMethod(string role) => role == "module" ? "Init" : "ProcessRequest";
+
+    /// <summary>A class of the repository the registration names: by its full name, or by its simple name when the
+    /// registration gives no namespace. The first by file when several match.</summary>
+    private static DeclaredType? DeclaredElsewhere(DetectionContext context, string typeFullName) =>
+        context.RepositoryTypes
+            .Where(t => t.Syntax is ClassDeclarationSyntax && !t.IsAbstract
+                        && (typeFullName.Contains('.') ? (t.Namespace is null ? t.Name : $"{t.Namespace}.{t.Name}") == typeFullName : t.Name == typeFullName))
+            .OrderBy(t => t.File.RelativePath, StringComparer.Ordinal).ThenBy(t => t.Syntax.SpanStart)
+            .FirstOrDefault();
+
     private static DetectedEntryPoint Entry(
         DetectionContext context, HandlerLocation handler, string role, string typeName, string? path,
-        Registration? registration, bool inRepository, AuthorisationState attributes)
+        Registration? registration, bool inRepository, AuthorisationState attributes, (string? Namespace, string? Member)? identity = null)
     {
         // A handler answers at a path, so web.config <authorization> for that
         // path applies; a pattern ("*.axd") takes the root's rules. A module
@@ -198,7 +238,9 @@ public sealed partial class HttpHandlerDetector : IEntryPointDetector
                     Authorisation = authorisation,
                 },
             },
-            Detected.Identity(handler.Namespace, handler.Type, handler.Member),
+            // What the entry point's id is derived from: as before 2.6.0 (the member only when the type declares it, the
+            // registration's namespace for a type registered here and declared elsewhere), so ids survive the upgrade.
+            Detected.Identity(identity is null ? handler.Namespace : identity.Value.Namespace, handler.Type, identity is null ? handler.Member : identity.Value.Member),
             $"{role}:{path ?? ""}",
             null);
     }

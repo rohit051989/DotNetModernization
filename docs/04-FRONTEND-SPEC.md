@@ -468,6 +468,9 @@ only jumped down to it.
   - The totals: projects kept and excluded, work items out of scope, and projects new since the scope was set.
   - Select all, Deselect all, Discard changes, a filter over solutions and projects, and the 20-item rule.
   - Warnings while editing, each with "Keep <dependency>" and "Exclude <project> too".
+  - A notice, while editing and in the save's summary, when the draft leaves out a test project of a kept project (a
+    project marked `isTest`, by what it references, that references a kept one): verification cannot run its tests.
+    It never stops the save; the save's message repeats the server's warning (`TESTS_LEFT_OUT`, 2026-12-03).
   - Save shows every problem together, or a summary of the change with an optional reason.
   - The treatment: Leave untouched, and "Retire — remove as dead code", disabled, "coming later".
   - Leaving the tab (or the page) with unsaved changes asks first.

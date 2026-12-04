@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     # checked" with the reason and the step carries on.
     step_project_seconds: int = 300
     step_file_seconds: int = 60
+    # How many calls deep outbound-invocation-inventory follows an inbound operation's code to the backend calls it
+    # makes ("Inbound operations -> backend calls", 29-ENTRY-POINT-AND-OUTBOUND-INVENTORIES.md). Optional; a path deeper
+    # than this is recorded as not followed, never guessed.
+    backend_reach_max_depth: int = 12
     # What this deployment is. The platform ships to each client as code and that client's data
     # lives only in its database, so the default is a client deployment. Only an explicit
     # DEPLOYMENT=demo lets the demo reset (app.seed.reset_demo) clear engagements and repositories.

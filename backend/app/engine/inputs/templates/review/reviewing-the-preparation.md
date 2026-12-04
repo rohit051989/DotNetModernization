@@ -38,15 +38,18 @@ two is a finding.
 
 **`in-scope.sln` at the worktree's root.** Exactly the .NET projects in scope (`.csproj`, `.vbproj`), each once. A
 project left out of scope is not in it, nor is a project this conversion does not convert (an SSIS `.dtproj`, a database
-project), which the instructions list separately as "not converted by this track".
+project), which the instructions list separately as "not converted by this track". When it holds no test project,
+the instructions say so plainly: `dotnet test in-scope.sln` runs no test.
 
 **The scope.** When projects were left out, the instructions have a "Conversion scope" section naming each one, who left
-them out, when and why, and each excluded project's folder has an `OUT-OF-SCOPE.md`.
+them out, when and why, and each excluded project's folder has an `OUT-OF-SCOPE.md`. A project not converted by this
+track is counted and listed apart, never among the projects outside the scope.
 
 **The addendum.** Every section is limited to in-scope files: the changes and their instructions (or "no instruction
 yet"), framework and Linux behaviour deltas, Windows-only assumptions, deploy parameters, package upgrades, and the
-assembly references no package declares, each with its verdict. A package built only for .NET Framework reported as
-supporting the target framework is a finding.
+assembly references no package declares, each with its verdict, and the work item that makes each project SDK-style.
+A package built only for .NET Framework reported as supporting the target framework is a finding. Characterization
+tests are asked for one per distinct behaviour, not one per site.
 
 **The decision sheet.** The upgrade options, the approach for each change (chosen or default), the class libraries'
 recommended approach, warnings, the ordering, the values to supply before deployment, and the places an approach cannot
@@ -55,7 +58,9 @@ apply.
 **Class libraries: bridge or direct retarget.** Each .NET Framework class library's recommendation follows from the
 projects that reference it: the direct retarget when every consumer is in scope and moves, the .NET Standard 2.0 bridge
 when one stays on .NET Framework. A recorded decision is never overridden. A recommendation that ignores a consumer left
-out of scope is a finding.
+out of scope is a finding. What stops a library building for `netstandard2.0` (a framework-only API left unchanged, a
+Windows-only or unknown assembly, a package with no supported version and no replacement) is listed under "What blocks
+netstandard2.0"; the bridge for such a library with no list is a finding.
 
 **The work items.** One per change with an instruction: what it is, what to do, the frameworks, its prerequisites, its
 places, the deployment values it needs, the tests that use its code, and the files it may change.
@@ -65,8 +70,19 @@ applications, 5 platform and deployment, 6 decisions a person still has to make;
 referenced projects first. Each work item's Prerequisites name its phase and the earlier work items it follows. This is
 where your moves come in (below).
 
+**Each project's format transition point.** An old-style project becomes SDK-style in the SDK-style conversion, or, for
+a classic web project, in its move to ASP.NET Core. A work item that needs the SDK-style project file (a package bump
+or replacement, a retarget) runs after that point on every project it changes, and says so; no Prerequisites name the
+SDK-style conversion for a project it does not convert. Otherwise it is a finding.
+
+**Package places.** A package work item's places name the package in its project, never a packages.config line, and
+one package version has one verdict in every project, the addendum and the decision sheet. Otherwise it is a finding.
+
+**WCF services.** The WCF service work item's places are its services, each `.svc` file with its contract; "hosting:
+no host found" as a place is a finding.
+
 **The stages before the conversion.** This skill is in both engines' inputs with the same text; it is not a work
-item. The folder `.conversion-stages/` at the root is ignored by git and holds the stages' markers and outputs, yours
+item. The folder `.conversion-stages/` at the root is ignored by git (the local exclude file) and holds the stages' markers and outputs, yours
 among them: it is not a finding. If an earlier review's moves were applied, the decision sheet's Ordering ends with
 "Changes to this order from the review", each move with its outcome; a later preparation's own output is kept, never
 committed, under `.conversion-stages/external/output/`. A move applied but not recorded there is a finding.

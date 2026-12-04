@@ -562,7 +562,8 @@ public sealed partial class ValueResolver(ProjectSource project, SymbolIndex sym
     }
 
     /// <summary>The declared type of a field, property, parameter or
-    /// primary-constructor parameter named by <paramref name="identifier"/>.</summary>
+    /// primary-constructor parameter named by <paramref name="identifier"/>; and of a typed parameter of an
+    /// enclosing lambda or local function (a minimal API handler: <c>(IOrderService orders) => orders.List()</c>).</summary>
     public static TypeSyntax? DeclaredType(IdentifierNameSyntax identifier)
     {
         var name = identifier.Identifier.Text;
@@ -572,6 +573,10 @@ public sealed partial class ValueResolver(ProjectSource project, SymbolIndex sym
             {
                 case BaseMethodDeclarationSyntax method when method.ParameterList.Parameters.FirstOrDefault(p => p.Identifier.Text == name) is { Type: { } parameterType }:
                     return parameterType;
+                case ParenthesizedLambdaExpressionSyntax lambda when lambda.ParameterList.Parameters.FirstOrDefault(p => p.Identifier.Text == name) is { Type: { } lambdaType }:
+                    return lambdaType;
+                case LocalFunctionStatementSyntax local when local.ParameterList.Parameters.FirstOrDefault(p => p.Identifier.Text == name) is { Type: { } localType }:
+                    return localType;
                 case TypeDeclarationSyntax type:
                     foreach (var fieldOrProperty in type.Members)
                     {

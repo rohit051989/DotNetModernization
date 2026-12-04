@@ -79,6 +79,9 @@ class StepSettings(unittest.TestCase):
     def test_a_step_reads_only_the_settings_it_may(self):
         resolved = executor._resolve_config({"compare_public_feed": "${settings.compare_public_nuget_feed}"}, {})
         self.assertEqual(resolved, {"compare_public_feed": settings.compare_public_nuget_feed})
+        resolved = executor._resolve_config({"backend_reach_max_depth": "${settings.backend_reach_max_depth}"}, {})
+        self.assertEqual(resolved, {"backend_reach_max_depth": settings.backend_reach_max_depth})
+        self.assertEqual(Settings(_env_file=None, db_name="x", runs_dir="C:/MP/runs").backend_reach_max_depth, 12)   # optional: an upgrade edits no .env
         for refused in ("${settings.db_password}", "${settings.runs_dir}", "${settings.db_user}"):
             with self.assertRaises(ValueError):
                 executor._resolve_config(refused, {})

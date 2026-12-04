@@ -14,6 +14,7 @@ cover. The rest are left untouched.
 """
 import datetime
 import uuid
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -87,6 +88,35 @@ def problems(projects: list[dict], excluded: set[str]) -> list[dict]:
     return out
 
 
+def tests_left_out(repository: models.Repository, projects: list[dict], excluded: set[str]) -> list[dict]:
+    """Review finding 6 (2026-12-03): the test projects left out of the scope that test a kept project (they reference
+    it), each {path, name, tests: [the kept projects]}. Verification cannot run their tests: in-scope.sln does not list
+    them, and nothing in the conversion may change them. A test project is recognised by what it references
+    (app.conversion.testprojects), never by its name."""
+    from app.conversion import testprojects
+
+    root = Path(repository.local_path or "")
+    out = []
+    for p in projects:
+        if p["path"] not in excluded:
+            continue
+        kept = [d for d in p["dependsOn"] if d not in excluded]
+        if kept and testprojects.evidence(root / p["path"]) is not None:
+            out.append({"path": p["path"], "name": p["name"], "tests": kept})
+    return out
+
+
+def tests_warning(left: list[dict]) -> dict | None:
+    """The warning a save gives when it leaves out the test projects of kept projects, or None."""
+    if not left:
+        return None
+    return {"code": "TESTS_LEFT_OUT",
+            "message": f"{len(left)} test project(s) of kept projects are left out: verification cannot run their tests, "
+                       "and the conversion's own solution may then hold no test at all. "
+                       + "; ".join(f"{t['name']} tests {', '.join(t['tests'])}" for t in left),
+            "projects": [t["path"] for t in left]}
+
+
 def _saved(scope: models.ConversionScope | None) -> dict | None:
     if scope is None:
         return None
@@ -104,9 +134,13 @@ def tree(db: Session, repository: models.Repository) -> dict:
     paths = {p["path"] for p in projects}
     excluded = set(scope.excluded_projects) & paths if scope else set()
     known = set(scope.known_projects) if scope else paths
+    from app.conversion import testprojects
+
+    root = Path(repository.local_path or "")
     for p in projects:
         p["excluded"] = p["path"] in excluded
         p["new"] = scope is not None and p["path"] not in known
+        p["isTest"] = convertible(p["path"]) and testprojects.evidence(root / p["path"]) is not None
     solutions: dict[str, dict] = {}
     for p in projects:
         for s in p["solutions"]:
@@ -177,6 +211,7 @@ def for_conversion(db: Session, repository: models.Repository) -> dict:
     if excluded:
         out.update(decidedBy=scope.saved_by_name, decidedAt=scope.saved_at.isoformat(timespec="seconds"),
                    reason=scope.reason, left=[{"path": p["path"], "name": p["name"]} for p in projects if p["path"] in excluded])
+    out["testsLeftOut"] = tests_left_out(repository, projects, excluded)
     entries = _entries(db, repository.id)
     out["keptProjects"] = [{"path": p["path"], "name": p["name"], "guid": None, "type": None, "solution": None,
                             **entries.get(p["path"], {})} for p in projects
@@ -226,11 +261,13 @@ def save(db: Session, repository: models.Repository, excluded: list[str], reason
     scope.saved_at = datetime.datetime.now(datetime.timezone.utc)
     scope.version = (scope.version or 0) + 1
     out_now, back_in = sorted(wanted - before, key=str.lower), sorted(before - wanted, key=str.lower)
+    warning = tests_warning(tests_left_out(repository, projects, wanted))
     activity.record(db, "save conversion scope", SUBJECT, str(repository.id),
                     summary=f"{len(wanted)} of {len(paths)} project(s) excluded; {len(out_now)} newly excluded, "
                             f"{len(back_in)} re-included" + (f"; reason: {scope.reason}" if scope.reason else ""))
     db.commit()
-    return {"newlyExcluded": out_now, "reIncluded": back_in, "version": scope.version}
+    return {"newlyExcluded": out_now, "reIncluded": back_in, "version": scope.version,
+            "warnings": [warning] if warning else []}
 
 
 def repository_or_404(db: Session, repository_id: uuid.UUID) -> models.Repository:

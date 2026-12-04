@@ -81,6 +81,27 @@ def prepare_folder(worktree: Path) -> None:
         gitops._rmtree(folder)
     folder.mkdir(parents=True, exist_ok=True)
     (worktree / IGNORE_FILE).write_text("*\n", encoding="utf-8", newline="\n")
+    exclude_locally(worktree)
+
+
+EXCLUDE_LINE = f"/{paths.STAGES_DIR}/"
+
+
+def exclude_locally(worktree: Path) -> Path:
+    """The stage folder in the worktree's local exclude file (`git rev-parse --git-path info/exclude`: the repository's
+    own .git/info/exclude, shared by its worktrees), never in a .gitignore the repository tracks: nothing under it is
+    staged, whatever an engine runs. Added once; returns the file."""
+    from app.conversion import gitops
+
+    target = Path(gitops.git(worktree, "rev-parse", "--git-path", "info/exclude").strip())
+    if not target.is_absolute():
+        target = worktree / target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    text = target.read_text(encoding="utf-8") if target.exists() else ""
+    if EXCLUDE_LINE not in text.splitlines():
+        with target.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(("" if not text or text.endswith("\n") else "\n") + EXCLUDE_LINE + "\n")
+    return target
 
 
 # ---------------------------------------------------------------- rows

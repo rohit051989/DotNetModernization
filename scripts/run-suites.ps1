@@ -155,7 +155,9 @@ function Get-Command-For([string]$name, [string[]]$modules) {
     $backend = Join-Path $root 'backend'
     $frontend = Join-Path $root 'frontend'
     switch -Regex ($name) {
-        '^backend$' { return @{ Exe = $python; Args = @($shardsScript, '--shards', "$Shards", '--tier', $Tier); Dir = $backend; Lane = 'backend' } }
+        # A full run records each module's time (backend\tests\durations.json), so the next run's shards are planned from
+        # times measured, never from a median for the modules added since (2026-12-03: an 85-minute module planned as 4 s).
+        '^backend$' { return @{ Exe = $python; Args = @($shardsScript, '--shards', "$Shards", '--tier', $Tier) + $(if ($Tier -eq 'full') { @('--record') } else { @() }); Dir = $backend; Lane = 'backend' } }
         '^backend tests$' { return @{ Exe = $python; Args = @($shardsScript, '--shards', "$Shards", '--tier', $Tier, '--modules') + $modules; Dir = $backend; Lane = 'backend tests' } }
         '^seed and registrations$' {
             $modules = @(& $python -c "import sys; sys.path.insert(0, r'$root\scripts'); import select_suites; print(' '.join(select_suites.SEED_TESTS))") -split ' '

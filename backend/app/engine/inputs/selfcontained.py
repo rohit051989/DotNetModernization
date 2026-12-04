@@ -28,6 +28,7 @@ Also allowed: a skill's name (`applying-<id>`, a file in the branch), the `disco
 skill format requires, and the attribution paragraph crediting the plugin a template was adapted from ("Adapted from
 `agents/...`" to the end of its paragraph).
 """
+import functools
 import re
 import subprocess
 from pathlib import Path
@@ -62,6 +63,13 @@ SKILL_DISCOVERY_KEY = re.compile(r"^\s*discovery: (?:preload|lazy)\s*$")
 ATTRIBUTION_START = re.compile(r"^Adapted from `agents/")
 
 
+# (root, the files listed, each one's size and modification time) -> (names, texts, own names): a repository read once
+# per process while none of its files changes, however many builds check against it (2026-12-03: every build read every
+# tracked file again, and a test choosing each resolution in turn builds over a hundred times).
+_CORPUS: dict[tuple, tuple[list[str], list[str], set[str]]] = {}
+
+
+@functools.lru_cache(maxsize=None)
 def _token(word: str) -> re.Pattern:
     return re.compile(rf"(?<![\w-]){re.escape(word)}(?![\w-])")
 
@@ -102,6 +110,18 @@ class _Repository:
                 self._names = [n for n in listed.stdout.decode("utf-8", errors="replace").split("\0") if n]
             else:                                           # not a git checkout: every file in the folder
                 self._names = sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*") if p.is_file())
+            stamps = []
+            for name in self._names:
+                try:
+                    st = (self.root / name).stat()
+                    stamps.append((st.st_size, st.st_mtime_ns))
+                except OSError:
+                    stamps.append(None)
+            key = (str(self.root), tuple(self._names), tuple(stamps))
+            if key in _CORPUS:
+                names, texts, own = _CORPUS[key]
+                self._names, self._texts, self._own = list(names), list(texts), set(own)
+                return self._texts
             for name in self._names:
                 parts = name.split("/")
                 self._own.update(parts)
@@ -114,6 +134,9 @@ class _Repository:
                         for namespace in NAMESPACE.findall(text):
                             self._own.add(namespace)
                             self._own.update(namespace.split("."))
+            if len(_CORPUS) > 16:
+                _CORPUS.clear()
+            _CORPUS[key] = (list(self._names), list(self._texts), set(self._own))
         return self._texts
 
     def names(self, text: str) -> bool:

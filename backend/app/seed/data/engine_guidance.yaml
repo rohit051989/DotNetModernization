@@ -28,7 +28,8 @@
 # missing-dockerfile with its multi-stage Dockerfile; and (2026-11-30) wcf-non-http-client-binding and
 # wcf-non-http-service-binding, each with its default resolution (2026-12-01: the client's text changes only
 # endpoints on its own bindings, and the service's adds an HTTP endpoint and never removes one, as wcf-service's
-# CoreWCF text keeps a binding its new host does not support).
+# CoreWCF text keeps a binding its new host does not support); and (2026-12-03) windows-service, with its default
+# resolution: a Worker Service in an OpenShift Deployment, with the health endpoints' probes.
 # Name frameworks by role, never by version: "the target framework", "the project's current
 # framework" (in its SDK-style short form where a project file needs it). Each work item lists the
 # real values for its projects.
@@ -37,7 +38,7 @@
 # neither. Items whose own text is still to write: aspnet-webforms,
 # container-fixed-user-writable-path, directory-services-usage, encoding-default, fx-aspnet-mvc,
 # interactive-console-tool, modern-worker-service, msmq-usage,
-# package-not-approved, registry-access, system-drawing-common, wcf-nettcp-client, windows-service,
+# package-not-approved, registry-access, system-drawing-common, wcf-nettcp-client,
 # windows-service-hosting, winforms-desktop, wpf-desktop.
 
 items:
@@ -1287,6 +1288,54 @@ items:
         4. Replace each place that runs a workflow with the library's equivalent.
         5. Remove the workflow definitions and the `System.Activities` reference once nothing uses them.
         6. Add a test per branch of each workflow, with made-up inputs, asserting the same outputs.
+
+  windows-service:
+    guidance: |-
+      This project is a Windows service: a class derived from `ServiceBase`, installed with InstallUtil or
+      `sc.exe` and started by the Windows Service Control Manager, which calls `OnStart` and `OnStop`. It
+      runs continuously under a service account. There is no Service Control Manager in a Linux container,
+      and `ServiceBase` exists only on Windows: on OpenShift a long-running process is a container in a
+      Deployment, started and stopped by the cluster, which signals the process to stop and checks its
+      health through probes.
+    resolutions:
+      worker-service-daemon-container: |-
+        Make the service a .NET Worker Service on the target framework: a `BackgroundService` on the
+        .NET Generic Host, deployed as an OpenShift Deployment.
+        1. Make the project SDK-style on the target framework, keeping `RootNamespace`, `AssemblyName` and
+           the strong-name key. Its packages are `PackageReference` items with the same ids and versions.
+        2. Replace the `ServiceBase` class with a class derived from `BackgroundService`. Keep the work
+           its `OnStart` started and its `OnStop` stopped: what `OnStart` set up goes in `StartAsync` (call
+           the base method after it), the work its timers or threads did goes in `ExecuteAsync`, looping
+           until the stopping token is cancelled, and what `OnStop` released goes in `StopAsync`. Keep
+           every interval, retry and order of steps as it is. Replace a timer with an awaited delay that
+           honours the stopping token, and never block the thread that starts the host.
+        3. Build the host in `Program.cs` with `WebApplication.CreateBuilder` (the Generic Host, with
+           Kestrel for the health endpoints only) and register the worker with
+           `builder.Services.AddHostedService<...>()`. The project uses `Microsoft.NET.Sdk.Web`; it serves
+           no other HTTP endpoint.
+        4. Add the health endpoints the platform's probes call, on port 8080: register health checks with
+           `builder.Services.AddHealthChecks()`, with a check for each dependency the work cannot run
+           without (its database, its queue, a required downstream service), and map `/health/live`, with
+           no dependency checks, and `/health/ready`, with them. Readiness reports unhealthy until
+           `StartAsync` has finished. Neither endpoint requires authentication. Set
+           `ASPNETCORE_HTTP_PORTS=8080` in the container image, not in code.
+        5. Move its configuration from app.config (`appSettings`, `connectionStrings` and its own
+           sections) to the host's configuration (`appsettings.json` and environment variables),
+           environment by environment, keeping every value. A value that differs per environment
+           becomes a configuration name, never a value in code; a secret becomes a reference to the
+           deployment's Secret, never a value in the repository.
+        6. Remove the installer: the `Installer` classes, `ServiceProcessInstaller`, `ServiceInstaller`
+           and the install scripts, and the `System.ServiceProcess` and `System.Configuration.Install`
+           references once nothing uses them. The service account becomes the identity the deployment
+           runs as.
+        7. Keep its logging, now through `ILogger` to standard output, never to the Windows Event Log or
+           a fixed file path.
+        8. Add a Dockerfile (numeric non-root user, port 8080 only) and an OpenShift Deployment: one
+           replica unless the work is safe to run twice at once (it never empties, refills or locks shared
+           data), the liveness probe on `/health/live` and the readiness probe on `/health/ready`, port
+           8080, and `terminationGracePeriodSeconds` long enough for `StopAsync` to finish its work.
+        9. Build, start the host in a test with a made-up configuration, check `/health/live` and
+           `/health/ready` answer, and stop it, checking that the work `OnStop` did still runs.
 
 # One text for every resolution that keeps something unchanged on Windows or .NET Framework, or keeps it
 # out of the move (2026-11-25): the loader (app/items/baseline.py) puts it in each listed resolution's

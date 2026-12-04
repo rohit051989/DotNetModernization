@@ -53,8 +53,6 @@ items:
   windows-service-hosting:
     generic-host-cronjob: {reason: "Not met in a conversion yet; follows the console batch job's CronJob text, with the schedule the client sets."}
     generic-host-deployment: {reason: "Not met in a conversion yet; to be written with the deployment manifest conventions."}
-  windows-service:
-    worker-service-daemon-container: {reason: "Not met in a conversion yet; to be written with the deployment manifest conventions, as for the hosting item."}
   winforms-desktop:
     winforms-net-windows-retarget: {reason: "A desktop application stays on Windows: not part of the Linux move these conversions make; to be written if a desktop retarget is ever in scope."}
     winforms-ui-rewrite: {reason: "A UI rewrite into a new technology: to be written with the client's subject-matter expert from a first pilot of it."}

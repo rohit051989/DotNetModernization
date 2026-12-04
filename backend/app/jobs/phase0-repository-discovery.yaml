@@ -1,5 +1,5 @@
 job_name: phase0-repository-discovery
-version: 18
+version: 19
 description: "Per-repository discovery and analysis, repository-ingest through risk-scoring-tier-assignment, then conversion-preparation (17-LIFECYCLE-STEPS.md)."
 
 parameters:
@@ -61,11 +61,14 @@ flow:
   # v10: outbound-invocation-inventory 1.3.0 also reads entry-point-inventory's
   # entry points, to record which backend calls each inbound operation
   # reaches (29-ENTRY-POINT-AND-OUTBOUND-INVENTORIES Part C9).
+  # v19: how many calls deep the backend reach follows, from configuration (BACKEND_REACH_MAX_DEPTH, 12).
   - step: outbound-invocation-inventory
     inputs:
       solution-project-inventory: "${artifacts.solution-project-inventory}"
       application-fingerprint: "${artifacts.application-fingerprint}"
       entry-point-inventory: "${artifacts.entry-point-inventory}"
+    config:
+      backend_reach_max_depth: "${settings.backend_reach_max_depth}"
   # v9: dependency-assessment inserted before item-detection
   # (30-DEPENDENCY-ASSESSMENT.md). It needs solution-discovery's direct
   # packages and application-fingerprinting's skip verdicts, and its

@@ -220,6 +220,12 @@ def split_not_checked(resolved: list[tuple[str, str]], before_items: dict, unpar
 CODE_EXTENSIONS = (".cs", ".vb", ".fs")
 
 
+def stage_files_committed(root: Path, commit: str) -> list[str]:
+    """The files under the stage folder (paths.STAGES_DIR) in `commit`'s tree, by path; [] when none."""
+    listed = gitops.git(root, "ls-tree", "-r", "--name-only", commit, "--", paths.STAGES_DIR)
+    return sorted(line.strip() for line in listed.splitlines() if line.strip())
+
+
 def is_test_file(rel: str, test_projects: list[str] | None = None) -> bool:
     """Of the files the plugin calls tests (trace_rules.file_kind, by folder or name), the .NET test files: source
     code. The plugin's name rule includes Java's integration-test suffix `IT.<ext>`, which `appsettings.SIT.json`
@@ -771,6 +777,13 @@ def verify(db, *, engagement_id: str, slug: str, base: str, ref: str, label: str
         checks.append(_check("converted", "Something converted", "pass",
                              f"{changes['filesTouched']} file(s) changed in {changes['commits']} commit(s), "
                              f"+{changes['linesAdded']} -{changes['linesDeleted']} lines"))
+    # The stages' output (the review's file, the external preparation's output) is never conversion and never committed:
+    # a committed file under the stage folder is a failed check, named.
+    staged = stage_files_committed(root, tip_sha)
+    checks.append(_check("stages", "Stage output not committed", "fail" if staged else "pass",
+                         (f"{len(staged)} file(s) committed under {paths.STAGES_DIR}/, which is never committed: "
+                          + ", ".join(staged[:20]) + (" ..." if len(staged) > 20 else "")) if staged else
+                         f"nothing committed under {paths.STAGES_DIR}/", files=staged))
     violations = scope_violations(changes["files"], out_of_scope)
     if out_of_scope is not None:
         checks.append(_check("scope", "Scope kept", "fail" if violations else "pass",

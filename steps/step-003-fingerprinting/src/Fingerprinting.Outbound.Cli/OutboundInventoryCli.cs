@@ -226,6 +226,8 @@ public static class OutboundInventoryCli
             TargetFramework = await platform.GetTargetFrameworkAsync(inventory.RepositoryId, CancellationToken.None),
             WcfClientSupport = LoadWcfClientSupport(),
             WcfClientPlatform = LoadWcfClientPlatform(),
+            // 1.9.0: the job definition hands it BACKEND_REACH_MAX_DEPTH (backend_reach_max_depth); 12 when it does not.
+            BackendReachMaxDepth = MaxDepth(context.Config),
         };
         if (entryPointsRef is null)
         {
@@ -299,6 +301,23 @@ public static class OutboundInventoryCli
                 },
             ],
         };
+    }
+
+    /// <summary>The step's <c>backend_reach_max_depth</c>: a whole number of at least 1, else the default.</summary>
+    public static int MaxDepth(JsonElement? config)
+    {
+        if (config is not { ValueKind: JsonValueKind.Object } c || !c.TryGetProperty("backend_reach_max_depth", out var value))
+        {
+            return BackendReach.DefaultMaxDepth;
+        }
+
+        var depth = value.ValueKind switch
+        {
+            JsonValueKind.Number when value.TryGetInt32(out var n) => n,
+            JsonValueKind.String when int.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) => parsed,
+            _ => 0,
+        };
+        return depth >= 1 ? depth : BackendReach.DefaultMaxDepth;
     }
 
     private static ArtifactRef? WiredInput(StepContextEnvelope context, string artifactType) =>

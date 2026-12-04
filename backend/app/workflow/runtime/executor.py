@@ -52,7 +52,7 @@ _PARAM_INLINE_RE = re.compile(r"\$\{params\.([\w-]+)\}")
 # ${settings.x}: a platform setting a job's step config may read, from configuration (01-ENVIRONMENT-SETUP.md section
 # 10). Only these: a setting holding a credential or a path is never handed to a step this way.
 _SETTING_TOKEN_RE = re.compile(r"^\$\{settings\.([a-z_]+)\}$")
-STEP_READABLE_SETTINGS = ("compare_public_nuget_feed",)
+STEP_READABLE_SETTINGS = ("compare_public_nuget_feed", "backend_reach_max_depth")
 _TIER_CONDITION_RE = re.compile(r"^\s*(\w+)\s*(>=|<=|==|!=|>|<)\s*(.+?)\s*$")
 
 

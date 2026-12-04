@@ -354,10 +354,19 @@ def upgrade_options(model: dict) -> list[dict]:
     packages_config = _keeps_packages_config(model)
     instructed = next((i for i in model["items"] if i["id"] == PACKAGES_CONFIG_ITEM
                        and (i["resolution"] or {}).get("guidance")), None)
+    # The packages.config projects the instruction moves, with their SDK-style conversion, and those whose move to
+    # ASP.NET Core makes them SDK-style and moves their packages in the same task (review finding 3: the counts agree).
+    converted = sorted({o["project"] for o in (instructed or {}).get("occurrences") or []} & set(packages_config))
+    hosted = sorted(set(packages_config) - set(converted))
+    where = format_transitions(model) if hosted else {}
     packages = ({"question": "Package management (Central Package Management)",
                  "answer": "Move each packages.config project to PackageReference, as its instruction says",
-                 "source": f"the instruction for packages.config: {len(packages_config)} project(s), each in the same task "
-                           "as its conversion to an SDK-style project", "presumptive": not instructed["decided"]}
+                 "source": f"the instruction for packages.config: {len(converted)} project(s), each in the same task "
+                           "as its conversion to an SDK-style project"
+                           + (f"; {len(hosted)} classic web project(s) in the task that makes each SDK-style: "
+                              + ", ".join(f"`{p}` in `{where[p]}`" if p in where else f"`{p}` (no work item makes it "
+                                          "SDK-style)" for p in hosted) if hosted else ""),
+                 "presumptive": not instructed["decided"]}
                 if packages_config and instructed else
                 {"question": "Package management (Central Package Management)", "answer": NO_INSTRUCTION.capitalize(),
                  "source": f"missing guidance: {len(packages_config)} project(s) use packages.config, which "
@@ -406,6 +415,11 @@ def _prerequisites(item: dict, present: set[str], by_id: dict, entry: dict | Non
         lines.append(f"- Phase {phase} of {len(PHASES)}, {PHASES[phase].lower()}: apply it after every work item of the "
                      "phases before it." if phase > 1 else f"- Phase 1 of {len(PHASES)}, {PHASES[1].lower()}: apply it "
                      "before the work items of every later phase.")
+    if entry is not None and entry.get("moved"):
+        lines.append(f"- Placed in phase {entry['phase']} rather than phase {entry['moved']['from']}: it needs the "
+                     "SDK-style project file, and "
+                     + "; ".join(f"`{p}` becomes SDK-style only in `{t}`" for p, t in entry["moved"]["because"])
+                     + ". Apply it after that work item.")
     if entry is not None and entry.get("together_with"):
         lead = by_id.get(next((i for i, x in by_id.items()
                                if x.get("resolution") and skill_name(x["resolution"]["id"]) == entry["together_with"]), ""))
@@ -813,12 +827,13 @@ def addendum(model: dict) -> str:
                 "for it. Do not make it elsewhere, and do not choose another approach for it yourself:", ""]
         out += [f"- {_md(i['name'])}: {_md(i['resolution']['name'])} ({_status(i['decided'])}), "
                 f"{places_left(i)} place(s) left unchanged" for i in unplaced]
-    scope = model.get("scope") or {}
-    if scope.get("excluded"):
+    listed = listed_out(model)
+    if listed:
         out += ["", "## Conversion scope", "",
-                f"{len(scope['excluded'])} project(s) are outside this conversion's scope and left untouched; their "
+                f"{len(listed)} project(s) are outside this conversion's scope and left untouched; their "
                 f"findings are not listed above. Build and test with {_built(model)}.", ""]
-        out += [f"- `{p['path']}`" for p in scope["excluded"][:MAX_LIST]]
+        out += [f"- `{p['path']}`" for p in listed[:MAX_LIST]]
+    out += not_converted_lines(model)
 
     out += ["", "## Framework deltas", ""]
     if model["deltas"]:
@@ -835,8 +850,11 @@ def addendum(model: dict) -> str:
         out += ["No known breaking change between these .NET versions applies to this repository.", ""]
 
     out += ["## Behavioural deltas on Linux", "",
-            "These compile and run but give a different result in a Linux container. Write a characterization "
-            "test for each site before changing it (skill `writing-characterization-tests`).", ""]
+            "These compile and run but give a different result in a Linux container. Before changing them, write "
+            "one characterization test for each distinct behaviour the sites have, not one per site: sites that do "
+            "the same thing (format the local time, compare a deadline with it) share one test, which names every "
+            "site it covers (skill `writing-characterization-tests`)."
+            + (" " + NO_TESTS if no_tests(model) else ""), ""]
     silent = [i for i in model["items"] if i["id"] in SILENT_ITEMS]
     for item in silent:
         out.append(f"- **{item['name']}**: {SILENT_ITEMS[item['id']]}.")
@@ -937,10 +955,15 @@ def assembly_section(model: dict) -> list[str]:
     references = model.get("assembly_references") or []
     out = ["", ASSEMBLY_HEADING, ""]
     if projects:
+        where = format_transitions(model)
         out += ["The projects in scope, as their project files declare them. An old-style project is converted to the SDK "
-                "style before it can target the new framework; packages.config is not restored there.", "",
-                "| Project | Format | packages.config |", "|---|---|---|"]
-        out += [f"| `{_md(p['path'])}` | {p['format']} | {'yes' if p.get('packages_config') else 'no'} |"
+                "style before it can target the new framework; packages.config is not restored there. A work item that "
+                "needs the SDK-style project file (a package bump or replacement, a retarget) runs on each project after "
+                "the work item named here.", "",
+                "| Project | Format | packages.config | Becomes SDK-style in |", "|---|---|---|---|"]
+        out += [f"| `{_md(p['path'])}` | {p['format']} | {'yes' if p.get('packages_config') else 'no'} | "
+                + (f"`{where[p['path']]}` |" if p["path"] in where else
+                   "no work item: it stays old-style |" if p["format"] == "old-style" else "- |")
                 for p in projects[:MAX_LIST]]
         out.append("")
     if not references:
@@ -1039,6 +1062,7 @@ def decision_sheet(model: dict) -> str:
     else:
         out.append("None.")
     out += scope_listing(model, "## Conversion scope")
+    out += not_converted_lines(model)
     out += ["", "## Unresolved", "",
             "Places where the approach cannot apply. They are left unchanged by the conversion and need a decision "
             "afterwards.", ""]
@@ -1075,14 +1099,40 @@ def library_section(model: dict) -> list[str]:
         said = (f"No decision recorded: the conversion follows the recommendation, {item['resolution']['name']}, for "
                 "every library (the bridge when any library needs it: every consumer builds against it).")
     else:
-        said = f"No decision recorded: {item['resolution']['name']}, the default, which the recommendation agrees with."
+        said = (f"No decision recorded: {item['resolution']['name']}, the default, which the recommendation agrees with "
+                "for the libraries together (the bridge when any library needs it: every consumer builds against it).")
     out = ["", "## Class libraries: bridge or direct retarget", "", said, "",
            "| Library | Recommended | Why | Applied |", "|---|---|---|---|"]
     for lib in libraries[:MAX_LIST]:
         applied = names.get(chosen, chosen) + ("" if lib["recommended"] == chosen else " (differs from the recommendation)")
-        out.append(f"| `{_md(lib['project'])}` | {_md(names.get(lib['recommended'], lib['recommended']))} | "
-                   f"{_md(lib['reason'])} | {_md(applied)} |")
+        recommended = names.get(lib["recommended"], lib["recommended"])
+        if lib["recommended"] == BRIDGE and lib.get("blockers"):
+            recommended += f", once {len(lib['blockers'])} blocker(s) below are decided"
+        out.append(f"| `{_md(lib['project'])}` | {_md(recommended)} | {_md(lib['reason'])} | {_md(applied)} |")
+    blocked = [lib for lib in libraries if lib.get("blockers") and BRIDGE in (lib["recommended"], chosen)]
+    if blocked:
+        out += ["", "### What blocks netstandard2.0", "",
+                "A library on the bridge builds for netstandard2.0. Each of these stays in the library after the work "
+                "items, so it cannot build for netstandard2.0 until a person decides how to resolve it: replace or remove "
+                "it, keep the library on .NET Framework, or retarget the library directly and keep its .NET Framework "
+                "consumers on a copy. Decide each before the bridge's work item; the conversion reports any left as a "
+                "compile error and never stubs it out.", "",
+                "| Library | Blocker | What | Where |", "|---|---|---|---|"]
+        for lib in blocked[:MAX_LIST]:
+            for b in lib["blockers"]:
+                out.append(f"| `{_md(lib['project'])}` | {_md(b['kind'])} | {_md(b['what'])} | `{_md(b['where'])}` |")
     return out
+
+
+def bridge_blocked(model: dict) -> list[str]:
+    """`library: blocker` for each library on the bridge (chosen or recommended) that cannot build for netstandard2.0
+    as the conversion leaves it (collect.bridge_blockers). The decision sheet lists them; preparation's warnings do not
+    repeat them: each one's cause is already there as a change with no instruction or a decision to make first."""
+    item = next((i for i in model["items"] if i["id"] == LIBRARY_ITEM), None)
+    chosen = ((item or {}).get("resolution") or {}).get("id")
+    return [f"`{lib['project']}`: {b['kind']}: {b['what']} (`{b['where']}`)"
+            for lib in model.get("class_libraries") or [] if BRIDGE in (lib["recommended"], chosen)
+            for b in lib.get("blockers") or []]
 
 
 def plan_warnings(model: dict) -> list[str]:
@@ -1121,19 +1171,29 @@ def scope_decided(scope: dict) -> str:
     return said + (f" Reason: {reason.rstrip('.')}." if reason else " No reason was given.")
 
 
+def listed_out(model: dict) -> list[dict]:
+    """The projects outside the scope as the inputs count and list them: every one left out, less those this track does
+    not convert, which are counted and listed apart (not_converted_lines) even when the scope excludes them too (review
+    finding 9, 2026-12-03). Each excluded project still has its OUT-OF-SCOPE.md and every protection."""
+    scope = model.get("scope") or {}
+    apart = {p["path"] for p in scope.get("notConverted") or []}
+    return [p for p in scope.get("excluded") or [] if p["path"] not in apart]
+
+
 def scope_listing(model: dict, heading: str) -> list[str]:
     """The projects outside the scope, by name and path, with who left them out, when and why: lines for the
     decision sheet (and the runbooks). [] when every project is in scope."""
     scope = model.get("scope") or {}
-    if not scope.get("excluded"):
+    listed = listed_out(model)
+    if not listed:
         return []
     out = ["", heading, "",
-           f"{len(scope['excluded'])} project(s) are outside this conversion's scope: never changed, retargeted or fixed. "
+           f"{len(listed)} project(s) are outside this conversion's scope: never changed, retargeted or fixed. "
            f"Build and test only {_built(model) or 'the conversion' + chr(39) + 's own solution'}.", "",
            scope_decided(scope), "", "| Project | Path |", "|---|---|"]
-    out += [f"| {_md(p.get('name') or Path(p['path']).stem)} | `{_md(p['path'])}` |" for p in scope["excluded"][:MAX_LIST]]
-    if len(scope["excluded"]) > MAX_LIST:
-        out.append(f"| ... and {len(scope['excluded']) - MAX_LIST} more | each with its `OUT-OF-SCOPE.md` |")
+    out += [f"| {_md(p.get('name') or Path(p['path']).stem)} | `{_md(p['path'])}` |" for p in listed[:MAX_LIST]]
+    if len(listed) > MAX_LIST:
+        out.append(f"| ... and {len(listed) - MAX_LIST} more | each with its `OUT-OF-SCOPE.md` |")
     return out
 
 
@@ -1159,7 +1219,8 @@ def scope_section(model: dict) -> str:
     this track, or "": where the agent reads first, not only in the OUT-OF-SCOPE.md files it may never open."""
     scope = model.get("scope") or {}
     not_converted = not_converted_lines(model)
-    if not scope.get("excluded"):
+    listed = listed_out(model)
+    if not listed:
         return ("\n".join(not_converted) + "\n") if not_converted else ""
     c = commands(model)
     out = ["", "## Conversion scope", "",
@@ -1173,9 +1234,9 @@ def scope_section(model: dict) -> str:
            "and is left exactly as it is; it is not part of the converted build. If a change seems to need one of them, "
            "stop and say so, naming the project and why: this is the one case where you stop instead of deciding.",
            "", scope_decided(scope), "", "| Project | Path |", "|---|---|"]
-    out += [f"| {_md(p.get('name') or Path(p['path']).stem)} | `{_md(p['path'])}` |" for p in scope["excluded"][:MAX_LIST]]
-    if len(scope["excluded"]) > MAX_LIST:
-        out.append(f"| ... and {len(scope['excluded']) - MAX_LIST} more | each with its `OUT-OF-SCOPE.md` |")
+    out += [f"| {_md(p.get('name') or Path(p['path']).stem)} | `{_md(p['path'])}` |" for p in listed[:MAX_LIST]]
+    if len(listed) > MAX_LIST:
+        out.append(f"| ... and {len(listed) - MAX_LIST} more | each with its `OUT-OF-SCOPE.md` |")
     return "\n".join(out + not_converted) + "\n"
 
 
@@ -1256,7 +1317,23 @@ def build_section(model: dict) -> str:
                       "after each change and before reporting done; these are the build and the tests the result is "
                       "judged by.",
                       "- A new test project for in-scope code is created beside the project it tests and added to "
-                      f"{_built(model) or 'the solution'}, so the build and the tests include it."]) + "\n"
+                      f"{_built(model) or 'the solution'}, so the build and the tests include it."]
+                     + ([f"- {NO_TESTS}"] if no_tests(model) else [])) + "\n"
+
+
+# Review finding 6 (2026-12-03): with every test project left out of the scope, `dotnet test in-scope.sln` tests nothing,
+# and "every test that passed before still passes" holds for no test. Said plainly, in every engine's inputs.
+NO_TESTS = ("**`in-scope.sln` holds no test project**: every test project of this repository is outside the conversion's "
+            "scope. `dotnet test in-scope.sln` runs no test, no existing test checks this conversion, and \"every test "
+            "that passed before still passes\" covers none. The characterization tests the work items ask for go in a "
+            "new test project beside the project they test, added to `in-scope.sln`; report how many tests ran, even "
+            "when it is none.")
+
+
+def no_tests(model: dict) -> bool:
+    """Whether the conversion's own solution holds no test project (only when the scope says which it holds)."""
+    scope = model.get("scope") or {}
+    return "tests" in scope and not scope["tests"]
 
 
 def _applies(item: dict) -> bool:
@@ -1292,6 +1369,38 @@ DEFAULT_PHASE = 5
 # Resolutions that are one task and one commit when both are chosen on the same project (2026-11-26): current EF Core
 # runs only on the target framework, so LINQ to SQL is rewritten to it in the library's direct retarget.
 TOGETHER = (("net10-class-library", "rewrite-to-ef-core"),)
+
+
+# Review finding 3 (2026-12-03): each old-style project's format transition point is the work item that makes it
+# SDK-style: the SDK-style conversion, or, for a classic ASP.NET web project (never one of its places), its move to
+# ASP.NET Core, whose instruction makes the project file SDK-style "in this same task". A work item that needs the new
+# format runs after that point on each of its projects; one that does not may run earlier, and no work item's
+# Prerequisites claim a step that does not apply to its projects.
+SDK_STYLE_ITEM = "legacy-project-format"
+HOST_MOVES_TO_SDK = {"wcf-host-aspnetcore-web-host", "wcf-service-corewcf", "wcf-service-grpc-rewrite",
+                     "wcf-service-rest-rewrite", "corewcf-basichttp", "rest-api-rewrite"}
+# Changes that need the SDK-style project file: package bumps, replacements and PackageReference changes, and the
+# retargets. Every other change may run before a project's transition point.
+NEEDS_NEW_FORMAT = ("package-", "fx47-class-library", "target-framework-retarget")
+
+
+def format_transitions(model: dict) -> dict[str, str]:
+    """{old-style project in scope: the work item (skill name) that makes it SDK-style}, in the plan's order: the
+    SDK-style conversion for its places, else the first move to ASP.NET Core on the project. A project in neither has no
+    entry: it stays old-style."""
+    old_style = {p["path"] for p in model.get("projects") or [] if p.get("format") == "old-style"}
+    out: dict[str, str] = {}
+    for w in work_items(model):
+        item = w["item"]
+        if item["id"] == SDK_STYLE_ITEM or item["resolution"]["id"] in HOST_MOVES_TO_SDK:
+            for o in item["occurrences"]:
+                if o.get("project") in old_style and (item["id"] == SDK_STYLE_ITEM or o["project"] not in out):
+                    out[o["project"]] = w["name"]
+    return out
+
+
+def needs_new_format(item: dict) -> bool:
+    return item["id"].startswith(NEEDS_NEW_FORMAT) and item["id"] != PACKAGES_CONFIG_ITEM
 
 
 def phase_of(item: dict) -> int:
@@ -1375,13 +1484,36 @@ def _plan(model: dict) -> tuple[list[dict], list[dict]]:
                 ruled[lead(other)].add(lead(i["id"]))
             elif rule["relation"] == "after":
                 ruled[lead(i["id"])].add(lead(other))
+    # The format transition point of each old-style project (SDK_STYLE_ITEM, HOST_MOVES_TO_SDK), and the groups that
+    # need the new format moved after the transition points of their projects, into a later phase if need be.
+    old_style = {p["path"] for p in model.get("projects") or [] if p.get("format") == "old-style"}
+    transition: dict[str, str] = {}
+    # In the order the plan gives them within a phase: a group an ordering rule runs first comes first.
+    for g in sorted(groups, key=lambda g: (phase[g], g not in first, ids.index(g))):
+        converts = any(by_id[i]["id"] == SDK_STYLE_ITEM for i in members[g])
+        moves = any(by_id[i]["resolution"]["id"] in HOST_MOVES_TO_SDK for i in members[g])
+        for project in projects[g] & old_style:
+            if converts or (moves and project not in transition):
+                transition[project] = g
+    moved: dict[str, dict] = {}
+    for g in groups:
+        if not any(needs_new_format(by_id[i]) for i in members[g]):
+            continue
+        late = {project: transition[project] for project in projects[g] & old_style
+                if project in transition and transition[project] != g and phase[transition[project]] > phase[g]}
+        if late:
+            moved[g] = {"from": phase[g], "because": late}
+            phase[g] = max(phase[t] for t in late.values())
+            ruled[g] |= set(late.values())
     after: dict[str, set] = {g: set() for g in groups}            # within its phase, the groups that must come before
     for g in groups:
         for h in groups:
             if h == g or phase[h] != phase[g]:
                 continue
             graph = bool(projects[h] & below[g]) and not (projects[g] & below[h])
-            if graph or h in ruled[g] or (h in first and g not in first):
+            # An ordering rule wins over the reference order: a package bump moved after a web project's host move
+            # (review finding 3) follows it even though it changes a library the web project references.
+            if h in ruled[g] or (h in first and g not in first) or (graph and g not in ruled[h]):
                 after[g].add(h)
     ordered: list[str] = []
     for p in sorted(set(phase.values())):
@@ -1411,7 +1543,13 @@ def _plan(model: dict) -> tuple[list[dict], list[dict]]:
             for h, h_name, h_title in seen:
                 if h == g:
                     continue
-                if h in ruled[g] or (h in first and g not in first):
+                converted = sorted(p for p in projects[g] if transition.get(p) == h)
+                if converted and any(needs_new_format(by_id[x]) for x in members[g]):
+                    why = (f"it makes {', '.join(f'`{p}`' for p in converted)} SDK-style, which this change needs "
+                           "there")
+                elif (h in ruled[g] or (h in first and g not in first)) and projects[h] & projects[g]:
+                    # A rule binds two work items only where they change the same project: the SDK-style conversion
+                    # is no prerequisite on a project it does not convert (review finding 3).
                     why = "an ordering rule puts it first"
                 elif projects[h] & projects[g]:
                     why = "it changes the same project first"
@@ -1421,6 +1559,10 @@ def _plan(model: dict) -> tuple[list[dict], list[dict]]:
                     continue
                 follows.append({"name": h_name, "title": h_title, "why": why})
             out.append({"name": name, "item": item, "title": title, "phase": phase[g], "phase_set": phase_set(item),
+                        "moved": None if g not in moved else {
+                            "from": moved[g]["from"],
+                            "because": [(p, skill_name(by_id[t]["resolution"]["id"]))
+                                        for p, t in sorted(moved[g]["because"].items())]},
                         "together_with": None if i == g else skill_name(by_id[g]["resolution"]["id"]),
                         "follows": follows})
         seen += [(g, skill_name(by_id[i]["resolution"]["id"]), f"{by_id[i]['resolution']['name']} ({by_id[i]['name']})")

@@ -36,7 +36,10 @@ public sealed class EntryPointPipeline
     /// 2.5.0: a [ServiceContract] no class implements, that the repository only calls (a ChannelFactory&lt;T&gt; in code,
     /// a &lt;client&gt; endpoint in config), is a client-side contract, not an entry point — like one only ClientBase
     /// proxies implement.
-    public const string ScannerVersion = "2.5.0";
+    /// 2.6.0: a handler or module registered in web.config and declared in another project of the repository is
+    /// located at its declaration, and every handler and module names the method that runs it (ProcessRequest or
+    /// Init, inherited when not its own), so outbound-invocation-inventory can walk it. Entry point ids unchanged.
+    public const string ScannerVersion = "2.6.0";
 
     private static readonly IReadOnlyList<IEntryPointDetector> Detectors =
     [
@@ -146,11 +149,13 @@ public sealed class EntryPointPipeline
             .Select(t => t.Namespace is null ? t.Name : $"{t.Namespace}.{t.Name}")
             .ToHashSet(StringComparer.Ordinal);
 
+        var repositoryDeclarations = loaded.SelectMany(l => l.Source.Types).ToList();
+
         progress.Phase("detect", loaded.Count);
         foreach (var (project, source) in loaded)
         {
             using var item = progress.Item(project.RelativePath);
-            results.Add(Detect(input.RepositoryId, project, source, wcf, repository, repositoryTypes));
+            results.Add(Detect(input.RepositoryId, project, source, wcf, repository, repositoryTypes, repositoryDeclarations));
         }
 
         progress.Phase("architecture");
@@ -208,10 +213,13 @@ public sealed class EntryPointPipeline
 
     public static ProjectEntryPoints Detect(
         Guid repositoryId, InputProject project, ProjectSource source, WcfContractIndex wcf, RepositoryFiles? repository = null,
-        IReadOnlySet<string>? repositoryTypes = null)
+        IReadOnlySet<string>? repositoryTypes = null, IReadOnlyList<DeclaredType>? repositoryDeclarations = null)
     {
         var conventions = ProjectConventions.Read(source);
-        var context = new DetectionContext(source, conventions, wcf, repository ?? RepositoryFiles.Empty);
+        var context = new DetectionContext(source, conventions, wcf, repository ?? RepositoryFiles.Empty)
+        {
+            RepositoryTypes = repositoryDeclarations ?? source.Types,
+        };
 
         var detected = Detectors.SelectMany(d => d.Detect(context)).ToList();
         if (detected.Count == 0)

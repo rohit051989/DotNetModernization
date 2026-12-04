@@ -289,6 +289,151 @@ def framework_only_packages(occurrences: dict[str, list[dict]], references: list
         found.sort(key=lambda o: (o["project"], o.get("file") or "", o.get("value") or ""))
 
 
+# Review finding 8 (2026-12-03): the WCF service item is found once per project, its value the hosting signal's; the
+# reviewed preparation's one place read "hosting: no host found" for a project with a dozen .svc services.
+WCF_SERVICE_ITEM = "wcf-service"
+
+
+def _simple(name: str | None) -> str:
+    return (name or "").rsplit(".", 1)[-1]
+
+
+def wcf_service_places(db: Session, repository_id, excluded: set, item: dict) -> None:
+    """The WCF service item's places become its services, one each: the .svc file that hosts it (or, self-hosted, the
+    file that implements it), naming the service, its contract and the contract's file, and the implementation's file;
+    from fingerprinting's EXPOSES_WCF_SERVICE, SERVICE_CONTRACT_ATTRIBUTE and HOSTS_WCF_SERVICE. A project with no
+    service found keeps its place, without a hosting value that says nothing was found."""
+    if item["id"] != WCF_SERVICE_ITEM:
+        return
+    rows = db.execute(text("""
+        SELECT s.signal_name, p.relative_path, s.source_path, s.value, s.evidence FROM fingerprint_signals s
+        JOIN projects p ON p.id = s.project_id
+        WHERE s.repository_id = :r AND s.signal_name IN ('EXPOSES_WCF_SERVICE', 'SERVICE_CONTRACT_ATTRIBUTE', 'HOSTS_WCF_SERVICE')
+        ORDER BY p.relative_path, s.source_path, s.value"""), {"r": repository_id}).all()
+    contracts: dict[str, str] = {}           # contract (simple name) -> the file declaring it
+    hosts: dict[str, str] = {}               # contract (simple name) -> the .svc file hosting it
+    for name, project, source, value, evidence in rows:
+        if name == "SERVICE_CONTRACT_ATTRIBUTE":
+            for e in evidence or []:
+                contracts.setdefault(_simple(e.get("declaringType")), source)
+        elif name == "HOSTS_WCF_SERVICE":
+            hosts.setdefault(_simple(value), source)
+    owned = {o["project"] for o in item["occurrences"]}
+    places: list[dict] = []
+    for name, project, source, value, evidence in rows:
+        if name != "EXPOSES_WCF_SERVICE" or project in excluded or project not in owned:
+            continue
+        contract = _simple(value)
+        service = _simple(next((e.get("declaringType") for e in evidence or [] if e.get("declaringType")), None)) or contract
+        where = hosts.get(contract) or source
+        said = f"service {service}: contract {contract}" + (f" in {contracts[contract]}" if contract in contracts else "")
+        said += f"; implemented in {source}" + (f"; hosted by {hosts[contract]}" if contract in hosts else "")
+        if not any(p["project"] == project and p["value"] == said for p in places):
+            places.append({"project": project, "file": where, "value": said, "certainty": "confirmed", "lines": []})
+    served = {p["project"] for p in places}
+    for o in item["occurrences"]:
+        if o["project"] not in served:
+            places.append({**o, "value": None if "no host found" in (o.get("value") or "") else o.get("value")})
+    item["occurrences"] = sorted(places, key=lambda o: (o["project"], o.get("file") or "", o.get("value") or ""))
+
+
+# Review findings 4 and 5 (2026-12-03). A package's place is the package in a project (project, id, version), never a
+# line of packages.config, which the move to PackageReference deletes before the package work items run. And one package
+# version has one verdict across the conversion: the reviewed preparation replaced a retired logging package in two
+# projects, with the publisher's replacement, and left it unchanged in a third, referenced there by path only, as "no
+# replacement named"; and listed a package with no supported version to replace in one project and as "no replacement
+# known" in another.
+PACKAGE_VALUE = re.compile(r"^(?P<id>[A-Za-z0-9_.\-]+) (?P<version>[0-9][^\s:]*)(?: -> (?P<to>[^\s:]+))?(?:: (?P<rest>.*))?$")
+NO_COMPATIBLE = "no version supports the target framework"
+
+
+def _package_key(value: str | None) -> tuple[str, str] | None:
+    m = PACKAGE_VALUE.match(value or "")
+    return (m["id"].lower(), m["version"]) if m else None
+
+
+def package_verdicts(found: list[dict]) -> dict[tuple[str, str], dict]:
+    """{(package id lower-case, version): {id, version, why: [conditions], replacement}} from every place of the package
+    replacement item, whichever source located it: the package's assessment (no supported version; retired by its
+    publisher, with the publisher's replacement) or a reference by path to a package built only for .NET Framework. The
+    replacement is the publisher's where it names one, else the known one (compatibility/framework_only_packages.yaml)."""
+    from app.compatibility import assemblies
+
+    out: dict[tuple[str, str], dict] = {}
+    for o in found:
+        for value in [ln.get("value") for ln in o.get("lines") or []] + [o.get("value")]:
+            m = PACKAGE_VALUE.match(value or "")
+            if not m:
+                continue
+            v = out.setdefault((m["id"].lower(), m["version"]),
+                               {"id": m["id"], "version": m["version"], "why": [], "replacement": None})
+            rest = m["rest"]
+            if rest is None:
+                condition, replacement = NO_COMPATIBLE, None
+            else:
+                condition, _, tail = rest.partition("; ")
+                replacement = tail[len("replacement "):] if tail.startswith("replacement ") else None
+            if condition and condition not in v["why"]:
+                v["why"].append(condition)
+            if replacement and (v["replacement"] is None or "package deprecated" in condition):
+                v["replacement"] = replacement          # the publisher's own named replacement wins
+    for v in out.values():
+        v["replacement"] = v["replacement"] or assemblies.known_replacement(v["id"], v["version"])
+    return out
+
+
+def verdict_value(v: dict) -> str:
+    return (f"{v['id']} {v['version']}: {'; '.join(v['why'])}; "
+            + (f"replacement {v['replacement']}" if v["replacement"] else NO_SUGGESTED))
+
+
+def _is_packages_config(path: str | None) -> bool:
+    return (path or "").replace("\\", "/").rsplit("/", 1)[-1].lower() == "packages.config"
+
+
+def one_verdict_per_package(occurrences: dict[str, list[dict]], references: list[dict]) -> None:
+    """The package replacement item's places become one per project and package, each with the package's one verdict
+    (package_verdicts), on the project file; a reference by path to such a package takes the same verdict in the
+    assembly table. Every other package item's place on a packages.config line becomes the package in its project.
+    Changes `occurrences` and `references` in place."""
+    found = occurrences.get(PACKAGE_REPLACEMENT)
+    if found:
+        verdicts = package_verdicts(found)
+        places: dict[tuple, dict] = {}
+        for o in found:
+            key = next((k for k in map(_package_key, [o.get("value")] + [ln.get("value") for ln in o.get("lines") or []])
+                        if k in verdicts), None)
+            if key is None:
+                places[(o["project"], o.get("file"), o.get("value"))] = o
+                continue
+            places.setdefault((o["project"], key), {
+                "project": o["project"], "file": o["project"], "value": verdict_value(verdicts[key]),
+                "certainty": o.get("certainty") or "confirmed", "lines": [],
+                "package": {"id": verdicts[key]["id"], "version": verdicts[key]["version"]}})
+        occurrences[PACKAGE_REPLACEMENT] = sorted(places.values(), key=lambda o: (o["project"], o.get("value") or ""))
+        for a in references:
+            package = a.get("package") or {}
+            key = ((package.get("id") or "").lower(), package.get("version"))
+            if a.get("verdict") == "fallback-only" and key in verdicts:
+                a["replacement"] = verdicts[key]["replacement"]
+    for item_id, found in occurrences.items():
+        if not item_id.startswith("package-") or item_id == PACKAGE_REPLACEMENT:
+            continue
+        out, seen = [], set()
+        for o in found:
+            if not _is_packages_config(o.get("file")):
+                out.append(o)
+                continue
+            for value in [ln.get("value") for ln in o.get("lines") or []] or [o.get("value")]:
+                if (o["project"], value) in seen:
+                    continue
+                seen.add((o["project"], value))
+                key = _package_key(value)
+                out.append({**o, "file": o["project"], "value": value, "lines": [],
+                            **({"package": {"id": PACKAGE_VALUE.match(value)["id"], "version": key[1]}} if key else {})})
+        occurrences[item_id] = sorted(out, key=lambda o: (o["project"], o.get("file") or "", o.get("value") or ""))
+
+
 # Gap 5 (2026-11-26): the image and manifest items, and the application items whose chosen approach decides whether a
 # .NET Framework application lands in a container on the target framework.
 CONTAINER_ITEMS = ("missing-dockerfile", "missing-ocp4-manifests", "missing-health-endpoint")
@@ -381,6 +526,55 @@ def class_library_recommendations(items: list[dict], references: list[tuple[str,
         out.append({"project": lib, "recommended": BRIDGE if staying else DIRECT, "reason": reason,
                     "consumers": users, "staying": staying})
     return out
+
+
+# Review finding 7 (2026-12-03): the bridge was recommended for five libraries without a word on whether each can build
+# for netstandard2.0 at all; one still used directory services, left unchanged, and others referenced assemblies of
+# unknown support and packages with no supported version.
+FRAMEWORK_ONLY_PHASE = 2
+BRIDGE_BLOCKING_ASSEMBLIES = {"windows-only": "only loads on Windows", "unknown": "support unknown"}
+
+
+def bridge_blockers(items: list[dict], references: list[dict], libraries: list[dict]) -> None:
+    """Each library's blockers to building for netstandard2.0 (`blockers`: [{kind, what, where}]), from what the
+    conversion leaves in it: a place of a framework-only change (one whose approach replaces a framework-only
+    dependency, phase 2) left unchanged; an assembly referenced by path that only loads on Windows or whose support is
+    unknown, or a package built only for .NET Framework with no replacement; a package with no supported version and no
+    replacement. Changes `libraries` in place."""
+    from app.engine.inputs import render
+
+    found: dict[str, list[dict]] = {}
+    for item in items:
+        res = item.get("resolution") or {}
+        if res.get("phase") != FRAMEWORK_ONLY_PHASE or item["id"] == PACKAGE_REPLACEMENT:
+            continue
+        for occ in render.plan_item(item)["unresolved"]:
+            where = render._site(occ, (occ.get("lines") or [None])[0]).strip("`")
+            found.setdefault(occ["project"], []).append(
+                {"kind": "framework-only API left unchanged", "what": item["name"], "where": where})
+    for item in items:
+        if item["id"] != PACKAGE_REPLACEMENT or not item.get("resolution"):
+            continue
+        for occ in render.plan_item(item)["unresolved"]:
+            found.setdefault(occ["project"], []).append(
+                {"kind": "package with no supported version and no replacement", "what": (occ.get("value") or "").split(":")[0],
+                 "where": occ["project"]})
+    for a in references:
+        why = BRIDGE_BLOCKING_ASSEMBLIES.get(a.get("verdict"))
+        if a.get("verdict") == "fallback-only" and not a.get("replacement"):
+            why = "built only for .NET Framework, no replacement known"
+        if why:
+            found.setdefault(a["project"], []).append(
+                {"kind": f"assembly referenced by path: {why}", "what": a["name"].split(",")[0].strip(),
+                 "where": a.get("path") or a["project"]})
+    for lib in libraries:
+        seen, blockers = set(), []
+        for b in found.get(lib["project"], []):
+            key = (b["kind"], b["what"], b["where"])
+            if key not in seen:
+                seen.add(key)
+                blockers.append(b)
+        lib["blockers"] = blockers
 
 
 def adopt_recommendation(db: Session, items: list[dict], libraries: list[dict], notes: dict[str, str]) -> list[dict]:
@@ -490,6 +684,12 @@ def _repository_files(repository: models.Repository) -> list[str]:
     return sorted(done.stdout.splitlines()) if done.returncode == 0 else []
 
 
+def _tests_in_scope(db: Session, repository_id, excluded: set) -> list[str]:
+    """The test projects in the conversion's scope, those verification runs and those it cannot (integration tests)."""
+    found = planner.test_projects_found(db, repository_id, excluded)
+    return sorted(set(found["run"]) | {t["path"] for t in found["notRun"]}, key=str.lower)
+
+
 def collect(db: Session, repository: models.Repository) -> dict:
     """The model. A project left out of the conversion's scope (app.scope, Part O) is not in it: not its findings, its
     packages, its framework deltas, its tests, its outbound and SOAP entries' configuration files nor its assembly
@@ -591,6 +791,7 @@ def collect(db: Session, repository: models.Repository) -> dict:
     # NuGet's fallback (NU1701): a place of the package replacement item, with its known replacement where there is one.
     if PACKAGE_REPLACEMENT not in not_applicable:
         framework_only_packages(occurrences, references)
+    one_verdict_per_package(occurrences, references)
 
     items = []
     for item_id in sorted(occurrences):
@@ -682,6 +883,7 @@ def collect(db: Session, repository: models.Repository) -> dict:
     # replaces is not the Windows-only item's (2026-11-25).
     for item in items:
         ssis_places(db, r, excluded, files, item, references)
+        wcf_service_places(db, r, excluded, item)
     items = windows_only_left(items, references)
     # Gap 5: the image and manifests of a .NET Framework application only when its chosen approach moves it to a
     # container on the target framework.
@@ -694,6 +896,7 @@ def collect(db: Session, repository: models.Repository) -> dict:
     left_out = set(excluded) | {p["path"] for p in scope.get("notConverted") or []}
     libraries = class_library_recommendations(items, every_reference, left_out)
     items = adopt_recommendation(db, items, libraries, notes)
+    bridge_blockers(items, references, libraries)
 
     # The platform's own vocabulary, which no generated file may contain (selfcontained.py).
     from app.engine.inputs import selfcontained
@@ -720,6 +923,9 @@ def collect(db: Session, repository: models.Repository) -> dict:
         # in every engine's instructions, the decision sheet and the runbook.
         # Projects this track does not convert (an SSIS .dtproj, any project that is not .csproj or .vbproj): never in
         # in-scope.sln, listed by path in both engines' instructions and the runbook.
+        # Review finding 6 (2026-12-03): the test projects in the conversion's own solution (none means `dotnet test`
+        # runs no test, said plainly in the inputs), and those left out that test a kept project.
         "scope": {"excluded": scope["left"], "build": scope["build"], "notConverted": scope.get("notConverted") or [],
+                  "tests": _tests_in_scope(db, r, excluded), "testsLeftOut": scope.get("testsLeftOut") or [],
                   **({k: scope.get(k) for k in ("decidedBy", "decidedAt", "reason")} if scope["left"] else {})},
     }

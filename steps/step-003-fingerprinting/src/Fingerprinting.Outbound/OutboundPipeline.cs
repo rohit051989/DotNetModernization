@@ -39,6 +39,9 @@ public sealed record OutboundInput(
 
     /// <summary>1.5.0: the WCF client platform matrix the SOAP platform verdicts come from.</summary>
     public WcfClientSupport? WcfClientPlatform { get; init; }
+
+    /// <summary>1.9.0: how many calls deep <see cref="BackendReach"/> follows (the step's backend_reach_max_depth).</summary>
+    public int BackendReachMaxDepth { get; init; } = BackendReach.DefaultMaxDepth;
 }
 
 /// <summary>
@@ -64,8 +67,15 @@ public sealed class OutboundPipeline
     /// (a context's sets and SaveChanges, a call through an HTTP helper or a client factory by name), and follows
     /// calls across classes up to eight deep. Artifact unchanged: only the backend calls an entry point records grow.
     /// 1.8.0: an entry point also records the methods walked from its handler (flow, at most 40), whether or not they
-    /// reach a call site. Artifact 1.6.0 (additive).</summary>
-    public const string ScannerVersion = "1.8.0";
+    /// reach a call site. Artifact 1.6.0 (additive).
+    /// 1.9.0: the backend reach finds more. A LINQ to SQL DataContext is a data context (its Table&lt;T&gt; sets, GetTable,
+    /// SubmitChanges, ExecuteQuery, ExecuteCommand); the depth limit is the step's backend_reach_max_depth, 12 by
+    /// default; an overload is matched by its number of arguments, and of several implementations those the project
+    /// constructs or registers are preferred; a WebForms page is walked from its Page_* and On* methods and the event
+    /// handlers its markup names (markup now loaded with each project); a handler or module type is found anywhere in
+    /// the repository and walked from ProcessRequest or Init; x += Method is followed as a call; a minimal API lambda is
+    /// walked as the handler. Artifact 1.6.0 unchanged: no new value or field.</summary>
+    public const string ScannerVersion = "1.9.0";
 
     /// <summary>Projects loaded and analysed at once: bounded, leaving a core for the rest of the machine.</summary>
     public static int Parallelism { get; } = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
@@ -125,7 +135,7 @@ public sealed class OutboundPipeline
             try
             {
                 var source = await ProjectSource.LoadAsync(
-                    repositoryRoot, project.RelativePath, project.Packages, NoAuxiliaryFiles.Instance, limit.Token, includeGenerated: true,
+                    repositoryRoot, project.RelativePath, project.Packages, MarkupFiles.Instance, limit.Token, includeGenerated: true,
                     fileTimed: (path, took) => progress.Timed(path, "file", took), fileLimit: limits.File);
                 foreach (var (path, reason) in source.NotChecked)
                 {
@@ -155,7 +165,8 @@ public sealed class OutboundPipeline
             .WithDeployParameters(deployFiles, ReadDeclarations(repositoryRoot, deployFiles));
         config = config.WithHosts(ResolveHosts(input.Projects, input.ProjectReferences, config));
         results.AddRange(Detect(input.RepositoryId, loaded, config, input.EntryPoints,
-            new SoapMatrices(input.TargetFramework, input.WcfClientSupport, input.WcfClientPlatform), progress, limits, checkpoints));
+            new SoapMatrices(input.TargetFramework, input.WcfClientSupport, input.WcfClientPlatform), progress, limits, checkpoints,
+            input.BackendReachMaxDepth));
         results = results.OrderBy(r => r.ProjectPath, StringComparer.Ordinal).ToList();
 
         var warnings = input.Warnings.ToList();
@@ -276,7 +287,7 @@ public sealed class OutboundPipeline
     public static IReadOnlyList<ProjectInvocations> Detect(
         Guid repositoryId, IReadOnlyList<(OutboundInputProject Input, ProjectSource Source)> loaded, RepositoryConfig config,
         IReadOnlyList<InboundEntryPoint>? entryPoints = null, SoapMatrices? soapMatrices = null, StepProgress? progress = null,
-        WorkLimits? limits = null, ProjectCheckpoints? checkpoints = null)
+        WorkLimits? limits = null, ProjectCheckpoints? checkpoints = null, int backendReachMaxDepth = BackendReach.DefaultMaxDepth)
     {
         progress ??= StepProgress.Silent();
         limits ??= WorkLimits.Default;
@@ -414,7 +425,7 @@ public sealed class OutboundPipeline
                 StringComparer.Ordinal);
 
         progress.Phase("backend reach");
-        var reach = BackendReach.Build(sources, allInvocations, entryPoints ?? []);
+        var reach = BackendReach.Build(sources, allInvocations, entryPoints ?? [], backendReachMaxDepth);
         return results.Select(r => r with
         {
             DeployParameters = deployByProject.GetValueOrDefault(r.ProjectPath) ?? [],

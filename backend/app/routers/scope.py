@@ -29,6 +29,7 @@ class ScopeProjectOut(BaseModel):
     workItems: int = Field(description="Work items found in it, counted as the work list counts them.")
     excluded: bool
     new: bool = Field(description="Discovered after the scope was saved: in scope by default.")
+    isTest: bool = Field(False, description="A test project, recognised by what it references (a test framework).")
 
 
 class ScopeSolutionOut(BaseModel):
@@ -75,12 +76,21 @@ class ScopeIn(BaseModel):
     reason: str | None = Field(None, max_length=2000)
 
 
+class ScopeWarningOut(BaseModel):
+    code: str
+    message: str
+    projects: list[str] = []
+
+
 class ScopeSavedResultOut(BaseModel):
     version: int
     newlyExcluded: list[str]
     reIncluded: list[str]
     reprepare_job_execution_id: str | None = None
     note: str
+    warnings: list[ScopeWarningOut] = Field(
+        [], description="Saved, with a consequence to know: test projects of kept projects left out (TESTS_LEFT_OUT), "
+                        "whose tests verification cannot run.")
 
 
 def _on_save(db: Session, repository) -> NextConversionScopeOut:
@@ -144,4 +154,5 @@ def save_scope(
         note = "Saved: the same projects as before, so no conversion changes."
     else:
         note = "Saved. " + on_save.note.replace("Saving prepares", "The next preparation prepares")
+    note += "".join(f" {w['message']}" for w in saved.get("warnings") or [])
     return ScopeSavedResultOut(**saved, reprepare_job_execution_id=job, note=note)

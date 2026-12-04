@@ -438,6 +438,7 @@ notepad C:\MP\client\modernization-platform\backend\.env
 | `STEP_STALL_SECONDS` | Optional, `900`. How long a running step may report no progress before it is stopped as stalled, with where it was | `900` | no |
 | `STEP_PROJECT_SECONDS` | Optional, `300`. Inside a step: how long loading one project may take before it is recorded "not checked", with the reason, and the step carries on | `300` | no |
 | `STEP_FILE_SECONDS` | Optional, `60`. The same for one file | `60` | no |
+| `BACKEND_REACH_MAX_DEPTH` | Optional, `12`. How many calls deep the outbound inventory follows an inbound operation to the backend calls it makes; a deeper path is shown as not followed (`29-ENTRY-POINT-AND-OUTBOUND-INVENTORIES.md`, "Inbound operations → backend calls") | `12` | no |
 | `REPOS_DIR` | Optional. Where repositories registered by their git URL are cloned: `<REPOS_DIR>\<engagement>\<repository>`. Absolute, short, outside the platform folder and outside `RUNS_DIR`. Empty: the registration form asks for the folder each time ("Registering a client repository") | `C:\MP\repos` | no |
 | `API_HOST` | The address the backend listens on | `127.0.0.1` | no |
 | `API_PORT` | Its port. Bootstrap writes the frontend's link to the backend from this | `8001` | no |
@@ -1840,6 +1841,23 @@ doing after an update besides bootstrap: a rescan, a package your mirror must ca
 hand. Everything else an update brings, bootstrap applies by itself. Apply every entry newer than the commit you
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
+
+#### 2026-12-03, (commit "Format transition points, one verdict per package, and review findings 3 to 9"): rescan, then prepare unrun conversions again
+
+Update, bootstrap and restart the backend. No migration and nothing new for the mirror. Bootstrap rebuilds the step
+programs (the outbound inventory's backend calls and the entry point inventory changed) and seeds the windows-service
+guidance.
+
+- One new setting, optional: `BACKEND_REACH_MAX_DEPTH` (default `12`, was a fixed 8), how many calls deep "Inbound
+  operations → backend calls" follows an operation. Leave it out of `.env` to take the default.
+- Rescan each repository to refresh its backend calls (LINQ to SQL data contexts, WebForms page events, handlers
+  declared in another project, event subscriptions and minimal API lambdas are now followed) and its WCF services, which
+  are now the WCF work item's places.
+- A conversion prepared but not yet run: prepare it again (the rescan does it, or save its scope again) to get the
+  fixes in its inputs: package work items after a web project's move to ASP.NET Core, package places that name the
+  package with one verdict per package version, the bridge's blockers, the statement that `in-scope.sln` holds no test
+  project, and the projects not converted listed apart. Preparing again resets its stages, so run its review after that.
+- Saving a scope that leaves out the test projects of kept projects now warns; nothing to do for a scope already saved.
 
 #### 2026-12-03, (commit "Review amendments, Redact and keep, and two review findings"): prepare unrun conversions again
 

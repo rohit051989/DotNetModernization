@@ -13,6 +13,10 @@ public sealed record DetectionContext(
     WcfContractIndex WcfContracts,
     RepositoryFiles Repository)
 {
+    /// <summary>Every type the repository declares (2.6.0): a handler or module registered in this project's web.config
+    /// may be declared in another project.</summary>
+    public IReadOnlyList<DeclaredType> RepositoryTypes { get; init; } = [];
+
     /// <summary>The project's web.config files, root and folders — for
     /// ASP.NET <c>&lt;authorization&gt;</c>.</summary>
     public IReadOnlyList<ConfigFile> ProjectConfigs =>

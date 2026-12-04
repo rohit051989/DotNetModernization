@@ -827,11 +827,14 @@ into this step as an optional input.
 - **Inbound operations → backend calls (`BackendReach`).**
   - For each `entry-point-inventory` entry point, from its handler method: the outbound call
     sites in the method itself (depth 0), then through the methods it calls,
-    breadth-first, up to depth 8. A call is followed into the same class
+    breadth-first, up to the depth limit (`BACKEND_REACH_MAX_DEPTH`, 12 by default; 8 before
+    scanner 1.9.0). A call is followed into the same class
     (`M()`, `this.M()`) or into another class of the repository, by the
-    receiver's declared type (a field, parameter or local) or `Type.M()`. A
-    call on an interface or abstract type goes to every class listing it as a
-    base.
+    receiver's declared type (a field, parameter or local, or a typed parameter of a lambda) or
+    `Type.M()`. A call on an interface or abstract type goes to every class listing it as a
+    base; when several do, only those constructed (`new T(…)`) or registered (a type argument
+    of a call, `AddScoped<IOrders, SqlOrders>()`; `typeof(T)`) in the entry point's project or
+    the caller's, when any are (scanner 1.9.0).
   - Each call records its depth, the methods walked (`Method` in the same class,
     `Type.Method` in another; the handler method first), and whether it is
     conditional or in a loop. Both are read from the syntax between the entry
@@ -843,11 +846,49 @@ into this step as an optional input.
       `ForEach`, `Select` and similar.
   - The code text is kept in `context`. A human-readable condition ("not for
     practice accounts") is advisory LLM work and is left out.
-  - A path deeper than 8 is recorded under `unresolved` and not followed. A
+  - A path deeper than the limit is recorded under `unresolved` and not followed. A
     receiver whose type is not declared in the repository (an external
     library, `var x = factory.Create()`) is not followed and not guessed.
     Each method is visited once, so two paths to the same call show only the
     shortest.
+  - **More of the code reached (scanner 1.9.0; artifact 1.6.0 unchanged: no new value or field).**
+    Each answers a cause a review of operations left at `no` or `unresolved` found:
+    - **LINQ to SQL.** A `System.Data.Linq.DataContext` subclass is a data context, by the rule
+      `application-fingerprinting` raises `DATACONTEXT_BASE_CLASS` with for the linq-to-sql-usage
+      catalog item (`BaseClassSignals` in Fingerprinting.Analysis, shared by both). Its uses are its
+      `Table<T>` properties, `GetTable<T>()`, `SubmitChanges`, `ExecuteQuery` and `ExecuteCommand`,
+      on a field, parameter or local of its type, `var db = new ShopDataContext(…)` included. Its
+      connection comes from the designer constructor (`base(…Settings.Default.ShopConnectionString,
+      mappingSource)`, matched to the configured `App.Properties.Settings.ShopConnectionString`), or
+      from `ConfigurationManager.ConnectionStrings["name"]` in the context or passed to `new` of it.
+    - **The depth limit** is the setting `BACKEND_REACH_MAX_DEPTH` (optional, 12, `backend\.env`),
+      which the job definition (phase0-repository-discovery v19) hands the step as
+      `backend_reach_max_depth`. A path deeper than it stays unfollowed.
+    - **Fan-out.** An overload is matched by its number of arguments (optional parameters and
+      `params` counted; an extension method called on its receiver takes one fewer); an event
+      subscription, whose arguments the code does not show, matches every overload. Of several
+      implementations, those the project constructs or registers are preferred (above). Syntax only.
+    - **WebForms pages** are walked from their `Page_*` methods (wired by name) and `On*` methods
+      (overrides of the page's events), their own and their in-repository base pages', and from the
+      event handlers their markup names on server controls (`OnClick="Save_Click"` on a
+      `runat="server"` tag; `OnClientClick` and plain HTML `onclick` name script and are left out).
+      The step now loads each project's .aspx, .ascx and .master files for this. Each such method is
+      one call from the page: `via` is the page, then the method (depth 1), so the page stays the
+      root of its flow. A page with none of them is `no`.
+    - **HTTP handlers and modules.** `entry-point-inventory` 2.6.0 (capability manifest 1.6.0)
+      locates a type registered in web.config and declared in another project of the repository at
+      its declaration, and names the method that runs every handler and module (`ProcessRequest`,
+      `ProcessRequestAsync`, `BeginProcessRequest` or `Init`; `ProcessRequest` or `Init` when
+      inherited). The entry point's id is unchanged. The walk finds the handler type anywhere in the
+      repository and the method in it or an in-repository base class; an entry point with no member
+      (an older scan) is walked from the first of those methods found.
+    - **Event subscriptions** (`x += Method`, `x += this.Method`, `x += new EventHandler(Method)`)
+      are followed as calls.
+    - **Minimal API lambdas.** The lambda passed to `Map*` that starts on the entry point's line is
+      the handler: walked alone, not the top-level statements or method it is written in, so one
+      route no longer reaches what its neighbours call. Local functions of the top-level statements
+      are followed; a context-typed lambda parameter (`(ShopDb db) => db.Orders…`) is a use site.
+    - A repository shows these after it is rescanned.
   - **Methods walked (artifact 1.6.0, scanner 1.8.0).** Each entry point also records `flow`: one
     edge per method walked from the handler (`via`, handler first and the method last, and `depth`),
     whether or not the method reaches an outbound call site, so the UI draws A → B → C for an
@@ -886,7 +927,8 @@ into this step as an optional input.
     own abstraction (an external document or cache client), a client name or
     context that is not a literal or a constant, a context matched only by type
     name (two types of one name in the repository), and caches (not yet matched
-    at use).
+    at use). What is left after scanner 1.9.0 is listed under "Backend reach: what stays
+    unresolved" at the end of this document.
   - Status:
     - `yes`: a call is reached;
     - `no`: none, and nothing unfollowed;
@@ -1378,3 +1420,27 @@ hold a value (`RequiredFields`, also run on every record the step's tests produc
 is left out and recorded `NOT_CHECKED` on its project, naming the record and the field; the rest is written.
 
 Both: each project's own files only (a nested project's are its own), projects loaded in parallel (bounded), each within `project_seconds` and each file within `file_seconds`, over which it is recorded `NOT_CHECKED` with the reason. Outbound, in addition: one repository index (types constructed anywhere, interfaces by name, initialised properties) shared by every project, instead of a walk of the repository per project; call sites found from an index of invocations by name, instead of a walk of the project's files per call site, so a large generated proxy (Reference.cs) is read once, however many calls it holds; every unresolved operation names its reason (before 1.7.0 one could fail the schema); detection per project in parallel, saved as each completes, so a rerun continues from there. Artifacts unchanged; results identical to 1.6.0 apart from the nested-project fix. On the Orchard proof copy (90 project files, 118 solutions, six generated 3.4 MB proxies) outbound went from 129 s to 23 s. Every step reports progress, writes a timing profile, keeps to its time and stall limits and ends its whole process tree when stopped: `11-STEP-CONTRACT.md`, "Time limits, progress and stopping". The registration's fixed `timeout_seconds` is gone.
+
+## Backend reach: what stays unresolved (scanner 1.9.0)
+
+After the fixes above, these operations stay at `no` or `unresolved`, because the walk is syntax only and never
+guesses:
+
+- **Calls resolved at run time by a container or by reflection.** A service located with
+  `GetService(typeof(T))` or a service locator, `Activator.CreateInstance`, `Type.GetType("…")`,
+  `MethodInfo.Invoke`, `dynamic`, or a factory's return value held in `var` (`var x = factory.Create()`): the
+  receiver's type is not written, so the call is not followed.
+- **Dynamic dispatch the arity and registration rules cannot narrow.** Several implementations of an interface,
+  none or more than one of them constructed or registered in the entry point's or the caller's project (a
+  registration by assembly scanning or in configuration, a conditional registration), are all followed, and so
+  are overloads taking the same number of arguments. Such an operation can show calls it does not make.
+- **Delegates passed as values** other than `+=`: a method group handed to a constructor or a method
+  (`new Thread(Run)`, `list.ForEach(Save)`), a delegate stored in a field and called later, and `base.M()` calls.
+- **Framework handlers with no code in the repository**, registered in web.config (`HttpNotFoundHandler`,
+  `TransferRequestHandler`): nothing to walk. They are framework origin and rightly stay unresolved.
+- **WebForms beyond the page itself:** the user controls and master pages a page uses (their own `Page_*` methods
+  and markup handlers), and events of controls created in code with no `+=` in the walked code.
+- **Paths deeper than `BACKEND_REACH_MAX_DEPTH`:** unfollowed by design; raise the setting to follow them.
+- **Backends not matched at their use:** a client or connection name that is not a literal or a constant, a
+  context whose connection is chosen at run time, a context matched only by type name (two types of one name),
+  caches, and calls through a library's own abstraction (an external document or cache client).

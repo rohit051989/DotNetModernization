@@ -14,6 +14,8 @@ export interface ScopeProject {
   excluded: boolean
   /** Discovered after the scope was saved: in scope by default. */
   new: boolean
+  /** A test project, recognised by what it references (a test framework). */
+  isTest?: boolean
 }
 
 export interface ScopeSolution {
@@ -41,6 +43,8 @@ export interface ScopeSaved {
   reIncluded: string[]
   reprepare_job_execution_id: string | null
   note: string
+  /** Saved, with a consequence to know: test projects of kept projects left out (TESTS_LEFT_OUT). */
+  warnings?: { code: string; message: string; projects: string[] }[]
 }
 
 /** One reason a selection cannot be saved, as the server and the editor both word it. */

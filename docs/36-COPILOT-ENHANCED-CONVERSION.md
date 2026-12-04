@@ -785,6 +785,8 @@ as dead code", disabled and marked "coming later". Left untouched means:
 - **The verifier**:
   - reports any change inside an excluded project, other than its `OUT-OF-SCOPE.md`, as a scope violation, naming the
     files (check "Scope kept"): a branch with one is NOT PROVEN;
+  - reports any file committed under `.conversion-stages/` as a failed check, naming the files (check "Stage output not
+    committed", 2026-12-03);
   - builds and tests the conversion's solution, at the base commit (the same file, copied beside it) and on the branch;
   - treats an excluded project's tests as out of scope, not as removals or failures, and leaves them out of the
     baseline;
@@ -1587,3 +1589,76 @@ Rule 20, for each engine:
   same rendering through the mechanics table, and its review skill has the same text. The parity test passes.
 - **The external tool**: not an engine of ours; its runbook section and message now say to name configuration values
   by file, key and line, and its output is kept, never committed.
+
+## Part Q addendum — Review findings 3 to 9, the stage folder in git, windows-service guidance (2026-12-03)
+
+A review of a prepared conversion at an installation reported nine findings; 6cb6f99 fixed the first two. These fix the
+other seven at their causes, each proved on a made-up repository shaped like the reviewed one
+(`tests/fixtures/layered_repository.py`: three old-style libraries, a classic WCF web project with packages.config and
+packages referenced by path only, test projects and a non-.NET project file left out of the scope), scanned by the real
+discovery job (`tests/test_layered_conversion.py`).
+
+- **Findings 3 to 5, one cause: no project had a format transition point.** The classic web project is never a place of
+  the SDK-style conversion (it has no SDK-style form on .NET Framework; its move to ASP.NET Core makes it SDK-style),
+  yet the package work items of phases 2 and 3 changed it and named the SDK-style conversion as a prerequisite ("an
+  ordering rule puts it first"), the catalog's "runs FIRST" rule being cited for every work item whatever its projects.
+  Now:
+  - Each old-style project's transition point is the work item that makes it SDK-style: the SDK-style conversion for
+    its places, else the first move to ASP.NET Core on it whose instruction makes the project file SDK-style in the
+    same task (`render.HOST_MOVES_TO_SDK`). `render.format_transitions` gives it; the addendum's project table names it
+    ("Becomes SDK-style in").
+  - A work item that needs the new format (`render.NEEDS_NEW_FORMAT`: package bumps, replacements and the other package
+    items, the class library and framework retargets) runs after the transition point of each project it changes: when
+    one is later, the work item moves to that phase, after it, and its Prerequisites say "Placed in phase N rather than
+    phase M: ... `<project>` becomes SDK-style only in `<work item>`". The ordering rule wins over the reference order
+    there, so the move comes first even though it references the libraries the package work item also changes.
+  - A rule binds two work items in Prerequisites only where they change the same project; the transition point is
+    cited as "it makes `<projects>` SDK-style, which this change needs there". A work item that does not need the new
+    format may run earlier, and names no step that does not apply to its projects.
+  - Package places name the package (project file, id, version), never a packages.config line
+    (`collect.one_verdict_per_package`). Every package version has one verdict, built from all its places
+    (`collect.package_verdicts`): its conditions (no supported version, retired by its publisher, built only for .NET
+    Framework) and its replacement, the publisher's where it names one, else the known one. The verdict is the same in
+    every project, a reference by path included, and in the assembly table.
+  - The decision sheet's package management answer counts the projects the PackageReference work item moves, and names
+    each classic web project apart with the work item that moves it, so the counts agree.
+- **Finding 6: no test project in `in-scope.sln`.** Saving a scope that leaves out the test projects of kept projects
+  warns (`app.scope.service.tests_left_out`: a test project, by what it references, that references a kept project), in
+  the Scope tab while drafting and before saving, and in the save's message (`warnings`, `TESTS_LEFT_OUT`); it never
+  refuses the save. The model records the test projects in scope (`scope.tests`); with none, the instructions' "Build
+  and test" and the addendum say plainly that `dotnet test in-scope.sln` runs no test (`render.NO_TESTS`).
+  Characterization tests are asked for one per distinct behaviour, each naming the sites it covers, not one per site,
+  in the addendum and in `writing-characterization-tests`.
+- **Finding 7: the bridge without whether it can build.** Each library's blockers to `netstandard2.0`
+  (`collect.bridge_blockers`): a place of a framework-only change (phase 2) left unchanged, an assembly by path that only
+  loads on Windows or whose support is unknown (or built only for .NET Framework with no replacement), a package with no
+  supported version and no replacement. The decision sheet lists them under "What blocks netstandard2.0", recommends the
+  bridge "once N blocker(s) below are decided". Preparation's `incomplete` does not repeat them: each blocker's cause
+  is already there, as a change with no instruction yet or a decision to make first.
+- **Finding 8: "hosting: no host found" as the WCF rewrite's one place.** The WCF service item is found once per
+  project. Its places are now its services (`collect.wcf_service_places`, from fingerprinting's service, contract and
+  host signals): each `.svc` file (or the implementing file of a self-hosted service), naming the service, its contract
+  and the contract's file, and the implementation. A project with none found keeps its place, without a value saying
+  nothing was found.
+- **Finding 9: projects not converted counted as out of scope.** A non-.NET project file the scope also excluded was
+  counted among the projects outside the scope. The inputs now count and list the projects outside the scope less
+  those not converted (`render.listed_out`), and the addendum and the decision sheet list the projects not converted in
+  their own section, as the instructions already did. An excluded one keeps every protection (its `OUT-OF-SCOPE.md`,
+  Claude Code's deny rule).
+- **The stage folder and git.** Preparation adds `/.conversion-stages/` to the repository's local exclude file
+  (`git rev-parse --git-path info/exclude`), never to a tracked `.gitignore` (`stages.exclude_locally`); the folder's
+  own `.gitignore` stays. The verifier's new check "Stage output not committed" fails, naming each file, when the branch
+  commits anything under it.
+- **windows-service guidance.** The default, a Worker Service in an OpenShift Deployment, has engine guidance and is off
+  the allow-list: a `BackgroundService` on the Generic Host, the `OnStart` and `OnStop` work in `StartAsync` and
+  `StopAsync`, configuration moved as the WCF host's guidance moves it, and the health endpoints and probes the health
+  endpoint guidance defines.
+
+Rule 20, for each engine:
+
+- **GitHub Copilot**: applied. Its work items' order, Prerequisites and places, its addendum (the transition column,
+  the package verdicts, per-behaviour characterization tests, no test project, the projects not converted), its
+  decision sheet (the package management count, the bridge's blockers, the projects not converted), its instructions
+  (no test project) and its characterization skill carry every change; the windows-service work item has its guidance.
+- **Claude Code**: applied. The same, from the one model through the mechanics table: its plan follows the same order,
+  and its skills, `CLAUDE.md`, addendum and decision sheet carry the same text. The parity test passes.

@@ -94,7 +94,8 @@ public static class CapabilityManifest
 {
     // 1.4.0 (scanner 2.4.0, release 5): the same kinds; each project's own files only, so a scan stamped
     // 1.4.0 no longer counts a nested project's entry points under the project folder holding it.
-    public const string Version = "1.5.0";
+    // 1.6.0 (scanner 2.6.0): the same kinds; a handler or module declared in another project is located there.
+    public const string Version = "1.6.0";
 
     public static CapabilitiesStamp Stamp() => new()
     {

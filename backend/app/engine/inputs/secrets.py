@@ -27,7 +27,9 @@ instead (`reference`: its file, key and line), records a warning naming the gene
 Values are read only to compare and replace them and are never printed: a finding or a warning names the generated
 file, the check and, for the second check, the configuration file, key and line, never the value.
 """
+import fnmatch
 import json
+import os
 import re
 from pathlib import Path
 from xml.etree import ElementTree
@@ -195,33 +197,46 @@ def _line_of(text: str, key: str, value: str) -> int | None:
     return text.count("\n", 0, at) + 1 if at >= 0 else None
 
 
+def _walk(root: Path):
+    """Every file under `root`, as a Path, in one walk that never enters SKIP_DIRS (2026-12-03: one `rglob` per
+    configuration pattern walked .git, bin and obj ten times over, five seconds a call on a small repository, six calls
+    a preparation). Symbolic links and junctions to folders are not followed, as `rglob` does not follow them."""
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        base = Path(folder)
+        for name in sorted(names):
+            yield base / name
+
+
+def config_files(root: Path) -> list[Path]:
+    """The repository's configuration files (CONFIG_GLOBS, matched as `rglob` matches: case-insensitively on Windows)."""
+    return sorted(f for f in _walk(root) if any(fnmatch.fnmatch(f.name, g) for g in CONFIG_GLOBS) and f.is_file())
+
+
 def repository_values(root: Path) -> list[dict]:
     """[{file, key, line, value}] for every secret value in the repository's configuration."""
     found = []
-    for pattern in CONFIG_GLOBS:
-        for f in sorted(root.rglob(pattern)):
-            if not f.is_file() or SKIP_DIRS & set(p.name for p in f.relative_to(root).parents):
-                continue
+    for f in config_files(root):
+        try:
+            text = f.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        pairs: list[tuple[str, str]] = []
+        if f.suffix.lower() == ".json":
             try:
-                text = f.read_text(encoding="utf-8-sig", errors="replace")
-            except OSError:
-                continue
-            pairs: list[tuple[str, str]] = []
-            if f.suffix.lower() == ".json":
-                try:
-                    _from_json(json.loads(re.sub(r"(?m)^\s*//.*$", "", text)), "", pairs)
-                except ValueError:
-                    pass
-            elif f.suffix.lower() in (".config", ".xml", ".pubxml"):
-                _from_xml(text, pairs)
-            else:
-                for line in text.splitlines():
-                    k, sep, v = line.partition("=")
-                    if sep:
-                        pairs.extend(_secret(k.strip(), v.strip(), is_sensitive_key(k.strip())))
-            rel = f.relative_to(root).as_posix()
-            found.extend({"file": rel, "key": k, "line": _line_of(text, k, v), "value": v} for k, v in pairs
-                         if len(v.strip()) >= MIN_VALUE and not PLAIN_PATH.match(v.strip()))
+                _from_json(json.loads(re.sub(r"(?m)^\s*//.*$", "", text)), "", pairs)
+            except ValueError:
+                pass
+        elif f.suffix.lower() in (".config", ".xml", ".pubxml"):
+            _from_xml(text, pairs)
+        else:
+            for line in text.splitlines():
+                k, sep, v = line.partition("=")
+                if sep:
+                    pairs.extend(_secret(k.strip(), v.strip(), is_sensitive_key(k.strip())))
+        rel = f.relative_to(root).as_posix()
+        found.extend({"file": rel, "key": k, "line": _line_of(text, k, v), "value": v} for k, v in pairs
+                     if len(v.strip()) >= MIN_VALUE and not PLAIN_PATH.match(v.strip()))
     unique = {(e["file"], e["key"], e["value"]): e for e in found}
     return [unique[k] for k in sorted(unique)]
 
@@ -274,8 +289,7 @@ def paths_of(model: dict) -> set[str]:
 
 def repository_paths(root: Path) -> set[str]:
     """The repository's files, relative: the paths a generated file can name when no model says which."""
-    return {f.relative_to(root).as_posix() for f in root.rglob("*")
-            if f.is_file() and not SKIP_DIRS & set(p.name for p in f.relative_to(root).parents)}
+    return {f.relative_to(root).as_posix() for f in _walk(root) if f.is_file()}
 
 
 def _in_path(text: str, m: re.Match, paths: set[str]) -> bool:

@@ -35,14 +35,18 @@ the upgrade can be proven not to change it.
 
 1. Take the Behavioral-silent deltas from the assessment (and from
    `.github/platform-inputs/assessment-addendum.md` where it exists): each names its `file:line` sites.
-2. For each site, find the existing test class that covers its type, or add one in the matching test
-   project. Name the test after the behaviour it pins.
+2. Group the sites by the behaviour they have: sites that do the same thing (format the local time,
+   compare a deadline with it, write text in the default encoding) are one behaviour, pinned by one
+   test that names every site it covers in a comment. Write one test per distinct behaviour, never one
+   per call site. Find the existing test class that covers the type, or add one in the matching test
+   project; with no test project in the conversion's solution, add a new test project beside the project
+   it tests, as the instructions say. Name the test after the behaviour it pins.
 3. Run the tests on the current code before any change: they must pass.
 4. Make the change the plan requires, run the tests again, and record the result.
 
 ## Success criteria
 
-- [ ] Every Behavioral-silent site in the assessment is named by at least one test
+- [ ] Every Behavioral-silent site in the assessment is named by the test that pins its behaviour
 - [ ] The new tests passed before the change, from a test run actually executed
 - [ ] At least one deliberate break was shown to fail a new test, and was reverted
 

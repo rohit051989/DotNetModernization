@@ -6,7 +6,7 @@ using static Fingerprinting.Outbound.DetectionSupport;
 
 namespace Fingerprinting.Outbound;
 
-/// <summary>A step 4 entry point as step 5 reads it (1.3.0): its id and
+/// <summary>An entry-point-inventory entry point as outbound-invocation-inventory reads it (1.3.0): its id and
 /// where its handler is.</summary>
 public sealed record InboundEntryPoint(
     string EntryPointId, string ProjectPath, string Kind, string HandlerType, string? HandlerMember, string HandlerFile, int HandlerLineStart);
@@ -16,18 +16,28 @@ public sealed record InboundEntryPoint(
 /// syntax only. Directly, when the call sits in the entry point's own
 /// method; or through the methods it calls, in the same class or in another
 /// class of the repository (by the receiver's declared type, or
-/// <c>Type.Method()</c>), up to <see cref="MaxDepth"/> calls deep. A call on
-/// an interface or abstract type goes to every class listing it as a base.
+/// <c>Type.Method()</c>), up to a depth limit (<see cref="DefaultMaxDepth"/>
+/// unless the step is configured otherwise). A call on an interface or
+/// abstract type goes to the classes listing it as a base: those the
+/// project constructs or registers when there are several and some are,
+/// else every one. An overload is matched by its number of arguments. An
+/// event subscription (<c>x += Method</c>, <c>x += new EventHandler(Method)</c>)
+/// is followed as a call.
 /// For each call: the depth, the methods walked (<c>Method</c> in the same
 /// class, <c>Type.Method</c> across classes), and whether it is conditional
 /// or inside a loop, read from the code between the entry point and the
-/// call. A path deeper than <see cref="MaxDepth"/> is recorded as an
-/// unfollowed path — never guessed; a receiver whose type is not declared in
-/// the repository is not followed.
+/// call. A path deeper than the limit is recorded as an unfollowed path —
+/// never guessed; a receiver whose type is not declared in the repository
+/// is not followed.
+/// The walk starts at the handler method, wherever in the repository its type is declared; at the lambda passed to
+/// <c>Map*</c> for a minimal API handler written as one; at a WebForms page's <c>Page_*</c> and <c>On*</c> methods and
+/// the event handlers its markup names; and at an HTTP handler's <c>ProcessRequest</c> or a module's <c>Init</c>.
 /// </summary>
 public static partial class BackendReach
 {
-    public const int MaxDepth = 8;
+    /// <summary>How many calls deep the walk follows when the step is not configured otherwise (the
+    /// <c>backend_reach_max_depth</c> setting, BACKEND_REACH_MAX_DEPTH).</summary>
+    public const int DefaultMaxDepth = 12;
 
     /// <summary>The most methods recorded in one operation's walked tree (the UI draws at most as many).</summary>
     public const int MaxFlowEdges = 40;
@@ -38,22 +48,41 @@ public static partial class BackendReach
 
     private sealed record Site(string InvocationId, string Mechanism, string? Operation, CallSite CallSite);
 
-    /// <summary>A method to walk; <paramref name="Owner"/> is the class it belongs to.</summary>
+    /// <summary>A method, local function or lambda to walk; <paramref name="Owner"/> is the class it belongs to.</summary>
     private sealed record Step(
-        MethodDeclarationSyntax Method, string Owner, int Depth, IReadOnlyList<string> Via, IReadOnlyList<string> Context, bool Conditional, bool InLoop);
+        SyntaxNode Body, string Owner, int Depth, IReadOnlyList<string> Via, IReadOnlyList<string> Context, bool Conditional, bool InLoop);
+
+    /// <summary>Where an operation's walk starts.</summary>
+    private sealed record Root(SyntaxNode Body, string Owner, int Depth, IReadOnlyList<string> Via);
 
     /// <summary>Every project's types and files, indexed once.</summary>
     private sealed class TypeIndex
     {
+        private readonly Dictionary<string, ProjectSource> _projects = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, HashSet<string>> _built = new(StringComparer.Ordinal);
+
         public TypeIndex(IReadOnlyList<ProjectSource> sources)
         {
             var types = sources.SelectMany(s => s.Types).ToList();
             ByName = types.ToLookup(t => t.Name, StringComparer.Ordinal);
             // An interface or abstract type → the types listing it as a base.
             ByBase = types.SelectMany(t => t.BaseNames.Select(b => (Base: b, Type: t))).ToLookup(p => p.Base, p => p.Type, StringComparer.Ordinal);
-            foreach (var file in sources.SelectMany(s => s.Files))
+            foreach (var source in sources)
             {
-                Files.TryAdd(file.Root.SyntaxTree, file);
+                _projects.TryAdd(source.ProjectPath, source);
+                foreach (var file in source.Files)
+                {
+                    if (Files.TryAdd(file.Root.SyntaxTree, file))
+                    {
+                        ProjectOf[file.Root.SyntaxTree] = source.ProjectPath;
+                        FileByPath.TryAdd(file.RelativePath, file);
+                    }
+                }
+
+                foreach (var (path, text) in source.AuxiliaryFiles)
+                {
+                    Markup.TryAdd(path, text);
+                }
             }
         }
 
@@ -62,11 +91,70 @@ public static partial class BackendReach
         public ILookup<string, DeclaredType> ByBase { get; }
 
         public Dictionary<SyntaxTree, ParsedFile> Files { get; } = [];
+
+        /// <summary>The project path each file was loaded with.</summary>
+        public Dictionary<SyntaxTree, string> ProjectOf { get; } = [];
+
+        public Dictionary<string, ParsedFile> FileByPath { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>WebForms markup (.aspx, .ascx, .master) by repository-relative path.</summary>
+        public Dictionary<string, string> Markup { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The types a project constructs (<c>new T(…)</c>) or registers (a type argument of a call:
+        /// <c>AddScoped&lt;IOrders, SqlOrders&gt;()</c>, <c>Bind&lt;IOrders&gt;().To&lt;SqlOrders&gt;()</c>; <c>typeof(T)</c>),
+        /// by simple name. Built once per project, on first use; generated code left out.</summary>
+        public IReadOnlySet<string> Built(string projectPath)
+        {
+            if (_built.TryGetValue(projectPath, out var built))
+            {
+                return built;
+            }
+
+            built = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var file in _projects.TryGetValue(projectPath, out var source) ? source.Files.Where(f => !f.IsGenerated) : [])
+            {
+                foreach (var node in file.Root.DescendantNodes())
+                {
+                    switch (node)
+                    {
+                        case ObjectCreationExpressionSyntax creation when SyntaxHelpers.RightmostTypeName(creation.Type) is { } created:
+                            built.Add(created);
+                            break;
+                        case TypeOfExpressionSyntax typeOf when SyntaxHelpers.RightmostTypeName(typeOf.Type) is { } named:
+                            built.Add(named);
+                            break;
+                        case GenericNameSyntax generic when generic.Parent is InvocationExpressionSyntax
+                                                            || generic.Parent is MemberAccessExpressionSyntax { Parent: InvocationExpressionSyntax } access && access.Name == generic:
+                            foreach (var argument in generic.TypeArgumentList.Arguments)
+                            {
+                                if (SyntaxHelpers.RightmostTypeName(argument) is { } registered)
+                                {
+                                    built.Add(registered);
+                                }
+                            }
+
+                            break;
+                    }
+                }
+            }
+
+            _built[projectPath] = built;
+            return built;
+        }
     }
 
-    /// <summary>By project path, each entry point's reach.</summary>
+    /// <summary>The implementations a walk prefers when a call on an interface or abstract type has several: those
+    /// constructed or registered in the entry point's project or in the caller's.</summary>
+    private sealed record Preference(TypeIndex Index, string EntryProject, string? CallerProject)
+    {
+        public bool Prefers(string type) =>
+            Index.Built(EntryProject).Contains(type) || (CallerProject is not null && Index.Built(CallerProject).Contains(type));
+    }
+
+    /// <summary>By project path, each entry point's reach, following calls up to <paramref name="maxDepth"/> deep.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyList<EntryPointBackend>> Build(
-        IReadOnlyList<ProjectSource> sources, IReadOnlyList<Invocation> invocations, IReadOnlyList<InboundEntryPoint> entryPoints)
+        IReadOnlyList<ProjectSource> sources, IReadOnlyList<Invocation> invocations, IReadOnlyList<InboundEntryPoint> entryPoints,
+        int maxDepth = DefaultMaxDepth)
     {
         var index = new TypeIndex(sources);
         var sites = Sites(invocations, sources, index);
@@ -74,15 +162,14 @@ public static partial class BackendReach
         var result = new Dictionary<string, IReadOnlyList<EntryPointBackend>>(StringComparer.Ordinal);
         foreach (var group in entryPoints.GroupBy(e => e.ProjectPath, StringComparer.Ordinal))
         {
-            var source = sources.FirstOrDefault(s => s.ProjectPath == group.Key);
-            if (source is null)
+            if (sources.All(s => s.ProjectPath != group.Key))
             {
-                continue;   // a project step 5 did not load (skipped, failed)
+                continue;   // a project outbound-invocation-inventory did not load (skipped, failed)
             }
 
             result[group.Key] = group
                 .OrderBy(e => e.EntryPointId, StringComparer.Ordinal)
-                .Select(e => Reach(e, source, index, sites))
+                .Select(e => Reach(e, index, sites, Math.Max(1, maxDepth)))
                 .ToList();
         }
 
@@ -117,46 +204,34 @@ public static partial class BackendReach
         operation.Operation ?? (operation.Path is null ? null : $"{operation.Verb ?? "?"} {operation.Path}");
 
     private static EntryPointBackend Reach(
-        InboundEntryPoint entryPoint, ProjectSource source, TypeIndex index, IReadOnlyDictionary<string, List<Site>> sites)
+        InboundEntryPoint entryPoint, TypeIndex index, IReadOnlyDictionary<string, List<Site>> sites, int maxDepth)
     {
-        // Partial classes: every declaration of the type in the project.
-        var declarations = source.Types.Where(t => t.Name == entryPoint.HandlerType).ToList();
-        var methods = declarations.SelectMany(t => t.Syntax.Members.OfType<MethodDeclarationSyntax>()).ToList();
-        var handler = entryPoint.HandlerMember is null
-            ? null
-            : methods.Where(m => m.Identifier.Text == entryPoint.HandlerMember)
-                .OrderBy(m => Contains(m, entryPoint.HandlerLineStart) ? 0 : 1).FirstOrDefault();
-        if (handler is null)
+        var (roots, failure) = Roots(entryPoint, index);
+        if (failure is not null)
         {
             return new EntryPointBackend
             {
                 EntryPointId = entryPoint.EntryPointId,
                 Status = Unresolved,
-                Unresolved =
-                [
-                    new UnfollowedPath
-                    {
-                        Reason = entryPoint.HandlerMember is null
-                            ? "the entry point is a type, not a method; its handlers are not walked"
-                            : $"handler method {entryPoint.HandlerType}.{entryPoint.HandlerMember} not found in source",
-                        CallSite = CallSiteAt(entryPoint.HandlerFile, entryPoint.HandlerLineStart),
-                    },
-                ],
+                Unresolved = [new UnfollowedPath { Reason = failure, CallSite = CallSiteAt(entryPoint.HandlerFile, entryPoint.HandlerLineStart) }],
             };
         }
 
         var calls = new Dictionary<(string, string, int), BackendCall>();
         var unfollowed = new Dictionary<(string, string, int), UnfollowedPath>();
-        var visited = new HashSet<MethodDeclarationSyntax>();
+        var visited = new HashSet<SyntaxNode>();
         var flow = new List<FlowEdge>();
         var flowTruncated = false;
         var queue = new Queue<Step>();
-        queue.Enqueue(new Step(handler, entryPoint.HandlerType, 0, [handler.Identifier.Text], [], false, false));
+        foreach (var root in roots)
+        {
+            queue.Enqueue(new Step(root.Body, root.Owner, root.Depth, root.Via, [], false, false));
+        }
 
         while (queue.Count > 0)
         {
             var step = queue.Dequeue();
-            if (!visited.Add(step.Method))
+            if (!visited.Add(step.Body))
             {
                 continue;
             }
@@ -175,16 +250,16 @@ public static partial class BackendReach
                 }
             }
 
-            var file = index.Files[step.Method.SyntaxTree];
+            var file = index.Files[step.Body.SyntaxTree];
             foreach (var site in sites.GetValueOrDefault(file.RelativePath) ?? [])
             {
-                if (!Contains(step.Method, site.CallSite.LineStart))
+                if (!Contains(step.Body, site.CallSite.LineStart))
                 {
                     continue;
                 }
 
-                var node = NodeAt(step.Method, site.CallSite.LineStart);
-                var (context, conditional, inLoop) = Context(node, step.Method);
+                var node = NodeAt(step.Body, site.CallSite.LineStart);
+                var (context, conditional, inLoop) = Context(node, step.Body);
                 var key = (site.InvocationId, site.CallSite.FilePath, site.CallSite.LineStart);
                 calls.TryAdd(key, new BackendCall
                 {
@@ -200,15 +275,9 @@ public static partial class BackendReach
                 });
             }
 
-            foreach (var invocation in step.Method.DescendantNodes().OfType<InvocationExpressionSyntax>())
+            var preference = new Preference(index, entryPoint.ProjectPath, index.ProjectOf.GetValueOrDefault(step.Body.SyntaxTree));
+            foreach (var (name, receiver, arguments, at) in Calls(step.Body))
             {
-                var name = SyntaxHelpers.InvokedName(invocation);
-                var receiver = SyntaxHelpers.Receiver(invocation);
-                if (name is null)
-                {
-                    continue;
-                }
-
                 // This class (no receiver, or this), else Type.Method(), or a field, parameter or local of a declared type.
                 var typeName = receiver is null or ThisExpressionSyntax
                     ? step.Owner
@@ -219,21 +288,27 @@ public static partial class BackendReach
                     continue;
                 }
 
-                foreach (var (owner, target) in MethodsOf(index, typeName, name).Where(t => !visited.Contains(t.Method)))
+                var targets = MethodsOf(index, typeName, name, arguments, preference);
+                if (targets.Count == 0 && receiver is null)
+                {
+                    targets = LocalFunctions(step.Body, name, arguments).Select(f => (step.Owner, (SyntaxNode)f)).ToList();
+                }
+
+                foreach (var (owner, target) in targets.Where(t => !visited.Contains(t.Body)))
                 {
                     var hop = owner == step.Owner ? name : $"{owner}.{name}";
-                    if (step.Depth + 1 > MaxDepth)
+                    if (step.Depth + 1 > maxDepth)
                     {
-                        var at = CallSiteOf(file, invocation);
-                        unfollowed.TryAdd((hop, at.FilePath, at.LineStart), new UnfollowedPath
+                        var where = CallSiteOf(file, at);
+                        unfollowed.TryAdd((hop, where.FilePath, where.LineStart), new UnfollowedPath
                         {
-                            Reason = $"{hop}: more than {MaxDepth} calls deep from {entryPoint.HandlerType}; not followed",
-                            CallSite = at,
+                            Reason = $"{hop}: more than {maxDepth} calls deep from {entryPoint.HandlerType}; not followed",
+                            CallSite = where,
                         });
                         continue;
                     }
 
-                    var (context, conditional, inLoop) = Context(invocation, step.Method);
+                    var (context, conditional, inLoop) = Context(at, step.Body);
                     queue.Enqueue(new Step(target, owner, step.Depth + 1, [.. step.Via, hop], [.. step.Context, .. context],
                         step.Conditional || conditional, step.InLoop || inLoop));
                 }
@@ -257,17 +332,56 @@ public static partial class BackendReach
         };
     }
 
-    /// <summary>The methods a call to <paramref name="typeName"/>.<paramref name="name"/> can run, with the
-    /// class each belongs to: the type's own (every partial declaration), else an in-repository base class's;
-    /// and, for an interface or abstract type, those of every class listing it as a base.</summary>
-    private static List<(string Owner, MethodDeclarationSyntax Method)> MethodsOf(TypeIndex index, string typeName, string name)
+    /// <summary>What a body calls: each invocation, with its number of arguments, and each event subscription
+    /// (<c>x += Method</c>, <c>x += this.Method</c>, <c>x += new EventHandler(Method)</c>), whose arguments the code does
+    /// not show.</summary>
+    private static IEnumerable<(string Name, ExpressionSyntax? Receiver, int? Arguments, SyntaxNode At)> Calls(SyntaxNode body)
     {
-        var found = new List<(string, MethodDeclarationSyntax)>();
-        Collect(index, typeName, name, found, new HashSet<string>(StringComparer.Ordinal));
+        foreach (var node in body.DescendantNodes())
+        {
+            switch (node)
+            {
+                case InvocationExpressionSyntax invocation when SyntaxHelpers.InvokedName(invocation) is { } name:
+                    yield return (name, SyntaxHelpers.Receiver(invocation), invocation.ArgumentList.Arguments.Count, invocation);
+                    break;
+                case AssignmentExpressionSyntax subscription when subscription.IsKind(SyntaxKind.AddAssignmentExpression)
+                                                                  && MethodGroup(subscription.Right) is { } group:
+                    yield return (group.Name, group.Receiver, null, subscription);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>A method named as a value: <c>Method</c>, <c>this.Method</c>, <c>Type.Method</c>, or the one argument of a
+    /// delegate's construction, <c>new EventHandler(Method)</c>.</summary>
+    private static (string Name, ExpressionSyntax? Receiver)? MethodGroup(ExpressionSyntax expression) => expression switch
+    {
+        IdentifierNameSyntax id => (id.Identifier.Text, null),
+        MemberAccessExpressionSyntax { Name: IdentifierNameSyntax name } member => (name.Identifier.Text, member.Expression),
+        ObjectCreationExpressionSyntax { ArgumentList.Arguments: [var only] } => MethodGroup(only.Expression),
+        _ => null,
+    };
+
+    /// <summary>A local function of the top-level statements <paramref name="body"/> is written in, when it is.</summary>
+    private static IEnumerable<LocalFunctionStatementSyntax> LocalFunctions(SyntaxNode body, string name, int? arguments) =>
+        body.SyntaxTree.GetRoot() is CompilationUnitSyntax unit && body.Ancestors().OfType<GlobalStatementSyntax>().Any()
+            ? unit.Members.OfType<GlobalStatementSyntax>().Select(g => g.Statement).OfType<LocalFunctionStatementSyntax>()
+                .Where(f => f.Identifier.Text == name && (f.Body is not null || f.ExpressionBody is not null) && Accepts(f.ParameterList, arguments))
+            : [];
+
+    /// <summary>The methods a call to <paramref name="typeName"/>.<paramref name="name"/> with <paramref name="arguments"/>
+    /// arguments can run, with the class each belongs to: the type's own overloads taking that many (every partial
+    /// declaration), else an in-repository base class's; and, for an interface or abstract type, those of the classes
+    /// listing it as a base — when there are several, only those the project constructs or registers, if any.</summary>
+    private static List<(string Owner, SyntaxNode Body)> MethodsOf(TypeIndex index, string typeName, string name, int? arguments, Preference? preference)
+    {
+        var found = new List<(string, SyntaxNode)>();
+        Collect(index, typeName, name, arguments, preference, found, new HashSet<string>(StringComparer.Ordinal));
         return found;
     }
 
-    private static void Collect(TypeIndex index, string typeName, string name, List<(string Owner, MethodDeclarationSyntax Method)> found, HashSet<string> seen)
+    private static void Collect(
+        TypeIndex index, string typeName, string name, int? arguments, Preference? preference, List<(string Owner, SyntaxNode Body)> found, HashSet<string> seen)
     {
         if (!seen.Add(typeName))
         {
@@ -276,8 +390,8 @@ public static partial class BackendReach
 
         var declarations = index.ByName[typeName].ToList();
         var own = declarations.SelectMany(t => t.Syntax.Members.OfType<MethodDeclarationSyntax>())
-            .Where(m => m.Identifier.Text == name && (m.Body is not null || m.ExpressionBody is not null)).ToList();
-        found.AddRange(own.Select(m => (typeName, m)));
+            .Where(m => m.Identifier.Text == name && (m.Body is not null || m.ExpressionBody is not null) && Accepts(m.ParameterList, arguments)).ToList();
+        found.AddRange(own.Select(m => (typeName, (SyntaxNode)m)));
 
         if (own.Count == 0)
         {
@@ -285,18 +399,47 @@ public static partial class BackendReach
             {
                 if (index.ByName[baseName].Any(b => !b.IsInterface))
                 {
-                    Collect(index, baseName, name, found, seen);
+                    Collect(index, baseName, name, arguments, preference, found, seen);
                 }
             }
         }
 
         if (declarations.Any(t => t.IsInterface || t.IsAbstract))
         {
-            foreach (var implementation in index.ByBase[typeName].Where(t => !t.IsInterface))
+            var implementations = index.ByBase[typeName].Where(t => !t.IsInterface).Select(t => t.Name).Distinct(StringComparer.Ordinal).ToList();
+            if (implementations.Count > 1 && preference is not null)
             {
-                Collect(index, implementation.Name, name, found, seen);
+                var built = implementations.Where(preference.Prefers).ToList();
+                if (built.Count > 0)
+                {
+                    implementations = built;
+                }
+            }
+
+            foreach (var implementation in implementations)
+            {
+                Collect(index, implementation, name, arguments, preference, found, seen);
             }
         }
+    }
+
+    /// <summary>Whether a method with these parameters takes <paramref name="arguments"/> arguments: no fewer than it
+    /// requires, no more than it has unless one is <c>params</c>. An extension method called on its receiver takes one
+    /// fewer. Unknown (a method group): any.</summary>
+    private static bool Accepts(ParameterListSyntax parameterList, int? arguments)
+    {
+        if (arguments is not { } count)
+        {
+            return true;
+        }
+
+        var parameters = parameterList.Parameters;
+        var hasParams = parameters.Any(p => p.Modifiers.Any(m => m.IsKind(SyntaxKind.ParamsKeyword)));
+        var extension = parameters.Count > 0 && parameters[0].Modifiers.Any(m => m.IsKind(SyntaxKind.ThisKeyword));
+        var required = parameters.Count(p => p.Default is null && !p.Modifiers.Any(m => m.IsKind(SyntaxKind.ParamsKeyword)));
+        var least = extension ? required - 1 : required;
+        var most = hasParams ? int.MaxValue : parameters.Count;
+        return count >= least && count <= most;
     }
 
     // ---------- syntax ----------

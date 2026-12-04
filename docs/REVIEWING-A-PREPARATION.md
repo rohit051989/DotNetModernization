@@ -33,27 +33,39 @@ engine could not be prepared (Claude Code under a repository's own `CLAUDE.md` o
 **`in-scope.sln` at the worktree's root.** The solution the conversion builds and tests: exactly the .NET projects in
 scope (`.csproj`, `.vbproj`), each once, wherever they live. A project left out of scope is not in it; neither is a
 project this track does not convert (an SSIS `.dtproj`, a database project), which the instructions list separately as
-"not converted by this track". The build and test commands in the instructions use it.
+"not converted by this track". The build and test commands in the instructions use it. When it holds no test project
+(every test project left out of the scope), the instructions' "Build and test" says so plainly: `dotnet test
+in-scope.sln` runs no test, no existing test checks the conversion, and the characterization tests go in a new test
+project beside the project they test. Instructions that ask for "every test that passed before" with no test project in
+the solution, and no such statement, are a gap.
 
 **The scope.** When projects were left out, the instructions have a "Conversion scope" section naming each one, who
 left them out, when and why, and each excluded project's folder has an `OUT-OF-SCOPE.md`. Claude Code's settings deny
-edits inside them.
+edits inside them. A project this track does not convert is counted and listed apart, under "Not converted by this
+track", in the instructions, the addendum and the decision sheet, even when the scope excluded it too: a non-.NET
+project file counted among the projects outside the scope is a gap. Saving a scope that leaves out the test projects of
+kept projects warns, in the Scope tab and in the save's message, that verification cannot run their tests.
 
 **The addendum** (`assessment-addendum.md`), every section limited to in-scope files:
 
 - Changes required: each change, its approach, and its instruction (a work item) or "no instruction yet" (below), or
   "no work item: every place is left unchanged" (below, "A change with no place left").
-- Framework deltas and behavioural deltas on Linux, with where each is fixed.
+- Framework deltas and behavioural deltas on Linux, with where each is fixed. The behavioural deltas ask for one
+  characterization test per distinct behaviour the sites have (format the local time, compare a deadline with it), each
+  naming the sites it covers, never one per call site.
 - Windows-only assumptions, deploy parameters and SOAP backends: only configuration files of in-scope projects. A file
   of an excluded project here is a gap.
 - Package upgrades and their dependencies.
-- Assembly references no package declares: each in-scope project's format (old-style or SDK-style) and whether it uses
-  packages.config, then each assembly referenced by path or from the GAC with a verdict: a NuGet package referenced by
+- Assembly references no package declares: each in-scope project's format (old-style or SDK-style), whether it uses
+  packages.config, and the work item that makes it SDK-style ("Becomes SDK-style in": the SDK-style conversion, or a
+  classic web project's move to ASP.NET Core), then each assembly referenced by path or from the GAC with a verdict: a NuGet package referenced by
   path (declare it as a package), a package built only for .NET Framework (it "loads on the target framework only
   through .NET Framework fallback (NU1701)": replaced, never declared as it is, with its known replacement where there
   is one), needs a replacement on Linux (a Windows-only assembly), or unknown (check it builds and loads on Linux). A
   package whose only assets are .NET Framework ones (`lib/net45` and the like) reported as "the newest version known
-  to support" the target framework is a gap.
+  to support" the target framework is a gap. A package's verdict here is the one the package replacement work item gives
+  the same package version in every other project: "replace it with" the same replacement, or "no replacement is known"
+  everywhere.
 
 **The decision sheet** (`decision-sheet.md`): the answers for the engine's upgrade options (target framework, strategy,
 package management and the rest), the approach for each change, marked chosen (a person decided) or default, the class
@@ -68,6 +80,13 @@ or a library itself on the bridge). With no recorded decision the conversion fol
 library's consumers move, otherwise the bridge, which every consumer builds against. A recorded decision is never
 overridden: the sheet says "Decided" and marks each library whose recommendation differs. A recommendation that ignores
 a consumer left out of the scope, or a recorded decision the conversion did not follow, is a gap.
+
+The bridge also needs each library to build for `netstandard2.0`. What the conversion leaves in a library that stops it
+is listed under "What blocks netstandard2.0", one row per blocker: a place of a framework-only change left unchanged
+(a directory lookup no instruction changes), an assembly referenced by path that only loads on Windows or whose support
+is unknown, and a package with no supported version and no replacement. A library with blockers is recommended for the
+bridge "once N blocker(s) below are decided". The bridge recommended
+or applied to a library with such a blocker, and no such list, is a gap.
 
 **The work items**, one per change with an instruction. Each holds what the change is, what to do, the frameworks it
 concerns (the target framework, and each project's current framework, with its SDK-style short form), its
@@ -98,7 +117,31 @@ another listed package. A package pinned higher than restore would choose is kep
 A classic ASP.NET web project (System.Web: .svc, .asmx, MVC, Web API 2, Web Forms) gets neither work item: it has no
 supported SDK-style form on .NET Framework, so its WCF, ASMX or MVC work item makes it SDK-style, and moves its
 packages, in its move to ASP.NET Core. An old-style project file or packages.config work item that lists a web project
-is a gap. A project with `.svc` or `.asmx` files is a web service project even without web.config or a web project
+is a gap. The decision sheet's Package management answer counts the packages.config projects the PackageReference work
+item moves, and names each classic web project apart with the work item that moves it; the count of its places and
+that answer agree.
+
+**Each project's format transition point.** The work item that makes an old-style project SDK-style is its transition
+point: the SDK-style conversion (phase 1), or, for a classic web project, its move to ASP.NET Core (phase 4). A work
+item that needs the SDK-style project file (a package bump or replacement, a PackageReference change, a retarget) runs
+after the transition point of each project it changes: when one of them is a web project, it moves to that phase,
+after the move, and its Prerequisites say "Placed in phase 4 rather than phase 2 ... `<web project>` becomes SDK-style
+only in `<its move>`". A work item that does not need the new format may run earlier. No Prerequisites claim a step
+that does not apply to the work item's projects: "Apply after `applying-sdk-style-project-conversion`" appears only on a
+work item that changes a project that conversion converts. A package work item on a web project placed before its
+move, or naming the SDK-style conversion for the web project, is a gap.
+
+**Package places.** A package work item's places name the package in its project (the project file, the package's id
+and version), never a line of packages.config, which the move to PackageReference deletes before the package work items
+run. Each package version has one verdict across the conversion: the same value in every project's place, in the
+addendum and in the decision sheet; the publisher's replacement, where it names one, applies wherever the package is,
+a project that references it only by path included. A place on a packages.config line, or one package version replaced
+in one project and left unchanged as "no replacement" in another, is a gap.
+
+**WCF services.** The WCF service work item's places are its services, one each: the `.svc` file that hosts it (or the
+file that implements a self-hosted one), naming the service, its contract and the contract's file, and the
+implementation's file. A place reading "hosting: no host found", or one place for a project with several services, is a
+gap. A project with `.svc` or `.asmx` files is a web service project even without web.config or a web project
 type GUID: it gets the WCF or ASMX work item, and a ".NET Framework 4.7 class library" work item that lists it is a
 gap too.
 
@@ -111,8 +154,10 @@ own: leave it as it is, change nothing, and record it as left unchanged with the
 
 **The stages before the conversion.** The review skill, `reviewing-the-preparation`, is in both engines' inputs with
 the same text, beside the work items and never one of them (work items are the `applying-` skills). The folder
-`.conversion-stages/` at the worktree's root holds each stage's marker and output; its own `.gitignore` (`*`) keeps it out
-of git, so it never makes the conversion count as run, and nothing in it is ever staged or committed. When a review's
+`.conversion-stages/` at the worktree's root holds each stage's marker and output; it is in the repository's local
+exclude file (`.git/info/exclude`, from 2026-12-03), never in a tracked `.gitignore`, and its own `.gitignore` (`*`)
+keeps it out of git too, so it never makes the conversion count as run, and nothing in it is ever staged or committed.
+The verifier's "Stage output not committed" check fails, naming each file, when a branch commits anything under it. When a review's
 moves or amendments were applied, the platform rendered both engines' inputs again ("Apply the review's moves and
 corrections to the conversion's work items (do not edit)"; before 2026-12-03, "Reorder the conversion's work items as its
 review proposed (do not edit)") and the decision sheet's Ordering ends with "Changes to this order from the review":
