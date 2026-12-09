@@ -1,0 +1,518 @@
+{
+  "artifact_type": "solution-project-inventory",
+  "artifact_version": "2.2.0",
+  "parse_warnings": [
+    {
+      "path": "docker-compose.dcproj",
+      "warning": "Docker Compose project, recorded but not analysed (not a .NET project)"
+    },
+    {
+      "path": "frontend/app.esproj",
+      "warning": "JavaScript project, recorded but not analysed (not a .NET project)"
+    },
+    {
+      "path": "src/Broken/Broken.csproj",
+      "warning": "parse failed: no element found: line 1, column 19"
+    },
+    {
+      "path": "src/Multi/Multi.csproj",
+      "warning": "multi-targeting (net6.0, net8.0); framework_family/framework_version reflect the highest version present ('net8.0' -> net 8.0)"
+    },
+    {
+      "path": "src/Weird/Weird.xproj",
+      "warning": "unrecognised project extension, recorded but not analysed"
+    }
+  ],
+  "project_references": [
+    {
+      "is_cross_solution": false,
+      "raw_path": "..\\..\\..\\Elsewhere\\Elsewhere.csproj",
+      "referenced_relative_path": null,
+      "resolution_status": "external_repository",
+      "source_relative_path": "src/External/External.csproj"
+    },
+    {
+      "is_cross_solution": false,
+      "raw_path": "..\\Core\\Core.csproj",
+      "referenced_relative_path": "src/Core/Core.csproj",
+      "resolution_status": "resolved",
+      "source_relative_path": "src/Web/Web.csproj"
+    }
+  ],
+  "projects": [
+    {
+      "assembly_name": null,
+      "extension": ".dcproj",
+      "framework_family": null,
+      "framework_version": null,
+      "has_packages_config": false,
+      "is_multi_targeting": false,
+      "is_standalone": true,
+      "language": "unknown",
+      "name": "docker-compose",
+      "output_type": null,
+      "output_type_source": null,
+      "package_management_style": "none",
+      "package_reference_count": 0,
+      "packages": [],
+      "parse_status": "success",
+      "parse_warnings": [
+        "Docker Compose project, recorded but not analysed (not a .NET project)"
+      ],
+      "project_format": "unknown",
+      "project_reference_count": 0,
+      "project_sdk": null,
+      "relative_path": "docker-compose.dcproj",
+      "root_namespace": null,
+      "solution_membership_count": 0,
+      "structural_type": "docker_compose_project",
+      "target_framework_raw": null,
+      "target_framework_source": null,
+      "target_frameworks_raw": null
+    },
+    {
+      "assembly_name": null,
+      "extension": ".esproj",
+      "framework_family": null,
+      "framework_version": null,
+      "has_packages_config": false,
+      "is_multi_targeting": false,
+      "is_standalone": true,
+      "language": "unknown",
+      "name": "app",
+      "output_type": null,
+      "output_type_source": null,
+      "package_management_style": "none",
+      "package_reference_count": 0,
+      "packages": [],
+      "parse_status": "success",
+      "parse_warnings": [
+        "JavaScript project, recorded but not analysed (not a .NET project)"
+      ],
+      "project_format": "unknown",
+      "project_reference_count": 0,
+      "project_sdk": null,
+      "relative_path": "frontend/app.esproj",
+      "root_namespace": null,
+      "solution_membership_count": 0,
+      "structural_type": "javascript_project",
+      "target_framework_raw": null,
+      "target_framework_source": null,
+      "target_frameworks_raw": null
+    },
+    {
+      "assembly_name": null,
+      "extension": ".csproj",
+      "framework_family": null,
+      "framework_version": null,
+      "has_packages_config": false,
+      "is_multi_targeting": false,
+      "is_standalone": true,
+      "language": "csharp",
+      "name": "Broken",
+      "output_type": null,
+      "output_type_source": null,
+      "package_management_style": "none",
+      "package_reference_count": 0,
+      "packages": [],
+      "parse_status": "failed",
+      "parse_warnings": [
+        "parse failed: no element found: line 1, column 19"
+      ],
+      "project_format": "unknown",
+      "project_reference_count": 0,
+      "project_sdk": null,
+      "relative_path": "src/Broken/Broken.csproj",
+      "root_namespace": null,
+      "solution_membership_count": 0,
+      "structural_type": "csharp_project",
+      "target_framework_raw": null,
+      "target_framework_source": null,
+      "target_frameworks_raw": null
+    },
+    {
+      "assembly_name": "Acme.Core",
+      "extension": ".csproj",
+      "framework_family": "net-framework",
+      "framework_version": "4.7.2",
+      "has_packages_config": true,
+      "is_multi_targeting": false,
+      "is_standalone": false,
+      "language": "csharp",
+      "name": "Core",
+      "output_type": "Library",
+      "output_type_source": "project",
+      "package_management_style": "packages_config",
+      "package_reference_count": 1,
+      "packages": [
+        {
+          "declaration_source": "packages_config",
+          "is_malformed": false,
+          "package_name": "Newtonsoft.Json",
+          "target_framework_raw": "net472",
+          "version_raw": "12.0.3"
+        }
+      ],
+      "parse_status": "success",
+      "parse_warnings": [],
+      "project_format": "legacy_msbuild",
+      "project_reference_count": 0,
+      "project_sdk": "none",
+      "relative_path": "src/Core/Core.csproj",
+      "root_namespace": "Acme.Core",
+      "solution_membership_count": 2,
+      "structural_type": "csharp_project",
+      "target_framework_raw": "v4.7.2",
+      "target_framework_source": "project",
+      "target_frameworks_raw": [
+        "v4.7.2"
+      ]
+    },
+    {
+      "assembly_name": null,
+      "extension": ".csproj",
+      "framework_family": "net",
+      "framework_version": "8.0",
+      "has_packages_config": false,
+      "is_multi_targeting": false,
+      "is_standalone": true,
+      "language": "csharp",
+      "name": "External",
+      "output_type": "Library",
+      "output_type_source": "sdk_default",
+      "package_management_style": "none",
+      "package_reference_count": 0,
+      "packages": [],
+      "parse_status": "success",
+      "parse_warnings": [],
+      "project_format": "sdk_style",
+      "project_reference_count": 1,
+      "project_sdk": "Microsoft.NET.Sdk",
+      "relative_path": "src/External/External.csproj",
+      "root_namespace": null,
+      "solution_membership_count": 0,
+      "structural_type": "csharp_project",
+      "target_framework_raw": "net8.0",
+      "target_framework_source": "project",
+      "target_frameworks_raw": [
+        "net8.0"
+      ]
+    },
+    {
+      "assembly_name": null,
+      "extension": ".vbproj",
+      "framework_family": "net",
+      "framework_version": "6.0",
+      "has_packages_config": false,
+      "is_multi_targeting": false,
+      "is_standalone": true,
+      "language": "vb",
+      "name": "Legacy",
+      "output_type": "Library",
+      "output_type_source": "sdk_default",
+      "package_management_style": "none",
+      "package_reference_count": 0,
+      "packages": [],
+      "parse_status": "success",
+      "parse_warnings": [],
+      "project_format": "sdk_style",
+      "project_reference_count": 0,
+      "project_sdk": "Microsoft.NET.Sdk",
+      "relative_path": "src/Legacy/Legacy.vbproj",
+      "root_namespace": null,
+      "solution_membership_count": 0,
+      "structural_type": "vb_project",
+      "target_framework_raw": "net6.0",
+      "target_framework_source": "project",
+      "target_frameworks_raw": [
+        "net6.0"
+      ]
+    },
+    {
+      "assembly_name": null,
+      "extension": ".csproj",
+      "framework_family": "net",
+      "framework_version": "8.0",
+      "has_packages_config": false,
+      "is_multi_targeting": true,
+      "is_standalone": false,
+      "language": "csharp",
+      "name": "Multi",
+      "output_type": "Library",
+      "output_type_source": "sdk_default",
+      "package_management_style": "none",
+      "package_reference_count": 0,
+      "packages": [],
+      "parse_status": "success",
+      "parse_warnings": [
+        "multi-targeting (net6.0, net8.0); framework_family/framework_version reflect the highest version present ('net8.0' -> net 8.0)"
+      ],
+      "project_format": "sdk_style",
+      "project_reference_count": 0,
+      "project_sdk": "Microsoft.NET.Sdk",
+      "relative_path": "src/Multi/Multi.csproj",
+      "root_namespace": null,
+      "solution_membership_count": 1,
+      "structural_type": "csharp_project",
+      "target_framework_raw": "net6.0",
+      "target_framework_source": "project",
+      "target_frameworks_raw": [
+        "net6.0",
+        "net8.0"
+      ]
+    },
+    {
+      "assembly_name": null,
+      "extension": ".csproj",
+      "framework_family": "net",
+      "framework_version": "8.0",
+      "has_packages_config": false,
+      "is_multi_targeting": false,
+      "is_standalone": true,
+      "language": "csharp",
+      "name": "Standalone",
+      "output_type": "Library",
+      "output_type_source": "sdk_default",
+      "package_management_style": "none",
+      "package_reference_count": 0,
+      "packages": [],
+      "parse_status": "success",
+      "parse_warnings": [],
+      "project_format": "sdk_style",
+      "project_reference_count": 0,
+      "project_sdk": "Microsoft.NET.Sdk",
+      "relative_path": "src/Standalone/Standalone.csproj",
+      "root_namespace": null,
+      "solution_membership_count": 0,
+      "structural_type": "csharp_project",
+      "target_framework_raw": "net8.0",
+      "target_framework_source": "project",
+      "target_frameworks_raw": [
+        "net8.0"
+      ]
+    },
+    {
+      "assembly_name": null,
+      "extension": ".csproj",
+      "framework_family": "net",
+      "framework_version": "6.0",
+      "has_packages_config": false,
+      "is_multi_targeting": false,
+      "is_standalone": false,
+      "language": "csharp",
+      "name": "Web",
+      "output_type": "Exe",
+      "output_type_source": "sdk_default",
+      "package_management_style": "packagereference",
+      "package_reference_count": 1,
+      "packages": [
+        {
+          "declaration_source": "packagereference",
+          "is_malformed": false,
+          "package_name": "Serilog",
+          "target_framework_raw": null,
+          "version_raw": "3.1.1"
+        }
+      ],
+      "parse_status": "success",
+      "parse_warnings": [],
+      "project_format": "sdk_style",
+      "project_reference_count": 1,
+      "project_sdk": "Microsoft.NET.Sdk.Web",
+      "relative_path": "src/Web/Web.csproj",
+      "root_namespace": null,
+      "solution_membership_count": 1,
+      "structural_type": "csharp_project",
+      "target_framework_raw": "net6.0",
+      "target_framework_source": "project",
+      "target_frameworks_raw": [
+        "net6.0"
+      ]
+    },
+    {
+      "assembly_name": null,
+      "extension": ".xproj",
+      "framework_family": null,
+      "framework_version": null,
+      "has_packages_config": false,
+      "is_multi_targeting": false,
+      "is_standalone": true,
+      "language": "unknown",
+      "name": "Weird",
+      "output_type": null,
+      "output_type_source": null,
+      "package_management_style": "none",
+      "package_reference_count": 0,
+      "packages": [],
+      "parse_status": "out_of_scope",
+      "parse_warnings": [
+        "unrecognised project extension, recorded but not analysed"
+      ],
+      "project_format": "unknown",
+      "project_reference_count": 0,
+      "project_sdk": null,
+      "relative_path": "src/Weird/Weird.xproj",
+      "root_namespace": null,
+      "solution_membership_count": 0,
+      "structural_type": "unknown_project",
+      "target_framework_raw": null,
+      "target_framework_source": null,
+      "target_frameworks_raw": null
+    }
+  ],
+  "repository_artifacts": [
+    {
+      "category": "pipeline",
+      "file_name": "build.yml",
+      "relative_path": ".github/workflows/build.yml"
+    },
+    {
+      "category": "build",
+      "file_name": "Directory.Build.props",
+      "relative_path": "Directory.Build.props"
+    },
+    {
+      "category": "container",
+      "file_name": "Dockerfile",
+      "relative_path": "Dockerfile"
+    },
+    {
+      "category": "documentation",
+      "file_name": "README.md",
+      "relative_path": "README.md"
+    },
+    {
+      "category": "build",
+      "file_name": "SolutionA.sln",
+      "relative_path": "SolutionA.sln"
+    },
+    {
+      "category": "build",
+      "file_name": "SolutionB.sln",
+      "relative_path": "SolutionB.sln"
+    },
+    {
+      "category": "configuration",
+      "file_name": "appsettings.json",
+      "relative_path": "appsettings.json"
+    },
+    {
+      "category": "script",
+      "file_name": "deploy.ps1",
+      "relative_path": "build/deploy.ps1"
+    },
+    {
+      "category": "package",
+      "file_name": "packages.config",
+      "relative_path": "src/Core/packages.config"
+    },
+    {
+      "category": "configuration",
+      "file_name": "web.config",
+      "relative_path": "web.config"
+    }
+  ],
+  "repository_id": "00000000-0000-4000-8000-0000000000a1",
+  "repository_slug": "golden-sample",
+  "scan_status": "partial",
+  "solutions": [
+    {
+      "format_version": "12.00",
+      "minimum_vs_version": null,
+      "missing_project_count": 0,
+      "name": "SolutionA",
+      "parse_error": null,
+      "parse_status": "success",
+      "project_count": 2,
+      "projects": [
+        {
+          "project_guid": "11111111-1111-1111-1111-111111111111",
+          "project_type_guid": "FAE04EC0-301F-11D3-BF4B-00C04F79EFBC",
+          "raw_path": "src\\Core\\Core.csproj",
+          "relative_path": "src/Core/Core.csproj",
+          "resolution_status": "resolved",
+          "solution_folder": null
+        },
+        {
+          "project_guid": "22222222-2222-2222-2222-222222222222",
+          "project_type_guid": "FAE04EC0-301F-11D3-BF4B-00C04F79EFBC",
+          "raw_path": "src\\Web\\Web.csproj",
+          "relative_path": "src/Web/Web.csproj",
+          "resolution_status": "resolved",
+          "solution_folder": null
+        }
+      ],
+      "relative_path": "SolutionA.sln",
+      "resolved_project_count": 2,
+      "shared_project_count": 1,
+      "solution_folder_count": 0,
+      "visual_studio_version": "17.0.31903.59"
+    },
+    {
+      "format_version": "12.00",
+      "minimum_vs_version": null,
+      "missing_project_count": 1,
+      "name": "SolutionB",
+      "parse_error": null,
+      "parse_status": "success",
+      "project_count": 3,
+      "projects": [
+        {
+          "project_guid": "33333333-3333-3333-3333-333333333333",
+          "project_type_guid": "FAE04EC0-301F-11D3-BF4B-00C04F79EFBC",
+          "raw_path": "src\\Core\\Core.csproj",
+          "relative_path": "src/Core/Core.csproj",
+          "resolution_status": "resolved",
+          "solution_folder": null
+        },
+        {
+          "project_guid": "44444444-4444-4444-4444-444444444444",
+          "project_type_guid": "FAE04EC0-301F-11D3-BF4B-00C04F79EFBC",
+          "raw_path": "src\\Gone\\Gone.csproj",
+          "relative_path": "src/Gone/Gone.csproj",
+          "resolution_status": "unresolved",
+          "solution_folder": null
+        },
+        {
+          "project_guid": "55555555-5555-5555-5555-555555555555",
+          "project_type_guid": "FAE04EC0-301F-11D3-BF4B-00C04F79EFBC",
+          "raw_path": "src\\Multi\\Multi.csproj",
+          "relative_path": "src/Multi/Multi.csproj",
+          "resolution_status": "resolved",
+          "solution_folder": null
+        }
+      ],
+      "relative_path": "SolutionB.sln",
+      "resolved_project_count": 2,
+      "shared_project_count": 1,
+      "solution_folder_count": 0,
+      "visual_studio_version": "17.0.31903.59"
+    }
+  ],
+  "summary": {
+    "artifact_counts": {
+      "build": 3,
+      "configuration": 2,
+      "container": 1,
+      "documentation": 1,
+      "package": 1,
+      "pipeline": 1,
+      "script": 1
+    },
+    "failed_parse_count": 1,
+    "framework_families": {
+      "net": 5,
+      "net-framework": 1
+    },
+    "legacy_project_count": 1,
+    "out_of_scope_project_count": 2,
+    "project_file_count": 10,
+    "projects_referenced_count": 3,
+    "sdk_project_count": 5,
+    "shared_project_count": 1,
+    "solution_count": 2,
+    "standalone_project_count": 7,
+    "unknown_project_count": 1,
+    "unresolved_reference_count": 1
+  }
+}

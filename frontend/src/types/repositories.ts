@@ -27,6 +27,8 @@ export interface RepositorySummary {
   slug: string
   source_type: SourceType
   provider: string | null
+  /** The tech stacks found in the repository; null or absent is a .NET repository. */
+  tech_stacks?: string[] | null
   criticality: Criticality
   retirement_status: RetirementStatus
   current_hosting_os: HostingOs

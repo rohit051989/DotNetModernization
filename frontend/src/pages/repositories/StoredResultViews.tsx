@@ -77,8 +77,8 @@ export function StoredFingerprintView({ artifactId, head }: StoredViewProps) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-1.5">
-        <Chip>{num(summary.totalSignals)} signals</Chip>
-        <Chip>{num(summary.totalEvidence)} evidence</Chip>
+        <Chip>{Math.max(num(summary.totalSignals), overview ? overview.categories.reduce((n, c) => n + num(c.signals), 0) : 0)} signals</Chip>
+        {num(summary.totalEvidence) > 0 && <Chip>{num(summary.totalEvidence)} evidence</Chip>}
         {Object.entries(overview?.status_counts ?? {}).map(([status, count]) => (
           <Chip key={status} tone={status === 'FAILED' ? 'red' : 'neutral'} title="Projects by fingerprint status">
             {count} {status.toLowerCase()}

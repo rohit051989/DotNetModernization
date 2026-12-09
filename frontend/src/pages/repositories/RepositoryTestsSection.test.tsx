@@ -64,6 +64,14 @@ describe('RepositoryTestsSection', () => {
     expect(last.querySelector('sup')?.textContent).toBe('3')
   })
 
+  it('names a React repository\'s tests as test files and tests, a .NET repository\'s as classes and test methods', async () => {
+    const { unmount } = render(<RepositoryTestsSection repositoryId="r" localPath={null} refreshToken={0} />)
+    expect(await screen.findByText('Tests — 0 classes, 0 test methods')).toBeTruthy()
+    unmount()
+    render(<RepositoryTestsSection repositoryId="r" localPath={null} refreshToken={0} react />)
+    expect(await screen.findByText('Tests — 0 test files, 0 tests')).toBeTruthy()
+  })
+
   it('leads with the overall coverage, a pie per solution and per project, and test presence by project', async () => {
     render(<RepositoryTestsSection repositoryId="r" localPath={null} refreshToken={0} />)
     expect(await screen.findByText('Overall repository coverage')).toBeTruthy()

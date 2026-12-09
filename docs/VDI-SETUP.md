@@ -448,6 +448,7 @@ notepad C:\MP\client\modernization-platform\backend\.env
 | `NPM_REGISTRY` | "Package sources"; empty to use npm's own configuration | `https://artifactory.client.com/artifactory/api/npm/npm-remote/` | no |
 | `NUGET_SOURCES` | "Package sources"; feed addresses or folders for building the step programs, comma-separated; empty to use the account's NuGet configuration | `https://artifactory.client.com/artifactory/api/nuget/v3/nuget-remote/index.json` | no |
 | `COMPARE_PUBLIC_NUGET_FEED` | Whether dependency assessment also asks nuget.org which versions exist publicly. `false` where nuget.org is unreachable | `false` | no |
+| `ENABLED_TECH_STACKS` | The tech stacks the platform works with, comma-separated. Accepted names: `dotnet` and `npm` (React); any other name stops the backend at startup with a message listing them. .NET is always on, named or not, so `npm` alone and empty still work. Removing `npm` switches it off with no code change and deletes nothing | `dotnet` | no |
 | `PYTHON` | The Python bootstrap and preflight use, as a full path. Empty: `python` on `PATH`. (The backend itself always runs in `backend\.venv`, which bootstrap builds with this Python) | `C:\MP\tools\python314\python.exe` | no |
 | `DOTNET_ROOT` | **Only when .NET is installed per user** ("Account settings"): the folder it was installed into. The platform puts it first on `PATH` and sets `DOTNET_ROOT` for every process it starts. **Leave it empty** when the client installed .NET machine-wide | `C:\MP\tools\dotnet` | no |
 | `SESSION_IDLE_MINUTES` | Optional, `240`. A signed-in session ends after this many minutes without use ("Users and sign-in") | `240` | no |
@@ -1892,6 +1893,116 @@ for the mirror.
   now takes the default; a value an admin gave it is kept and reported as before. The import above applies all three.
   `python -m app.seed.reproduce` then reports 0 differences.
 
+#### 2026-12-08, (commit of "React support review fixes"): rescan React repositories; export the catalog once
+
+Optional, and only with React / npm switched on. Bootstrap registers dependency-assessment 1.13.0. Rescan each React
+repository to pick up the fixes in its results: a lock file is read for the project's own copy of a package first
+(pnpm importers, yarn berry and workspace lock files included), a registry tag (`latest`, `next`) is reported as a tag,
+an `npm:` alias is looked up under its real name, and a registry that cannot be reached is asked once, not once per
+package. The npm analyzer is now 1.6.0 and its document is kept in the scan's run folder (`npm-analyzer\`), so a
+scan's later steps reuse it instead of parsing the code again. npm registry answers are now kept for 24 hours in
+`package_lookup_cache` (rows with `tech_stack_id = 'npm'`; the .NET readers ignore them). Nothing to install.
+
+The catalog export now also writes each tech stack's signal support to `catalog\items	ech-stacks\<id>.yaml`. On our
+side, after updating, run `python -m app.items.catalog_export export` once and commit the new file; an export without it
+still imports as before, from the copies inside the item files.
+
+#### 2026-12-09, (commit of "Hide a tech stack that is switched off"): nothing to do
+
+`ENABLED_TECH_STACKS` now hides a stack everywhere the UI reads it: the catalog list has no item bound only to a stack that is off,
+an item page offers only the stacks that are on, and the repository list and the dashboard leave out a repository of a stack that is off.
+Nothing is deleted: add the stack back to `ENABLED_TECH_STACKS`, restart the backend, and it is shown again.
+
+#### 2026-12-08, (commit of "React deployment configuration for Windows to Linux"): rescan and import the catalog
+
+A React project in a repository registered as Windows to Linux now gets a work item that adds or adapts its Dockerfile and nginx
+configuration (`react-linux-deployment-config`). After updating: run `python -m app.items.catalog_export import` once (the
+database is authoritative, so a new item arrives that way), then rescan the React repositories, since the new signal
+`REACT_LINUX_DEPLOYMENT` is written by a scan. Linux to Linux repositories are unaffected.
+
+#### 2026-12-08, (commit of "Mark legacy repositories .NET in bootstrap"): nothing to do
+
+The admin's bootstrap (stage 8) now sets every row with no tech stack to `dotnet` (`python -m app.techstacks.assign_legacy`:
+`projects`, `project_packages`, `package_assessments`). Rows written before React support were .NET by default, and a
+database with only .NET switched on now shows only .NET items. Only NULL rows change: a row that already has a stack is
+never touched, and running it again changes nothing. No rescan is needed.
+
+#### 2026-12-08, (commit of "Scope for React repositories"): nothing to do
+
+Optional. A React repository now has the Scope tab: its `package.json` projects can be left out of the conversion, as a .NET
+project can. Nothing is excluded until someone saves a scope, so existing React repositories convert as before.
+
+#### 2026-12-08, (commit of "Follow a file's own request wrappers"): rescan React repositories that call through a wrapper
+
+Optional. The npm analyzer (1.7.0) follows a wrapper of the application's own, such as `requests.get('/user')` over
+`superagent.get(`${API_ROOT}${url}`)`: the Surface tab lists each call with its real path instead of one endpoint ending in
+`{url}`. Rescan the repository to see it. Nothing else changes.
+
+#### 2026-12-08, (commit of "More HTTP clients in outbound calls"): rescan React repositories that call through other clients
+
+Optional. The npm analyzer (1.5.0) now reads the calls of `superagent` (also through `superagent-promise`), `got`, `ky`,
+`request`, `needle`, `redaxios`, `node-fetch` and its kin, `ofetch`, jQuery and `XMLHttpRequest`, besides `fetch` and `axios`.
+A React repository that uses one showed no outbound calls: rescan it and its Surface tab lists them. Nothing else changes.
+
+#### 2026-12-07, (commit of "React impact analysis"): rescan React repositories, then author the React impact rules
+
+Optional, and only with React / npm switched on. Bootstrap seeds the discovery job (version 23: impact-analysis now runs for React
+repositories) and the step's registration 2.5.0, whose `entry-point-inventory` input became optional (a .NET repository still has
+it). Then rescan each React repository: its Impact tab appears, with each work item's files under the default resolution and the
+chosen one, hotspots and conflicts. Needs Node and the analyzer's `typescript` package, as before (the analyzer is now 1.3.0, with
+nothing new to install). Nothing is executed. Until a resolution has React impact rules in the catalog (`tech_stacks.npm.variants`
+in `catalog\items\react-*.yaml`, or in the master catalog's variant editor), its work item lists its own evidence files, each as
+`update`: the default rule. The conversion inputs of a rescanned React repository now carry each work item's "Files this changes"
+table. .NET repositories are untouched.
+#### 2026-12-07, (commit of "Tech stack names checked"): check ENABLED_TECH_STACKS if the backend refuses to start
+
+Nothing to do for most installations: an empty value and `npm` read as before. `ENABLED_TECH_STACKS` now accepts only
+`dotnet` and `npm`; a value that names anything else, which was ignored before, now stops the backend with a message
+listing the accepted names. Correct the spelling in `backend\.env` (or remove the name) and restart.
+
+#### 2026-12-07, (commit of "React test coverage"): rescan React repositories
+
+Optional, and only with React / npm switched on. Bootstrap seeds the new discovery job (version 22: test-coverage-assessment
+now runs for React repositories) and the step's registration 1.2.0. Then rescan each React repository: its Tests tab
+appears, with its test files and their type, which source files they test, each file's bucket, coverage from a Jest or
+Vitest report if the repository holds one, and CI maturity. Needs Node and the analyzer's `typescript` package, as the
+fingerprint already does (`npm ci` in `techstacks/npm/analyzer`; the analyzer is now 1.2.0, with nothing new to install).
+No test is executed. Nothing else changes; .NET repositories are untouched.
+
+#### 2026-12-04, (commit of "React outbound calls"): rescan React repositories
+
+Optional, and only with React / npm switched on. Bootstrap seeds the new discovery job (version 21: outbound-invocation-inventory
+now runs for React repositories) and the step's registration 1.9.0. Then rescan each React repository: its Surface tab
+appears, listing the `fetch` and `axios` calls its code makes. Needs Node and the analyzer's `typescript` package, as the
+fingerprint already does (`npm ci` in `techstacks/npm/analyzer`). Nothing else changes; .NET repositories are untouched.
+
+#### 2026-12-04, (commit of "React dependency graph"): rescan React repositories
+
+Optional, and only with React / npm switched on. Bootstrap seeds the new discovery job (version 20: dependency-hierarchy now
+runs for React repositories) and the step's registration 1.2.0. Then rescan each React repository: its Dependency graph tab
+fills in after the rescan, and its Projects tab gains the package manager and Node version. Nothing else changes; .NET
+repositories are untouched.
+
+#### 2026-12-02, (commit of "React / npm support: tech stacks, scanning, catalog, decisions, build and test, conversion inputs"): switch it on, import the catalog, rescan
+
+Optional: nothing changes until you switch React / npm on. Update, bootstrap (it migrates, in place, with your data) and
+restart the backend. A migration adds nullable columns and new tables only; every existing row is read as .NET. To use it:
+
+1. Set `ENABLED_TECH_STACKS=dotnet,npm` in `backend\.env` and restart (`npm` alone means the same). With `dotnet` alone
+   or empty (the default) nothing of React / npm is read, shown or run, and every screen and result is as before.
+2. **Import the catalog's React items and their npm parts:** `python -m app.items.catalog_export import`, from `backend\`
+   (`--dry-run` first lists what it would do). Bootstrap's seed imports the catalog files only into an empty catalog, so on
+   an installation that already has items it does not add them: the import merges them, inserting what is missing and
+   never overwriting an item you edited. Until then the catalog panel lists the React items as "edited on this
+   installation".
+3. For the code-level React signals the machine that scans needs the TypeScript analyzer. Bootstrap (stage 5) installs it
+   when `ENABLED_TECH_STACKS` names npm: `npm ci` in `techstacks\npm\analyzer\` (it downloads the TypeScript compiler
+   from your npm registry or mirror, `NPM_REGISTRY`), skipped when its `package-lock.json` is unchanged. Without it a
+   React scan still runs, and those signals report "not checked", never "absent".
+4. **Rescan** each repository that has React / npm projects. A repository with .NET projects is scanned exactly as before.
+   The rescan also records each npm project's package manager and Node version (two signals, `REACT_PACKAGE_MANAGER` and
+   `REACT_NODE_ENGINE`), which the project card shows; before it those two rows read "—". The fingerprint panel shows the
+   React signals from the database straight away, without a rescan.
 #### 2026-12-04, (commit of "Activity 9: LLM category mapping as a workflow step, run on a copy in the run folder"): rescan
 
 Update, bootstrap and restart the backend. Bootstrap adds the execution and step status `WAITING` (migration

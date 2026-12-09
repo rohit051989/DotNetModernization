@@ -240,8 +240,16 @@ export const structureWarnings = (repositoryId: string) => pages(`${repo(reposit
 export const solutionsPage = (repositoryId: string) => pages(`${repo(repositoryId)}/solutions/page`)
 export const solutionMembers = (repositoryId: string, solutionId: string) =>
   pages(`${repo(repositoryId)}/solutions/${encodeURIComponent(solutionId)}/members`)
-export const projectsPage = (repositoryId: string, standalone?: boolean) => pages(`${repo(repositoryId)}/projects/page`, { standalone })
+export const projectsPage = (repositoryId: string, standalone?: boolean, techStack?: string) =>
+  pages(`${repo(repositoryId)}/projects/page`, { standalone, tech_stack: techStack })
+export const stackPackagesPage = (repositoryId: string, techStack: string, needsChange?: boolean) =>
+  pages(`${repo(repositoryId)}/stack-packages/page`, { tech_stack: techStack, needs_change: needsChange })
 export const artifactsPage = (repositoryId: string) => pages(`${repo(repositoryId)}/artifacts/page`)
+/** One tech stack's totals for the repository's summary: projects, package rows and those needing a change. */
+export const getStackCounts = (repositoryId: string, techStack: string) =>
+  api.get<{ projects: number; packages: number; needs_change: number }>(
+    `${repo(repositoryId)}/stack-counts?tech_stack=${encodeURIComponent(techStack)}`,
+  )
 
 // ---------- Impact ----------
 
@@ -282,3 +290,7 @@ export function locateSoapCall(engagementId: string, invocationId: string) {
     `${estate(engagementId)}/soap/locate?${new URLSearchParams({ invocation_id: invocationId })}`,
   )
 }
+
+// ---------- Baseline verification (build and test of another tech stack's projects) ----------
+
+export const baselineProjects = (artifactId: string) => pages(`/api/results/${encodeURIComponent(artifactId)}/baseline-verification/projects`)

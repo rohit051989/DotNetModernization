@@ -21,7 +21,7 @@ interface ResolutionFormProps {
   /** The item's current default, if another resolution holds it. */
   existingDefault: ItemResolution | null
   onClose: () => void
-  onSaved: () => void
+  onSaved: (saved?: ItemResolution) => void
 }
 
 interface FormState {
@@ -110,10 +110,11 @@ export function ResolutionForm({ mode, itemId, itemVersion, resolution, existing
       status: form.status,
     }
     try {
-      if (mode === 'create') await createResolution(itemId, { id: form.id.trim(), ...payload })
-      else await updateResolution(itemId, resolution!.id, payload, itemVersion)
+      const saved = mode === 'create'
+        ? await createResolution(itemId, { id: form.id.trim(), ...payload })
+        : await updateResolution(itemId, resolution!.id, payload, itemVersion)
       showToast('success', mode === 'create' ? 'Resolution added.' : 'Resolution saved.')
-      onSaved()
+      onSaved(saved)
     } catch (err) {
       if (err instanceof ApiError) {
         setFieldErrors(fieldErrorMap(err))

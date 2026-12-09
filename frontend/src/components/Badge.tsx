@@ -2,11 +2,12 @@ import type { ReactNode } from 'react'
 import type { ConsumerImpact, EffortLevel, ForcingPerspective, LifecycleStatus } from '../types/catalog'
 import type { EngagementDecisionStatus, ExtractorStatus, ItemScope, ReadinessState, SignalUsage } from '../types/items'
 
-type BadgeTone = 'green' | 'teal' | 'amber' | 'red' | 'grey' | 'muted' | 'violet' | 'indigo'
+export type BadgeTone = 'green' | 'teal' | 'sky' | 'amber' | 'red' | 'grey' | 'muted' | 'violet' | 'indigo'
 
 const TONE_CLASSES: Record<BadgeTone, string> = {
   green: 'bg-emerald-100 text-emerald-700',
   teal: 'bg-teal-100 text-teal-700',
+  sky: 'bg-sky-100 text-sky-700',
   amber: 'bg-amber-100 text-amber-700',
   red: 'bg-red-100 text-red-700',
   grey: 'bg-neutral-100 text-neutral-600',
@@ -15,7 +16,8 @@ const TONE_CLASSES: Record<BadgeTone, string> = {
   indigo: 'bg-indigo-100 text-indigo-700',
 }
 
-function Badge({ tone, children, title }: { tone: BadgeTone; children: ReactNode; title?: string }) {
+/** A coloured pill: the look every status badge shares. */
+export function Badge({ tone, children, title }: { tone: BadgeTone; children: ReactNode; title?: string }) {
   return (
     <span
       title={title}

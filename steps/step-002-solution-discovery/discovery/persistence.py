@@ -28,10 +28,12 @@ def _normalize_database_url(database_url: str) -> str:
     return _DRIVER_SUFFIX_RE.sub(r"\1://", database_url)
 
 
-def _delete_existing(cur, repository_id: str) -> None:
+def _delete_existing(cur, repository_id: str, scanned_stacks: list[str] | None = None) -> None:
+    # The packages of the .NET projects and of the stacks this scan covers; a stack that is switched off keeps its own.
     cur.execute(
-        "DELETE FROM project_packages WHERE project_id IN (SELECT id FROM projects WHERE repository_id = %s)",
-        (repository_id,),
+        "DELETE FROM project_packages WHERE project_id IN (SELECT id FROM projects WHERE repository_id = %s "
+        "AND (tech_stack_id IS NULL OR tech_stack_id = ANY(%s)))",
+        (repository_id, ["dotnet", *(scanned_stacks or [])]),
     )
     cur.execute(
         "DELETE FROM project_references WHERE source_project_id IN "
@@ -59,6 +61,9 @@ def replace_all(
     project_references: list[dict],
     project_packages: list[dict],
     repository_artifacts: list[dict],
+    stack_projects: list[dict] | None = None,
+    stack_packages: list[dict] | None = None,
+    scanned_stacks: list[str] | None = None,
 ) -> None:
     """One transaction: delete everything step 2 owns for this repository,
     then insert the fresh scan results. Every row dict already carries its
@@ -68,7 +73,7 @@ def replace_all(
 
     with psycopg.connect(database_url) as conn:
         with conn.cursor() as cur:
-            _delete_existing(cur, repository_id)
+            _delete_existing(cur, repository_id, scanned_stacks)
 
             cur.execute(
                 """
@@ -137,9 +142,14 @@ def replace_all(
             # were derived, whose random id would otherwise collide with the
             # derived one on (repository_id, relative_path). The latter happens
             # once per repository, on its first rescan after the change.
+            # Only the .NET rows, and those of a stack this scan covered, are pruned. A stack that is switched off
+            # is not scanned, so its rows stay as they were (CLAUDE.md rule 7: they are the client's data).
+            # `tech_stack_id IS NULL` is a legacy row, which is .NET.
+            kept_ids = [p["id"] for p in projects] + [p["id"] for p in stack_projects or []]
             cur.execute(
-                "DELETE FROM projects WHERE repository_id = %s AND NOT (id = ANY(%s::uuid[]))",
-                (repository_id, [p["id"] for p in projects]),
+                "DELETE FROM projects WHERE repository_id = %s AND NOT (id = ANY(%s::uuid[])) "
+                "AND (tech_stack_id IS NULL OR tech_stack_id = ANY(%s))",
+                (repository_id, kept_ids, ["dotnet", *(scanned_stacks or [])]),
             )
 
             for p in projects:
@@ -200,6 +210,31 @@ def replace_all(
                     ),
                 )
 
+            for p in stack_projects or []:
+                # Another tech stack's project: only columns `projects` already has, plus tech_stack_id.
+                cur.execute(
+                    """
+                    INSERT INTO projects (
+                        id, repository_id, tech_stack_id, name, relative_path, extension, structural_type,
+                        project_format, language, framework_family, framework_version, package_reference_count,
+                        package_management_style, parse_status, parse_warnings
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (id) DO UPDATE SET
+                        tech_stack_id = EXCLUDED.tech_stack_id, name = EXCLUDED.name,
+                        relative_path = EXCLUDED.relative_path, extension = EXCLUDED.extension,
+                        structural_type = EXCLUDED.structural_type, project_format = EXCLUDED.project_format,
+                        language = EXCLUDED.language, framework_family = EXCLUDED.framework_family,
+                        framework_version = EXCLUDED.framework_version,
+                        package_reference_count = EXCLUDED.package_reference_count,
+                        package_management_style = EXCLUDED.package_management_style,
+                        parse_status = EXCLUDED.parse_status, parse_warnings = EXCLUDED.parse_warnings
+                    """,
+                    (p["id"], repository_id, p["tech_stack_id"], p["name"], p["relative_path"], p["extension"],
+                     p["structural_type"], p["project_format"], p["language"], p["framework_family"],
+                     p["framework_version"], p["package_reference_count"], p["package_management_style"],
+                     p["parse_status"], json.dumps(p["parse_warnings"])),
+                )
+
             for sp in solution_projects:
                 cur.execute(
                     """
@@ -255,6 +290,25 @@ def replace_all(
                         pkg["target_framework_raw"],
                         pkg["is_malformed"],
                     ),
+                )
+
+            # `repositories.tech_stacks` (the list's filter): written only when another stack's pack was scanned, so with
+            # the switch off the column is never touched and NULL keeps meaning legacy, which is .NET.
+            if scanned_stacks:
+                found = (["dotnet"] if projects else []) + sorted({p["tech_stack_id"] for p in stack_projects or []})
+                cur.execute("UPDATE repositories SET tech_stacks = %s WHERE id = %s",
+                            (json.dumps(found), repository_id))
+
+            for pkg in stack_packages or []:
+                cur.execute(
+                    """
+                    INSERT INTO project_packages (
+                        id, project_id, tech_stack_id, package_name, version_raw, declaration_source,
+                        target_framework_raw, is_malformed
+                    ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """,
+                    (pkg["id"], pkg["project_id"], pkg["tech_stack_id"], pkg["package_name"], pkg["version_raw"],
+                     pkg["declaration_source"], pkg["target_framework_raw"], pkg["is_malformed"]),
                 )
 
             for ra in repository_artifacts:

@@ -57,6 +57,7 @@ import datetime
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
@@ -66,6 +67,8 @@ from app.db import make_engine
 from app.items import evaluation, roles
 from app.items.detection import referenced_signal_names
 from app.items.registry import version_key
+from app.techstacks import applicability
+from app.techstacks.filters import dotnet_only
 from app.results import store as results_store
 from app.workflow import progress
 from app.workflow.adapters.base import compute_checksum
@@ -167,6 +170,44 @@ def _metadata(project: models.Project, fingerprint: models.ProjectFingerprint | 
     }
 
 
+def _other_stack_projects(db: Session, repository_id) -> dict[str, list[models.Project]]:
+    """{tech stack id: its projects in the repository}, for the stacks other than .NET that are switched on."""
+    from app.techstacks import registry as stack_registry
+    enabled = {s for s in stack_registry.registry().ids() if s != applicability.DOTNET}
+    if not enabled:
+        return {}
+    found: dict[str, list[models.Project]] = {}
+    for project in (db.query(models.Project).filter(models.Project.repository_id == repository_id,
+                                                    models.Project.tech_stack_id.in_(enabled))
+                    .order_by(models.Project.relative_path)):
+        found.setdefault(project.tech_stack_id, []).append(project)
+    return found
+
+
+def _bound_items(db: Session, stack_id: str) -> list[tuple[models.CatalogItem, models.ItemTechStackBinding]]:
+    """The live, active items with a live, active, ready binding on `stack_id`: what that stack evaluates."""
+    rows = (db.query(models.CatalogItem, models.ItemTechStackBinding)
+            .join(models.ItemTechStackBinding, models.ItemTechStackBinding.item_id == models.CatalogItem.id)
+            .filter(models.ItemTechStackBinding.tech_stack_id == stack_id,
+                    models.ItemTechStackBinding.state == "ready", models.ItemTechStackBinding.status == "active",
+                    models.ItemTechStackBinding.deleted_at.is_(None),
+                    models.CatalogItem.status == "active", models.CatalogItem.deleted_at.is_(None))
+            .order_by(models.CatalogItem.id))
+    return list(rows)
+
+
+def _stack_signal_facts(db: Session, stack_id: str) -> tuple[dict[str, str], str | None, dict[str, str]]:
+    """(introduced-in version by signal, the stack's registry version, extractor by signal) from the stack's own
+    support rows. The version a scan of this stack covers is the newest one its extractors ship, so no supported signal
+    is ever newer than the scan: introduced_in_version is informational for a stack, and the only signals `_detect`
+    treats as unseen are the ones applicability.unchecked_signals marks NEVER_SEEN (the analyzer could not run). A
+    stack that records the version each scan covered would make the comparison real."""
+    rows = db.query(models.SignalTechStackSupport).filter_by(tech_stack_id=stack_id).all()
+    introduced = {r.signal_name: r.introduced_in_version for r in rows}
+    newest = max(introduced.values(), key=version_key) if introduced else None
+    return introduced, newest, {r.signal_name: r.extractor_name for r in rows}
+
+
 # ---------- detection ----------
 
 
@@ -191,10 +232,11 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
     registry_entries = db.query(models.SignalRegistryEntry).all()
     introduced = {s.name: s.signal_introduced_in_version for s in registry_entries}
     producers = {s.name: s.expected_extractor for s in registry_entries}
+    other_stack_items = applicability.items_not_for_dotnet(db)
     code_analysis = _code_analysis_coverage(db, repository.id)
 
     projects = (
-        db.query(models.Project)
+        dotnet_only(db.query(models.Project))
         .filter(models.Project.repository_id == repository.id)
         .order_by(models.Project.relative_path)
         .all()
@@ -204,7 +246,7 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
         for f in db.query(models.ProjectFingerprint).filter(models.ProjectFingerprint.repository_id == repository.id)
     }
     packages: dict = {}
-    for package in db.query(models.ProjectPackage).join(models.Project).filter(models.Project.repository_id == repository.id):
+    for package in dotnet_only(db.query(models.ProjectPackage).join(models.Project)).filter(models.Project.repository_id == repository.id):
         packages.setdefault(package.project_id, []).append(package.package_name)
 
     project_signals: dict = {}
@@ -254,7 +296,9 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
 
         item_results = []
         for item in items:
-            if role in item.excluded_roles:
+            # An item written for another tech stack does not apply to a .NET project (techstacks.applicability);
+            # the same path as an excluded role. With no bindings, which is every item today, this never fires.
+            if role in item.excluded_roles or item.id in other_stack_items:
                 counts["excluded"] += 1
                 continue
 
@@ -314,6 +358,65 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
             "fingerprintStatus": fingerprint.fingerprint_status if fingerprint else None,
             "items": item_results,
         })
+
+    # ---- Projects of another tech stack (docs/DATA-MODEL-MULTI-TECH-STACK.html, section 4). Kept apart from the .NET
+    # loop above, which is untouched: an npm project is evaluated only against the items that have a ready binding for
+    # its stack, with that binding's detection, and an item with no binding for the stack is simply not applicable. With
+    # no other stack switched on there is no such project here and nothing in this block runs.
+    for stack_id, stack_projects in _other_stack_projects(db, repository.id).items():
+        # Each binding's view and the signals it reads, once per stack rather than once per project.
+        bound = [(item, binding, SimpleNamespace(id=item.id, version=item.version, scope=item.scope,
+                                                 detection=binding.detection), referenced_signal_names(binding.detection))
+                 for item, binding in _bound_items(db, stack_id)]
+        if not bound:
+            continue
+        stack_introduced, stack_scan_version, stack_checks = _stack_signal_facts(db, stack_id)
+        for project in stack_projects:
+            report.begin(project.relative_path, "project")
+            fingerprint = fingerprints.get(project.id)
+            fingerprinted = fingerprint is not None and fingerprint.fingerprint_status in ("complete", "partial")
+            skipped_by_step3 = fingerprint is not None and fingerprint.fingerprint_status in ("skipped", "not_supported")
+            own = project_signals.get(project.id, {})
+            visible: dict[str, list[dict]] = {name: list(rows) for name, rows in own.items()}
+            for name, rows in repository_signals.items():
+                visible.setdefault(name, []).extend(rows)
+            metadata = applicability.stack_project_metadata(project, fingerprint)
+            # A signal whose extractor could not run on this project (the analyzer was missing) was not looked for:
+            # `not_checked`, never `checked_absent`.
+            introduced_here = {**stack_introduced, **applicability.unchecked_signals(fingerprint, stack_checks)}
+            item_results = []
+            for item, binding, view, referenced in bound:
+                if applicability.STACK_ROLE in binding.excluded_roles:
+                    counts["excluded"] += 1
+                    continue
+                if referenced and skipped_by_step3:
+                    counts["skipped"] += 1
+                    continue
+                state, reason, rows = _detect(view, referenced, fingerprinted, stack_scan_version, introduced_here,
+                                              visible, metadata)
+                counts[state] += 1
+                for row in rows:
+                    db.add(models.ItemOccurrence(
+                        repository_id=repository.id, project_id=project.id, item_id=item.id, scope=item.scope,
+                        file_path=row.get("file_path"), value=row.get("value"), evidence=row.get("evidence"),
+                        signal_registry_version=stack_scan_version or "none", detection_state=state,
+                        certainty=row.get("certainty", "confirmed"), step_execution_id=step_execution_id, detected_at=now,
+                    ))
+                    counts["occurrence_rows"] += 1
+                item_results.append({
+                    "itemId": item.id, "itemVersion": item.version, "scope": item.scope, "detectionState": state,
+                    "reason": reason, "techStack": stack_id,
+                    "occurrences": [
+                        {"filePath": r.get("file_path"), "value": r.get("value"), "evidence": r.get("evidence") or [],
+                         "certainty": r.get("certainty", "confirmed")}
+                        for r in rows if state == "found"
+                    ],
+                })
+            results.append({
+                "projectId": str(project.id), "projectPath": project.relative_path, "role": applicability.STACK_ROLE,
+                "roleReason": f"a {stack_id} project", "fingerprintStatus": fingerprint.fingerprint_status if fingerprint else None,
+                "items": item_results,
+            })
 
     db.flush()
     return {
@@ -404,6 +507,16 @@ def _detect(item, referenced, fingerprinted, scan_version, introduced, visible, 
         name for name in referenced
         if name in introduced and (scan_version is None or version_key(introduced[name]) > version_key(scan_version))
     )
+    unavailable = [n for n in unseen if introduced[n] == applicability.NEVER_SEEN]
+    if unavailable:
+        # Not a registry that is too old: the analyzer that looks for these signals could not run when the project was
+        # fingerprinted (it needs Node and the TypeScript package, techstacks/npm/analyzer).
+        return (
+            "not_checked",
+            "the code analyzer could not run when this project was scanned, so it did not look for: "
+            + ", ".join(unavailable) + ". Install it (npm ci in techstacks/npm/analyzer) and rescan.",
+            project_row,
+        )
     if unseen:
         return (
             "not_checked",

@@ -7,6 +7,7 @@ import {
   listItemSignals,
   listResolutions,
   makeResolutionDefault,
+  putResolutionVariant,
   restoreCatalogItem,
   restoreResolution,
 } from '../../api/items'
@@ -35,11 +36,15 @@ import { LimitedList } from '../../components/LimitedList'
 import { Markdown } from '../../components/Markdown'
 import { useToast } from '../../components/Toast'
 import { DetectionView } from './DetectionView'
+import { smallButton } from '../../components/buttonClasses'
 import { ItemDecisionPanel } from './ItemDecisionPanel'
 import { ItemForm } from './ItemForm'
 import { ReadinessReason } from './ReadinessReason'
 import { ResolutionCard } from './ResolutionCard'
 import { ResolutionForm } from './ResolutionForm'
+import { StackResolutions } from './StackResolutions'
+import { TechStackSection } from './TechStackSection'
+import { showsStackChoice, stackName, useItemStacks } from './useItemStacks'
 import { formatDate, lowestImpactResolution } from './itemHelpers'
 import { useIsAdmin } from '../../auth/AuthContext'
 import { listResolutionNotes, type ResolutionNote } from '../../api/engagementGuidance'
@@ -68,8 +73,6 @@ type PendingConfirm =
 
 const secondaryButton =
   'rounded border border-neutral-300 px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:text-neutral-300'
-const smallButton =
-  'rounded border border-neutral-300 px-2 py-0.5 text-xs text-neutral-600 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-40'
 
 export function ItemDetail({
   itemId,
@@ -94,6 +97,12 @@ export function ItemDetail({
     return () => { live = false }
   }, [engagement?.id, refreshToken])
   const isMaster = engagement === null
+  // The item's tech stacks: one dropdown at the title, and everything below it follows the selected stack.
+  const stackView = useItemStacks(itemId, isMaster, refreshToken)
+  const [stackSelected, setStackSelected] = useState('')
+  const stackId = stackView.options.find((o) => o.id === stackSelected)?.id ?? stackView.options[0]?.id ?? 'dotnet'
+  const otherStack = stackId !== 'dotnet'
+  useEffect(() => setStackSelected(''), [itemId])
   const { showToast } = useToast()
   const [item, setItem] = useState<CatalogItem | null>(null)
   const [resolutions, setResolutions] = useState<ItemResolution[]>([])
@@ -106,6 +115,8 @@ export function ItemDetail({
   const [showDeletedResolutions, setShowDeletedResolutions] = useState(false)
   const [showEditForm, setShowEditForm] = useState(false)
   const [resolutionForm, setResolutionForm] = useState<ResolutionFormMode>(null)
+  // A resolution added while a tech stack is selected is offered on that stack from the start.
+  const [addForStack, setAddForStack] = useState<string | null>(null)
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm>(null)
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -231,6 +242,28 @@ export function ItemDetail({
     }
   }
 
+  // A resolution added for a tech stack gets its variant there at once, the stack's default when it has none: the
+  // resolution is not offered for a stack without one.
+  async function offerOnStack(stack: string, saved: ItemResolution) {
+    try {
+      const fresh = await getCatalogItem(itemId, isMaster)
+      const binding = stackView.bindings.find((b) => b.tech_stack_id === stack && b.deleted_at === null)
+      const hasDefault = (binding?.variants ?? []).some((v) => v.deleted_at === null && v.is_default)
+      await putResolutionVariant(
+        itemId, stack, saved.id,
+        { is_default: !hasDefault, target_description: saved.target_description ?? null, engine_guidance: null },
+        fresh.edit_version,
+      )
+      showToast('success', `Offered on ${stackName(stackView.stacks, stack)}.`)
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : 'The resolution was added, but not offered on this tech stack.'
+      setActionError(message)
+      showToast('error', message)
+    } finally {
+      onCatalogChanged()
+    }
+  }
+
   if (loading && !item) {
     return (
       <div className="space-y-4 p-8">
@@ -260,6 +293,29 @@ export function ItemDetail({
             <StatusBadge status={item.status} />
             {deleted && <DeletedBadge />}
           </div>
+          {stackView.ready && !showsStackChoice(stackView.options) && (
+            <p className="mt-3 flex items-center gap-2 text-xs text-neutral-500" data-testid="item-tech-stack">
+              Tech stack
+              <span className="rounded border border-neutral-200 bg-neutral-50 px-2 py-1 text-sm text-neutral-700">
+                {stackName(stackView.stacks, stackId)}
+              </span>
+            </p>
+          )}
+          {showsStackChoice(stackView.options) && (
+            <label className="mt-3 flex items-center gap-2 text-xs text-neutral-500">
+              Tech stack
+              <select
+                aria-label="Tech stack"
+                value={stackId}
+                onChange={(event) => setStackSelected(event.target.value)}
+                className="rounded border border-neutral-300 px-2 py-1 text-sm text-neutral-800"
+              >
+                {stackView.options.map((option) => (
+                  <option key={option.id} value={option.id}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
         {isMaster && !isAdmin && (
           <p className="shrink-0 text-xs text-neutral-500">Read-only: only an admin changes the master catalog.</p>
@@ -326,6 +382,35 @@ export function ItemDetail({
 
       <ReadinessReason item={item} onSelectSignal={onSelectSignal} />
 
+      {otherStack && (
+        <>
+          <TechStackSection
+            item={item}
+            stackId={stackId}
+            view={stackView}
+            isMaster={isMaster}
+            isAdmin={isAdmin}
+            onChanged={onCatalogChanged}
+            signals={signalsByName}
+            onSelectSignal={onSelectSignal}
+          />
+          <StackResolutions
+            item={item}
+            stackId={stackId}
+            view={stackView}
+            resolutions={liveResolutions}
+            canEdit={isMaster && isAdmin && !deleted}
+            onChanged={onCatalogChanged}
+            onAdd={() => {
+              setAddForStack(stackId)
+              setResolutionForm({ kind: 'create' })
+            }}
+          />
+        </>
+      )}
+
+      {!otherStack && (
+      <>
       <section className="rounded border border-neutral-200 bg-white p-5">
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-neutral-500">Detection</h3>
@@ -522,12 +607,16 @@ export function ItemDetail({
           </button>
         )}
       </section>
+      </>
+      )}
 
       {engagement && !deleted && (
         <ItemDecisionPanel
           item={item}
           engagement={engagement}
           resolutions={resolutions}
+          techStackId={stackId}
+          stackView={stackView}
           refreshToken={refreshToken}
           onDecisionChanged={onCatalogChanged}
         />
@@ -597,10 +686,19 @@ export function ItemDetail({
           itemVersion={item.edit_version}
           resolution={resolutionForm.kind === 'edit' ? resolutionForm.resolution : undefined}
           existingDefault={currentDefault}
-          onClose={() => setResolutionForm(null)}
-          onSaved={() => {
+          onClose={() => {
             setResolutionForm(null)
-            onCatalogChanged()
+            setAddForStack(null)
+          }}
+          onSaved={(saved) => {
+            const stack = addForStack
+            setResolutionForm(null)
+            setAddForStack(null)
+            if (!stack || !saved || resolutionForm.kind !== 'create') {
+              onCatalogChanged()
+              return
+            }
+            void offerOnStack(stack, saved)
           }}
         />
       )}

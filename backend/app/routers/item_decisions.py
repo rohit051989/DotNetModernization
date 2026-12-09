@@ -142,6 +142,7 @@ def _response(db: Session, decision: models.EngagementDecision) -> item_schemas.
         engagement_id=decision.engagement_id,
         item_id=decision.item_id,
         item_name=item.name if item else decision.item_id,
+        tech_stack_id=decision.tech_stack_id,
         category=decision.category,
         path_file=decision.path_file,
         path_value=decision.path_value,
@@ -167,6 +168,13 @@ def _response(db: Session, decision: models.EngagementDecision) -> item_schemas.
 def validate_decision(db: Session, item_id: str, decision: models.EngagementDecision) -> None:
     """Checks the decision's would-be state (after the payload is applied)."""
     problems: list[dict] = []
+
+    if decision.tech_stack_id:
+        binding = db.get(models.ItemTechStackBinding, (item_id, decision.tech_stack_id))
+        if binding is None or binding.deleted_at is not None or binding.status != "active":
+            problems.append({"field": "tech_stack_id", "code": "NO_BINDING_FOR_TECH_STACK",
+                             "message": f"Item '{item_id}' has no active detection for tech stack '{decision.tech_stack_id}', "
+                                        "so there is nothing to decide for it."})
 
     resolution = None
     if decision.resolution_id:
@@ -214,6 +222,16 @@ def validate_decision(db: Session, item_id: str, decision: models.EngagementDeci
             if not getattr(decision, field):
                 problems.append({"field": field, "message": f"An approved decision requires {what}.", "code": code})
 
+        # A resolution that exists for one tech stack has just one variant: the chosen one must have a live, active variant
+        # for each tech stack the decision covers (docs/DATA-MODEL-MULTI-TECH-STACK.html, section 6).
+        if resolution is not None:
+            for stack in _covered_stacks(db, item_id, decision):
+                variant = db.get(models.ResolutionTechStackVariant, (resolution.id, stack))
+                if variant is None or variant.deleted_at is not None or variant.status != "active":
+                    problems.append({"field": "resolution_id", "code": "RESOLUTION_NOT_OFFERED_FOR_TECH_STACK",
+                                     "message": f"'{resolution.name}' has no variant for tech stack '{stack}', so it cannot be "
+                                                "the approved resolution of a decision that covers it."})
+
         menu = _live_resolutions(db, item_id)
         if decision.category is not None:
             # A decision for a category: "lowest" among the options that category offers (38-PATH-CLASSIFICATION
@@ -240,15 +258,19 @@ def validate_decision(db: Session, item_id: str, decision: models.EngagementDeci
 
 
 def _live_decision(db: Session, engagement_id: str, item_id: str, lock: bool = False, category: str | None = None,
-                   path_file: str | None = None, path_value: str | None = None) -> models.EngagementDecision | None:
+                   path_file: str | None = None, path_value: str | None = None,
+                   tech_stack_id: str | None = None) -> models.EngagementDecision | None:
     """The live decision for the item, or for one of its categories, or for one path (38-PATH-CLASSIFICATION.md
-    Part I). Without a category or path: the item's own decision."""
+    Part I). Without a category or path: the item's own decision. Of one scope: the one for `tech_stack_id`, or, by
+    default, the one that covers every tech stack the item is bound to (tech_stack_id NULL), which is every decision
+    there was before tech stacks."""
     column = models.EngagementDecision
     query = (
         db.query(column)
         .filter(
             column.engagement_id == engagement_id,
             column.item_id == item_id,
+            column.tech_stack_id.is_not_distinct_from(tech_stack_id),
             column.status != "superseded",
             column.category.is_(None) if category is None else column.category == category,
             column.path_file.is_(None) if path_file is None else column.path_file == path_file,
@@ -256,6 +278,30 @@ def _live_decision(db: Session, engagement_id: str, item_id: str, lock: bool = F
         )
     )
     return (query.with_for_update() if lock else query).first()
+
+
+def _scope_conflict(db: Session, engagement_id: str, item_id: str, tech_stack_id: str | None) -> str | None:
+    """Why a decision of this scope cannot be live beside the item's others, or None. One decision covering every tech stack
+    cannot stand beside a decision for a single one: they would both say what to do for it."""
+    others = db.query(models.EngagementDecision.tech_stack_id).filter(
+        models.EngagementDecision.engagement_id == engagement_id, models.EngagementDecision.item_id == item_id,
+        models.EngagementDecision.status != "superseded", models.EngagementDecision.category.is_(None),
+        models.EngagementDecision.path_file.is_(None)).all()
+    if tech_stack_id is None and any(stack is not None for (stack,) in others):
+        return "A decision for every tech stack cannot stand beside a decision for a single one: supersede that one first."
+    if tech_stack_id is not None and any(stack is None for (stack,) in others):
+        return ("This item has a decision for every tech stack: supersede it first, then decide for each tech stack "
+                "separately.")
+    return None
+
+
+def _covered_stacks(db: Session, item_id: str, decision: models.EngagementDecision) -> list[str]:
+    """The tech stacks a decision covers: its own, or every stack the item has a live binding for (none for an item that
+    has no binding, which is every item from before tech stacks and is not checked per stack)."""
+    if decision.tech_stack_id:
+        return [decision.tech_stack_id]
+    return sorted(stack for (stack,) in db.query(models.ItemTechStackBinding.tech_stack_id).filter(
+        models.ItemTechStackBinding.item_id == item_id, models.ItemTechStackBinding.deleted_at.is_(None)))
 
 
 @router.get(
@@ -288,8 +334,9 @@ def list_item_decisions(engagement_id: str, db: Session = Depends(get_db),
     operation_id="get_engagement_item_decision",
     responses={404: {"model": ErrorResponse, "description": "No live decision for this (engagement, item) pair."}},
 )
-def get_item_decision(engagement_id: str, item_id: str, db: Session = Depends(get_db)):
-    decision = _live_decision(db, engagement_id, item_id)
+def get_item_decision(engagement_id: str, item_id: str, db: Session = Depends(get_db),
+                      tech_stack: str | None = Query(None, description="The decision for one tech stack; omitted: the one that covers every tech stack the item is bound to.")):
+    decision = _live_decision(db, engagement_id, item_id, tech_stack_id=tech_stack)
     if decision is None:
         raise error(404, f"No live decision for item '{item_id}' in engagement '{engagement_id}'", code="NOT_FOUND")
     return _response(db, decision)
@@ -333,6 +380,9 @@ def upsert_item_decision(
     if item is None or item.deleted_at is not None:
         raise error(404, f"Catalog item '{item_id}' not found", code="NOT_FOUND")
 
+    scope = payload.tech_stack_id if "tech_stack_id" in payload.model_fields_set else None
+    if scope is not None and db.get(models.TechStack, scope) is None:
+        raise error(404, f"Tech stack '{scope}' not found", code="NOT_FOUND")
     if (path_file is None) != (path_value is None) or (path_file is not None and category is None):
         raise error(422, "A decision for one path needs path_file, path_value and its category.",
                     field="path_value", code="INVALID_PATH_DECISION")
@@ -350,19 +400,23 @@ def upsert_item_decision(
                              f"{', '.join(allowed)}.", field="resolution_id", code="RESOLUTION_NOT_FOR_CATEGORY")
 
     decision = _live_decision(db, engagement_id, item_id, lock=True, category=category, path_file=path_file,
-                              path_value=path_value)
+                              path_value=path_value, tech_stack_id=scope)
     versions.check(db, decision.version if decision else None, if_match, "item_decision",
                    decision.id if decision else None, "this decision")
     created = decision is None
     if created:
+        conflict = _scope_conflict(db, engagement_id, item_id, scope)
+        if conflict:
+            raise error(409, conflict, code="DECISION_SCOPE_CONFLICT")
         decision = models.EngagementDecision(
-            id=uuid.uuid4(), engagement_id=engagement_id, item_id=item_id, status="pending", category=category,
-            path_file=path_file, path_value=path_value
+            id=uuid.uuid4(), engagement_id=engagement_id, item_id=item_id, tech_stack_id=scope, status="pending",
+            category=category, path_file=path_file, path_value=path_value
         )
     # exclude_unset: only fields present in the body. A present null clears
-    # the field; an absent field is left alone.
+    # the field; an absent field is left alone. The scope names the decision, so it is never changed here.
     for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(decision, field, value)
+        if field != "tech_stack_id":
+            setattr(decision, field, value)
     # A person writing a derived decision overrides the derivation (Part U):
     # it becomes theirs, and stays linked to the decision it would follow.
     if decision.source == "derived":

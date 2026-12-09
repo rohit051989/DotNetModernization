@@ -12,7 +12,9 @@
                                                          Python version are unchanged since the last install
       4. Preflight: the database                         always runs (seconds)
       5. Frontend: frontend\.env and dependencies        .env written only when missing; npm ci skipped when
-                                                         package-lock.json and NPM_REGISTRY are unchanged
+                                                         package-lock.json and NPM_REGISTRY are unchanged. When
+                                                         ENABLED_TECH_STACKS names npm: the same for the React code
+                                                         analyzer, techstacks\npm\analyzer
       6. The six C# step programs, built and published   each skipped when its sources, the SDK version and
                                                          NUGET_SOURCES are unchanged since it was published
       7. Migration into DB_SCHEMA                        alembic upgrade head; nothing to do when at head
@@ -197,6 +199,30 @@ if (Run 5) {
         Stamp $stampFile $want
         Done 'installed'
     }
+
+    # The React code analyzer (techstacks\npm\analyzer: the TypeScript compiler API), only where the npm tech stack is
+    # switched on. Without it the React code signals are not looked for and their items stay not checked.
+    $enabledStacks = ((EnvValue 'ENABLED_TECH_STACKS') -split ',' | ForEach-Object { $_.Trim().ToLower() })
+    if ($enabledStacks -contains 'npm') {
+        $analyzer = Join-Path $root 'techstacks\npm\analyzer'
+        $analyzerStamp = Join-Path $analyzer 'node_modules\.bootstrap-stamp'
+        $analyzerLock = Join-Path $analyzer 'package-lock.json'
+        if (-not (Test-Path $analyzerLock)) { Fail 5 'techstacks\npm\analyzer\package-lock.json is missing.' }
+        $analyzerWant = TextHash "$((Get-FileHash -Algorithm SHA256 $analyzerLock).Hash)|$registry"
+        if (Stamped $analyzerStamp $analyzerWant) {
+            Write-Host 'React code analyzer: up to date'
+        } else {
+            Push-Location $analyzer
+            try {
+                $analyzerArgs = @('ci', '--no-audit', '--no-fund')
+                if ($registry) { $analyzerArgs += @('--registry', $registry) }
+                & npm @analyzerArgs
+                if ($LASTEXITCODE -ne 0) { Fail 5 'npm ci of the React code analyzer (techstacks\npm\analyzer) failed (see the message above).' }
+            } finally { Pop-Location }
+            Stamp $analyzerStamp $analyzerWant
+            Write-Host 'React code analyzer: installed'
+        }
+    }
 }
 
 if (Run 6) {
@@ -268,6 +294,9 @@ if (Run 8) {
         try {
             & $venvPython -m app.seed
             if ($LASTEXITCODE -ne 0) { Fail 8 'python -m app.seed failed (see the message above).' }
+            # Rows written before other tech stacks have none: mark them .NET. Only NULL rows change.
+            & $venvPython -m app.techstacks.assign_legacy
+            if ($LASTEXITCODE -ne 0) { Fail 8 'python -m app.techstacks.assign_legacy failed (see the message above).' }
             # The database is at this version now: every developer pulls it and restarts.
             & $venvPython -m app.platform_version record
             if ($LASTEXITCODE -ne 0) { Fail 8 'python -m app.platform_version record failed (see the message above).' }

@@ -54,6 +54,25 @@ def _registered_evidence_kinds(db: Session) -> dict[str, str]:
     return {row.name: row.evidence_kind for row in db.query(models.SignalRegistryEntry)}
 
 
+def _attach_tech_stacks(db: Session, items) -> None:
+    """Sets `tech_stacks` on each item from its live bindings, in one query, for the response (it is not a column)."""
+    by_item: dict[str, list[str]] = {}
+    for item_id, stack_id in db.query(models.ItemTechStackBinding.item_id, models.ItemTechStackBinding.tech_stack_id).filter(
+            models.ItemTechStackBinding.deleted_at.is_(None)).order_by(models.ItemTechStackBinding.tech_stack_id):
+        by_item.setdefault(item_id, []).append(stack_id)
+    for item in items:
+        item.tech_stacks = by_item.get(item.id, [])
+
+
+def _on_enabled_stacks(items: list) -> list:
+    """The items a platform with these tech stacks switched on (ENABLED_TECH_STACKS) shows. An item with no binding is a
+    .NET item; an item bound to stacks none of which is switched on is hidden, so with only .NET on the catalog has no
+    React item. The item itself is untouched: switch the stack on and it is back."""
+    from app.techstacks import registry as stack_registry
+    enabled = set(stack_registry.registry().ids()) | {"dotnet"}
+    return [item for item in items if not item.tech_stacks or enabled.intersection(item.tech_stacks)]
+
+
 def _live_decision_count(db: Session, **filters) -> int:
     query = db.query(models.EngagementDecision).filter(models.EngagementDecision.status != "superseded")
     for column, value in filters.items():
@@ -103,7 +122,9 @@ def list_items(
         query = query.filter(models.CatalogItem.scope == scope)
     if status is not None:
         query = query.filter(models.CatalogItem.status == status)
-    return query.order_by(models.CatalogItem.id).all()
+    items = query.order_by(models.CatalogItem.id).all()
+    _attach_tech_stacks(db, items)
+    return _on_enabled_stacks(items)
 
 
 @router.get(
@@ -118,7 +139,9 @@ def get_item(
     include_deleted: bool = Query(False, description="Return the item even if soft-deleted."),
     db: Session = Depends(get_db),
 ):
-    return _get_item(db, item_id, include_deleted)
+    item = _get_item(db, item_id, include_deleted)
+    _attach_tech_stacks(db, [item])
+    return item
 
 
 @router.get(

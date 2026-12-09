@@ -24,14 +24,16 @@ from app.auth import activity, versions
 from app.auth import actor as actors
 from app.errors import error, errors
 
+# A scope covers the projects of every stack that has one: .NET and npm (React). Never another stack's, whatever is scanned.
+SCOPED_TECH_STACK_ID = "(tech_stack_id IS NULL OR tech_stack_id IN ('dotnet', 'npm'))"
 SUBJECT = "conversion_scope"
 LEAVE_UNTOUCHED = "leave_untouched"
 
 
 def _projects(db: Session, repository_id) -> list[dict]:
     """Every project of the repository: {path, name, solutions, dependsOn, workItems}, by path."""
-    rows = db.execute(text("""
-        SELECT id, relative_path, name FROM projects WHERE repository_id = :r ORDER BY relative_path"""),
+    rows = db.execute(text(f"""
+        SELECT id, relative_path, name FROM projects WHERE repository_id = :r AND {SCOPED_TECH_STACK_ID} ORDER BY relative_path"""),
         {"r": repository_id}).all()
     by_id = {r.id: {"path": r.relative_path, "name": r.name, "solutions": [], "dependsOn": [], "workItems": 0}
              for r in rows}
@@ -165,7 +167,7 @@ def excluded_paths(db: Session, repository_id) -> set[str]:
     scope = db.get(models.ConversionScope, repository_id)
     if scope is None or not scope.excluded_projects:
         return set()
-    present = set(db.execute(text("SELECT relative_path FROM projects WHERE repository_id = :r"),
+    present = set(db.execute(text(f"SELECT relative_path FROM projects WHERE repository_id = :r AND {SCOPED_TECH_STACK_ID}"),
                              {"r": repository_id}).scalars())
     return set(scope.excluded_projects) & present
 
@@ -191,6 +193,11 @@ def _entries(db: Session, repository_id) -> dict[str, dict]:
 CONVERTIBLE = (".csproj", ".vbproj")
 
 
+def is_npm(path: str) -> bool:
+    """A React (npm) project: identified by its package.json. Its conversion is the stack's own, not an MSBuild one."""
+    return path.lower().rsplit("/", 1)[-1] == "package.json"
+
+
 def convertible(path: str) -> bool:
     return any(path.lower().endswith(ext) for ext in CONVERTIBLE)
 
@@ -207,7 +214,8 @@ def for_conversion(db: Session, repository: models.Repository) -> dict:
     out = {"excluded": sorted(excluded, key=str.lower), "projects": len(projects), "kept": len(projects) - len(excluded),
            "treatment": scope.treatment if scope else LEAVE_UNTOUCHED, "version": scope.version if scope else 0,
            "left": [], "build": SOLUTION, "keptProjects": [],
-           "notConverted": [{"path": p["path"], "name": p["name"]} for p in projects if not convertible(p["path"])]}
+           "notConverted": [{"path": p["path"], "name": p["name"]} for p in projects
+                            if not convertible(p["path"]) and not is_npm(p["path"])]}
     if excluded:
         out.update(decidedBy=scope.saved_by_name, decidedAt=scope.saved_at.isoformat(timespec="seconds"),
                    reason=scope.reason, left=[{"path": p["path"], "name": p["name"]} for p in projects if p["path"] in excluded])

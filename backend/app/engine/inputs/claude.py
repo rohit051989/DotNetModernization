@@ -232,10 +232,12 @@ def instructions(model: dict, items: list[dict], copilot_instructions: str) -> s
                    "commit them once, with a message that starts with the first one's name."]
               if any(len(step) > 1 for step in steps) else []),
             "",
-            f"Before the first one, read `{INPUTS_DIR}/assessment-addendum.md` (facts about this code a general assessment "
-            f"misses) and `{INPUTS_DIR}/decision-sheet.md` (the approach chosen for each change). The subagents "
-            f"`version-delta-analyst`, `test-engineer` and `architecture-critic` in `{AGENTS_DIR}/` help: run "
-            "`architecture-critic` over the whole change before reporting done.", ""]
+            *([f"Before the first one, read `{INPUTS_DIR}/decision-sheet.md` (the approach chosen for each change)."]
+              if model.get("techStack") else
+              [f"Before the first one, read `{INPUTS_DIR}/assessment-addendum.md` (facts about this code a general assessment "
+               f"misses) and `{INPUTS_DIR}/decision-sheet.md` (the approach chosen for each change). The subagents "
+               f"`version-delta-analyst`, `test-engineer` and `architecture-critic` in `{AGENTS_DIR}/` help: run "
+               "`architecture-critic` over the whole change before reporting done."]), ""]
     rules = copilot_instructions.split("\n## ", 1)[1]
     out.append(to_claude("## " + rules).rstrip("\n"))
     return "\n".join(out) + "\n"
@@ -252,13 +254,16 @@ def render(model: dict, copilot_files: dict[str, str], items: list[dict]) -> dic
         copilot_path = f"{paths.UPGRADE_SKILLS_DIR}/{entry['name']}.md"
         files[skill_path(entry["name"])] = work_item(model, entry["item"], copilot_files[copilot_path])
         by_name[entry["name"]] = entry
-    for template, (agent, _) in GUIDES.items():
+    stack = bool(model.get("techStack"))         # another tech stack: no .NET helper agents, no assessment addendum
+    for template, (agent, _) in ({} if stack else GUIDES).items():
         files[f"{AGENTS_DIR}/{agent}.md"] = guide(template, copilot_files[f"{paths.SKILLS_DIR}/{template}.md"])
     # The review skill: the same text as GitHub Copilot's, in a project skill's form (it is not a work item).
-    files[skill_path(paths.REVIEW_SKILL)] = rendering.review_skill(engines.CLAUDE)
+    if not stack:       # the review is .NET's: another tech stack has no stage before its conversion
+        files[skill_path(paths.REVIEW_SKILL)] = rendering.review_skill(engines.CLAUDE)
     files[instructions_path(model)] = instructions(model, items, copilot_files[paths.COPILOT_INSTRUCTIONS])
     files[settings_path(model)] = settings(model)
-    files[f"{INPUTS_DIR}/assessment-addendum.md"] = to_claude(copilot_files[f"{paths.PLATFORM_INPUTS_DIR}/assessment-addendum.md"])
+    if not stack:
+        files[f"{INPUTS_DIR}/assessment-addendum.md"] = to_claude(copilot_files[f"{paths.PLATFORM_INPUTS_DIR}/assessment-addendum.md"])
     files[f"{INPUTS_DIR}/decision-sheet.md"] = to_claude(copilot_files[f"{paths.PLATFORM_INPUTS_DIR}/decision-sheet.md"])
     return {k: v for k, v in sorted(files.items())}
 

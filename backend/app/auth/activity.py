@@ -16,6 +16,7 @@ SUBJECTS = (
     ("execution_id", "job_execution"),
     ("repository_id", "repository"),
     ("item_id", "catalog_item"),
+    ("tech_stack_id", "tech_stack"),
     ("pattern_id", "pattern"),
     ("user_id", "user"),
     ("job_name", "job"),

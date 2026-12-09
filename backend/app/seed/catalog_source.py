@@ -123,7 +123,7 @@ def seed_from_export_or_database() -> dict | None:
         report = {"source": source, "dir": str(export_dir()), "baseline": baseline.new_report()}
         files = catalog_export.read_files(export_dir())
         if source == "export":
-            report["baseline"] = catalog_export.import_files(db, files)
+            report["baseline"] = catalog_export.import_files(db, files, catalog_export.read_support(export_dir()))
         else:
             report["design_items"] = design_flag_items(files)
             report["guidance_items"] = guidance_items(files)

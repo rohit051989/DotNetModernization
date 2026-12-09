@@ -138,6 +138,17 @@ _CONTENT = "select c.content from result_artifacts a join result_contents c on c
 
 # ---------------------------------------------------------------- application-fingerprint
 
+# The other tech stacks' fingerprints are not in the artifact: the .NET program writes it and a stack's own hook writes
+# its rows straight to fingerprint_signals and project_fingerprints (steps/step-003-fingerprinting/dispatch.py). Those
+# rows belong to the repository's latest scan, so they are read only with the repository's newest fingerprint, and only
+# for projects of a stack that is still recorded (a switched-off stack's leftover rows are not shown).
+# The extractors of every stack but .NET, from the extractors table, so a new pack's extractor needs no edit here.
+_STACK_EXTRACTORS = "(select x.name from extractors x where x.tech_stack_id is not null and x.tech_stack_id <> 'dotnet')"
+_IS_NEWEST_FINGERPRINT = """a.artifact_id = (
+        select l.artifact_id from result_artifacts l
+        where l.repository_id = a.repository_id and l.artifact_type = 'application-fingerprint'
+        order by l.created_at desc, l.artifact_id desc limit 1)"""
+
 _SIGNALS = f"""
     select coalesce(s->>'category', 'UNCATEGORISED') as category, project, s
     from (
@@ -147,7 +158,24 @@ _SIGNALS = f"""
         union all
         select '(repository)', s
         from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'repositorySignals', '[]')) s
+        union all
+        select pr.relative_path, jsonb_build_object(
+                   'category', r.signal_category, 'name', r.signal_name, 'value', r.value,
+                   'sourcePath', r.source_path, 'occurrenceCount', r.occurrence_count,
+                   'extractionConfidence', r.extraction_confidence)
+        from result_artifacts a
+        join fingerprint_signals r on r.repository_id = a.repository_id and r.extractor in {_STACK_EXTRACTORS}
+        join projects pr on pr.id = r.project_id and pr.tech_stack_id is not null and pr.tech_stack_id <> 'dotnet'
+        where a.artifact_id = :a and {_IS_NEWEST_FINGERPRINT}
     ) x
+"""
+
+_STACK_STATUSES = f"""
+    select upper(f.fingerprint_status) as status
+    from result_artifacts a
+    join project_fingerprints f on f.repository_id = a.repository_id
+    join projects pr on pr.id = f.project_id and pr.tech_stack_id is not null and pr.tech_stack_id <> 'dotnet'
+    where a.artifact_id = :a and {_IS_NEWEST_FINGERPRINT}
 """
 
 
@@ -177,9 +205,12 @@ def get_fingerprint_overview(artifact_id: uuid.UUID, db: Session = Depends(get_d
         from ({_SIGNALS}) x group by category order by count(*) desc, category
     """), {"a": artifact_id}).all()
     statuses = db.execute(text(f"""
-        select coalesce(p->>'fingerprintStatus', 'UNKNOWN') as status, count(*) as n
-        from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p
-        group by 1 order by 1
+        select status, count(*) as n from (
+            select coalesce(p->>'fingerprintStatus', 'UNKNOWN') as status
+            from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p
+            union all
+            {_STACK_STATUSES}
+        ) x group by status order by status
     """), {"a": artifact_id}).all()
     return FingerprintOverviewOut(status_counts={s.status: s.n for s in statuses},
                                   categories=[SignalCategoryOut(category=c.category, signals=c.signals, distinct=c.distinct)
@@ -689,6 +720,26 @@ def list_work_item_files(artifact_id: uuid.UUID, project_id: str = Query(...), i
                    items=hit[paging.offset:paging.offset + paging.limit])
 
 
+# ---------------------------------------------------------------- baseline-verification
+
+
+@router.get(
+    "/results/{artifact_id}/baseline-verification/projects",
+    response_model=PageOut,
+    summary="Get a page of the projects of a stored baseline verification",
+    operation_id="list_baseline_verification_projects",
+    responses={404: _NOT_STORED},
+)
+def list_baseline_verification_projects(artifact_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db)):
+    """One item per project: path, status (passed, failed, blocked), the steps run with exit code, seconds and output tail,
+    the test counts and the test runner. Failed and blocked come first. The filter matches the path."""
+    _stored(db, artifact_id, "baseline-verification")
+    source = f"""
+        select p as item, p->>'path' as k, lower(p->>'path') as search,
+               case p->>'status' when 'failed' then 0 when 'blocked' then 1 else 2 end as rank
+        from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p
+    """
+    return page(db, source, {"a": artifact_id}, paging, order='rank, k collate "C"')
 # ---------------------------------------------------------------- unused code: the Unused code section
 
 # 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Parts G and J. One row per project, per kept finding and per dropped finding of the stored

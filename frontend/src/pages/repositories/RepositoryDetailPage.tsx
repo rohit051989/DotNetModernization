@@ -22,6 +22,7 @@ import { useToast } from '../../components/Toast'
 import { CriticalityBadge, CloneUrlVerificationBadge, IngestStatusBadge, RetirementBadge } from '../../components/RepositoryBadges'
 import { BatchStatusBadge, ExitStatusBadge } from '../../components/WorkflowBadges'
 import { formatBytes } from '../workflow/artifacts/renderers'
+import { StackPackagesView } from './StackPackagesView'
 import { StoredDependenciesView, StoredFingerprintView, StoredWorkListView } from './StoredResultViews'
 import { unusedCounts } from './codeAnalysisCounts'
 import { UnusedCodeView } from './UnusedCodeView'
@@ -36,6 +37,8 @@ import { RepositoryImpactSection } from './RepositoryImpactSection'
 import { RepositoryTestsSection } from './RepositoryTestsSection'
 import { ConversionsPanel } from './ConversionsPanel'
 import { ToolchainNotice } from './ToolchainNotice'
+import { StackToolchainNotice } from './StackToolchainNotice'
+import { StackBaselinePanel } from './StackBaselinePanel'
 import { getToolchain } from '../../api/toolchain'
 import type { Toolchain } from '../../types/toolchain'
 import { RepositoryOwner } from './RepositoryOwner'
@@ -49,10 +52,15 @@ import { workItemFigures, workItemsLine } from './workItemFigures'
 import { parseRepositoryRoute, setRepositoryTabRoute } from '../../routing'
 import {
   GROUPS,
+  REACT_HIDDEN_TABS,
   TABS,
   counted,
   groupOf,
   initialTab,
+  NPM_STACK,
+  isReactRepository,
+  stackLabel,
+  stackLabelsOf,
   rememberScroll,
   rememberTab,
   rememberedScroll,
@@ -60,6 +68,10 @@ import {
   type GroupKey,
   type TabSlug,
 } from './repositoryTabs'
+
+// A React repository's header notice of this machine's Node and npm, and its "Build and test" run (baseline-verification).
+// Off for now: the application is taken as already tested. The job and its API stay; set this to true to show them again.
+const SHOW_REACT_BASELINE = false
 
 interface RepositoryDetailPageProps {
   repositoryId: string
@@ -303,12 +315,27 @@ export function RepositoryDetailPage({
 
   // Whether the repository moves from Windows to Linux hosting: only then is there a Linux list to show or count.
   const linuxApplies = repo ? showsLinux(repo) : true
-  const summary = useRepositorySummary(repositoryId, artifacts, refreshToken + localRefresh, linuxApplies)
+  // A repository is of one tech stack: a React repository has no .NET-only tab (compatibility, impact, scope), and none
+  // of the .NET figures.
+  // Undefined until the repository has loaded, so nothing is read for the wrong stack first.
+  const reactOrUnknown = repo ? isReactRepository(repo.tech_stacks) : undefined
+  const react = reactOrUnknown === true
+  const hiddenTabs = react ? REACT_HIDDEN_TABS : []
+  const summary = useRepositorySummary(repositoryId, artifacts, refreshToken + localRefresh, linuxApplies, reactOrUnknown)
+  useEffect(() => {
+    // A link, a remembered tab or Back that names a tab this repository does not have opens Overview instead.
+    if (react && REACT_HIDDEN_TABS.includes(tabRef.current)) {
+      show('overview', false)
+      setRepositoryTabRoute(repositoryId, 'overview', true)
+    }
+  }, [react, repositoryId, show])
 
   // Whether the repository's machine can build and test its baseline (Part P): in the header when it cannot, and
   // beside "Start the next conversion".
+  // The .NET SDK and runtimes only: not read for a React repository, nor before the repository's stack is known.
   const [toolchain, setToolchain] = useState<Toolchain | null>(null)
   useEffect(() => {
+    if (reactOrUnknown !== false) return
     let live = true
     getToolchain(repositoryId)
       .then((found) => live && setToolchain(found))
@@ -316,7 +343,7 @@ export function RepositoryDetailPage({
     return () => {
       live = false
     }
-  }, [repositoryId, refreshToken, localRefresh])
+  }, [repositoryId, refreshToken, localRefresh, reactOrUnknown])
 
   // The sticky header's height, as --repo-header, so a tab's own sticky bar (Surface's) sits just below it.
   const headerRef = useRef<HTMLDivElement>(null)
@@ -381,7 +408,7 @@ export function RepositoryDetailPage({
           : counted(unused.findings, 'unused finding')
         : undefined,
     'work-list': summary.workItems ? counted(Number(summary.workItems.value), 'work item') : undefined,
-    conversion: summary.conversion ? String(summary.conversion.value) : undefined,
+    conversion: summary.conversion && !summary.conversion.loading ? String(summary.conversion.value) : undefined,
     executions: summary.executions !== undefined ? counted(summary.executions, 'run') : undefined,
     scope: summary.scope && summary.scope.excluded > 0 ? `${counted(summary.scope.excluded, 'project')} excluded` : undefined,
   }
@@ -397,24 +424,35 @@ export function RepositoryDetailPage({
             <Tile label="Size" value={repo.size_bytes !== null ? formatBytes(repo.size_bytes) : dash} />
             <Tile label="Files" value={repo.file_count ?? dash} />
             <Tile label="Main language" value={topLanguage ? `${topLanguage.language} ${topLanguage.percentage}%` : dash} />
-            <Tile label="Projects" value={artifacts['solution-project-inventory'] ? num(structure.project_file_count) : dash} />
+            {stackLabelsOf(repo.tech_stacks).length > 0 && (
+              <Tile label="Tech stacks" value={stackLabelsOf(repo.tech_stacks).join(', ')} />
+            )}
             <Tile
-              label="Request entry points"
-              value={artifacts['entry-point-inventory'] ? num(inbound.requestEntryPointCount) : dash}
-              hint="Inbound: what can call this repository"
+              label="Projects"
+              value={react ? (summary.projects ?? dash) : artifacts['solution-project-inventory'] ? num(structure.project_file_count) : dash}
             />
-            <Tile
-              label="Linux incompatible"
-              value={artifacts['outbound-invocation-inventory'] ? num(verdicts.incompatible) : dash}
-              tone={num(verdicts.incompatible) > 0 ? 'red' : undefined}
-              hint="Outbound invocations whose Linux verdict is incompatible"
-            />
-            <Tile
-              label="Version drift"
-              value={dependencies ? num(dependencySummary.versionDriftCount) : dash}
-              tone={num(dependencySummary.versionDriftCount) > 0 ? 'amber' : undefined}
-              hint="Packages referenced at more than one version across projects (dependency-assessment): consolidate before upgrading"
-            />
+            {react && <Tile label="Packages to change" value={summary.dependenciesNeedingChange?.value ?? dash} tone={num(summary.dependenciesNeedingChange?.value) > 0 ? 'amber' : undefined} hint="npm packages whose assessment says upgrade, replace or deprecated" />}
+            {!react && (
+              <>
+                <Tile
+                  label="Request entry points"
+                  value={artifacts['entry-point-inventory'] ? num(inbound.requestEntryPointCount) : dash}
+                  hint="Inbound: what can call this repository"
+                />
+                <Tile
+                  label="Linux incompatible"
+                  value={artifacts['outbound-invocation-inventory'] ? num(verdicts.incompatible) : dash}
+                  tone={num(verdicts.incompatible) > 0 ? 'red' : undefined}
+                  hint="Outbound invocations whose Linux verdict is incompatible"
+                />
+                <Tile
+                  label="Version drift"
+                  value={dependencies ? num(dependencySummary.versionDriftCount) : dash}
+                  tone={num(dependencySummary.versionDriftCount) > 0 ? 'amber' : undefined}
+                  hint="Packages referenced at more than one version across projects (dependency-assessment): consolidate before upgrading"
+                />
+              </>
+            )}
             <Tile
               label="Item findings"
               value={occurrences ? num(work.found) - num(work.possible_only_found) : dash}
@@ -424,18 +462,23 @@ export function RepositoryDetailPage({
           </div>
         }
         onOpenTab={(next) => show(next, true)}
+        react={react}
       />
     ),
     surface: () => (
       <Panel
         summary={
-          artifacts['entry-point-inventory'] || artifacts['outbound-invocation-inventory']
-            ? `${num(inbound.requestEntryPointCount)} request entry points · ${num(outbound.invocationCount) - num(outbound.unusedCount)} outbound invocations${num(verdicts.incompatible) > 0 ? ` · ${num(verdicts.incompatible)} incompatible` : ''}`
-            : 'inbound and outbound'
+          // A React repository's calls are written by its stack's hook, not the step's artifact (which finds no .NET
+          // project there): the Outbound section counts them itself.
+          react
+            ? undefined
+            : artifacts['entry-point-inventory'] || artifacts['outbound-invocation-inventory']
+              ? `${num(inbound.requestEntryPointCount)} request entry points · ${num(outbound.invocationCount) - num(outbound.unusedCount)} outbound invocations${num(verdicts.incompatible) > 0 ? ` · ${num(verdicts.incompatible)} incompatible` : ''}`
+              : 'inbound and outbound'
         }
         bare
       >
-        <RepositorySurfaceSection repositoryId={repo.id} localPath={repo.local_path} refreshToken={localRefresh} />
+        <RepositorySurfaceSection repositoryId={repo.id} localPath={repo.local_path} refreshToken={localRefresh} outboundOnly={react} />
       </Panel>
     ),
     compatibility: () => (
@@ -452,14 +495,18 @@ export function RepositoryDetailPage({
     projects: () => (
       <Panel
         summary={
-          artifacts['solution-project-inventory']
-            ? `${num(structure.solution_count)} solution(s) · ${num(structure.project_file_count)} project(s)${fingerprint ? ` · ${num(fingerprintSummary.totalSignals)} signals` : ''}`
-            : undefined
+          react
+            ? summary.projects !== undefined
+              ? counted(summary.projects, 'project')
+              : undefined
+            : artifacts['solution-project-inventory']
+              ? `${num(structure.solution_count)} solution(s) · ${num(structure.project_file_count)} project(s)${fingerprint ? ` · ${num(fingerprintSummary.totalSignals)} signals` : ''}`
+              : undefined
         }
       >
         <div className="grid gap-6 xl:grid-cols-2">
           <div className="min-w-0">
-            <RepositoryStructureSection repositoryId={repo.id} refreshToken={localRefresh} />
+            <RepositoryStructureSection repositoryId={repo.id} refreshToken={localRefresh} react={react} />
           </div>
           <div className="min-w-0 space-y-2">
             <h3 className="text-sm font-semibold text-neutral-900">Fingerprint</h3>
@@ -478,18 +525,27 @@ export function RepositoryDetailPage({
     dependencies: () => (
       <Panel
         summary={
-          dependencies
+          react
+            ? summary.dependenciesNeedingChange
+              ? `${summary.dependenciesNeedingChange.value} packages to change ${summary.dependenciesNeedingChange.detail ?? ''}`.trim()
+              : undefined
+            : dependencies
             ? `${num(dependencySummary.packageCount)} package references · ${num(dependencyOutcomes.no_compatible_version)} no compatible version · ${num(dependencyOutcomes.upgrade_breaking)} breaking · ${num(dependencySummary.vulnerableCount)} vulnerable · ${num(dependencySummary.versionDriftCount)} version drift`
             : undefined
         }
       >
-        {dependencies ? (
+        {react ? null : dependencies ? (
           <div className="space-y-2">
             <Provenance artifact={dependencies} onNavigateToExecution={onNavigateToExecution} />
             <StoredDependenciesView artifactId={dependencies.artifactId} head={dependencies.data} localPath={repo.local_path} />
           </div>
         ) : (
           <p className="text-sm text-neutral-400">Dependency assessment (dependency-assessment) hasn't run for this repository yet.</p>
+        )}
+        {react && (
+          <div className="mt-4">
+            <StackPackagesView repositoryId={repo.id} stack={NPM_STACK} label={stackLabel(NPM_STACK)} refreshToken={localRefresh} />
+          </div>
         )}
       </Panel>
     ),
@@ -544,18 +600,18 @@ export function RepositoryDetailPage({
       </Panel>
     ),
     'dependency-graph': () => (
-      <Panel summary="projects, packages and assembly references, from the roots down">
+      <Panel summary={react ? 'projects and packages, from the roots down' : 'projects, packages and assembly references, from the roots down'}>
         <StructureSection repositoryId={repo.id} localPath={repo.local_path} refreshToken={localRefresh} assessmentId={dependencies?.artifactId ?? null} />
       </Panel>
     ),
     impact: () => (
       <Panel>
-        <RepositoryImpactSection repositoryId={repo.id} localPath={repo.local_path} refreshToken={localRefresh} />
+        <RepositoryImpactSection repositoryId={repo.id} localPath={repo.local_path} refreshToken={localRefresh} react={react} />
       </Panel>
     ),
     tests: () => (
       <Panel>
-        <RepositoryTestsSection repositoryId={repo.id} localPath={repo.local_path} refreshToken={localRefresh} />
+        <RepositoryTestsSection repositoryId={repo.id} localPath={repo.local_path} refreshToken={localRefresh} react={react} />
       </Panel>
     ),
     scope: () => (
@@ -723,7 +779,12 @@ export function RepositoryDetailPage({
             Read-only for you: {refusal}
           </p>
         )}
-        {!repo.deleted_at && <ToolchainNotice toolchain={toolchain} compact />}
+        {!repo.deleted_at && !react && <ToolchainNotice toolchain={toolchain} compact />}
+        {!repo.deleted_at && react && SHOW_REACT_BASELINE && <StackToolchainNotice repositoryId={repo.id} stack={NPM_STACK} />}
+        {!repo.deleted_at && react && SHOW_REACT_BASELINE && (
+          <StackBaselinePanel repositoryId={repo.id} stack={NPM_STACK} label={stackLabel(NPM_STACK)} artifactId={artifacts['baseline-verification']?.artifactId ?? null}
+            summary={(artifacts['baseline-verification']?.data as Record<string, unknown> | undefined) ?? null} onStarted={refreshLocal} />
+        )}
         <div>
         </div>
 
@@ -747,7 +808,7 @@ export function RepositoryDetailPage({
         </nav>
         {group !== 'overview' && (
           <nav aria-label="Tabs" className="-mx-1 flex gap-1 overflow-x-auto border-t border-neutral-100 py-1.5" role="tablist">
-            {tabsOf(group).map((t) => (
+            {tabsOf(group, hiddenTabs).map((t) => (
               <button
                 key={t.slug}
                 type="button"
@@ -836,7 +897,8 @@ export function RepositoryDetailPage({
 
   /** A group's tab to open: the last one shown in it, else its first. */
   function lastTabIn(key: GroupKey): TabSlug {
-    return lastInGroup.current[key] ?? tabsOf(key)[0].slug
+    const last = lastInGroup.current[key]
+    return last && !hiddenTabs.includes(last) ? last : tabsOf(key, hiddenTabs)[0].slug
   }
 }
 

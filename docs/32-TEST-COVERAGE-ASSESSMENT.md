@@ -445,6 +445,81 @@ fact is a line-level match recorded as evidence with file and line, and the UI s
 - **Not measured** shows as "not measured" with a numbered note, and the reasons are
   listed below the table, readable on a phone.
 
+## React (npm) repositories (test-coverage-assessment 1.2.0)
+
+`test-coverage-assessment` runs for a React repository (`phase0-repository-discovery` v22 dropped its
+`when: tech_stack eq dotnet`). Its registration launches the step's dispatcher (`steps/step-003-fingerprinting/dispatch.py
+--hook tests`): the .NET program runs first, as before, and finds no .NET project; then the npm pack's hook
+(`techstacks/npm/tests.py`) replaces `test_classes`, `test_mappings` and `source_file_coverage` with the repository's own,
+adds npm's facts to `ci_maturity`, and adds a `coverage_scans` row of its own, stamped after the .NET program's, which the
+API reads as the latest. A .NET repository's step is unchanged (a bypass, byte for byte). Phase 1 only, as for .NET: no test
+is executed and no LLM is asked. The Tests tab is the same, with React nouns: test files and tests where .NET has test
+classes and test methods.
+
+The code is read by the pack's analyzer (`techstacks/npm/analyzer/analyze.mjs` 1.2.0, the TypeScript compiler API, parse
+only), which gives each file's imports (`import`, `export … from`, `require`, `import()`), what it mocks (`jest.mock`,
+`vi.mock`), its suites and tests (`describe`, `it`, `test`, with `.only`, `.skip`, `.each` and Playwright's
+`test.describe`; a commented-out test is not one), its members with logic, and its http(s) URL literals.
+
+**B — test files and their type.**
+- **A test file** is named or placed as a test (`*.test.*`, `*.spec.*`, `*.cy.*`, `*.e2e.*`, or under `__tests__/`,
+  `e2e/`, `cypress/`, `playwright/`, `test/`, `tests/`, `spec/`) and declares at least one test. It is the row where .NET
+  has a test class: named by its first top-level `describe`, else its file name, with its tests as the test count. A file
+  placed as a test with no test in it (`styleMock.js`), and `setupTests.*`, `jest.setup.*` and `test-utils.*`, are helpers:
+  neither tests nor source files.
+- **A test project** is the npm project (its `package.json`) holding test files; its reason names the runners in its
+  dependencies.
+- **Evidence**, as {kind, value, indicates, strength} (kinds `file_name`, `test_library`, `test_runner`,
+  `infrastructure`, `service_url`, `mocking`):
+  - *strong functional*: an `e2e/`, `cypress/` or `playwright/` path, a `.cy.` or `.e2e.` name, or an import of Cypress,
+    Playwright, Puppeteer, WebdriverIO, Selenium, TestCafe or Nightwatch;
+  - *strong* integration or unit: the path or name says so;
+  - *indicative integration*: supertest or Testcontainers, or a URL to a host that is not loopback or an example domain;
+  - *supporting unit*: a component renderer (React Testing Library, Enzyme, react-test-renderer), a mocking library or a
+    mocked module, and a unit runner (Jest, Vitest, Mocha, Jasmine, AVA, Karma, react-scripts) in package.json.
+- **Unclassified** when two strong kinds disagree, a declared unit file uses infrastructure, or there is no evidence at all.
+  A Jest file with nothing else is unit on the runner's evidence: the runner is what decides how it runs.
+
+**C — mapping.** A test file that imports a source file of its own project tests it, at 0.90: a relative specifier
+resolved with the usual extensions and `index` files, or one under the project's jsconfig or tsconfig `baseUrl`. A module
+the file mocks is not tested by it. A matching name (`todos.test.js`, `todos.js`) adds 0.05; a name alone maps at 0.30, and
+only when one file of the project has that name. The method is stored as `type_reference` (`+naming`), with the import as
+evidence: the module is what a JavaScript test references, and the column's values are kept. Every test of the file is a
+test method of the mapping. Import aliases other than `baseUrl` (webpack aliases, `moduleNameMapper`, tsconfig `paths`)
+are not resolved: such a file is missed, not guessed.
+
+**D — buckets.** A source file is a JS or TS file of the project that is not a test, a helper or a story: under `src/` when
+the project has one, otherwise every file but config files (`*.config.*`, dotfiles, webpack, Babel and the like) and the
+`scripts/`, `config/`, `mock/`, `mocks/`, `tools/`, `public/` and `.storybook/` folders. Its members with logic are its
+top-level functions and functions handed to a wrapper (`React.memo(…)`, `connect(…)(…)`), its classes' methods,
+constructors, accessors and arrow-function properties, and its exported objects' functions, each with a body that is not
+empty. None makes it `no_testable_logic` (constants, styles, re-exports); otherwise it is `has_tests` or `missing_tests`.
+
+**E — existing reports.** `lcov.info` (lines from `DA`, branches from `BRDA`) and Istanbul's `coverage-final.json` (a line
+is covered when a statement starting on it ran), as Jest, Vitest and nyc write them, found anywhere in the project but
+node_modules and build output; `coverage-final.json` is skipped where an `lcov.info` sits beside it. Report paths are
+matched as for .NET, first against the report's own project folder. Attribution, reasons and the not-measured rules are
+.NET's: unit when every test file of the project is unit, never 0% for unknown. Cobertura from a JavaScript tool is not
+read yet.
+
+**H — CI maturity.** The .NET scanner's pipelines and facts are kept; the hook adds, on the same files, `npm test`,
+`yarn test`, `pnpm test`, `npx jest|vitest|mocha|cypress|playwright`, a bare `jest`, `vitest` or `mocha` command,
+`cypress run` and `playwright test` (runs tests), `--coverage`, nyc and c8 (collects coverage), and coverage threshold
+flags (gate). A line running an npm script is read through the script's own command, so `npm run test:coverage` with
+`"test:coverage": "jest --coverage"` both runs tests and collects coverage. A `coverageThreshold` in package.json's jest
+block, or thresholds in a Jest or Vitest config, is a gate only where a pipeline collects coverage. Comment lines are
+skipped: `# TODO: add npm test` is not a test step.
+
+**I — cache.** None: the analysis is a parse and reruns at every scan. The row says so (`cache_note`), with
+`cache_state` `computed`, or `no_commit` without git history.
+
+**Artifact.** Unchanged: the step's artifact is the .NET program's (empty for a React repository), and the Tests tab reads
+the tables and the scan's `result`, which carries the same `summary`, `testProjects`, `projects` and `coverageReports`
+as .NET's, plus `scannerVersion` (`npm-1.0.0`) and `techStack`.
+
+**Engines (rule 20).** Nothing the conversion is told changes: a React conversion's model carries no test mappings
+(`app/engine/inputs/stack.py`), for either engine. `impact-analysis`, which reads the test mappings, stays .NET only.
+
 ## Large repositories (release 5: test-coverage-assessment 1.1.0)
 
 Each project's own files only; each file within `file_seconds`, over which it is analysed as empty and recorded `NOT_CHECKED`; the working-tree check (`git status`) reads both pipes and ends within 30 s. Artifact unchanged. Every step reports progress, writes a timing profile, keeps to its time and stall limits and ends its whole process tree when stopped: `11-STEP-CONTRACT.md`, "Time limits, progress and stopping". The registration's fixed `timeout_seconds` is gone.

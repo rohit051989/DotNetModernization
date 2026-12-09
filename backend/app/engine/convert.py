@@ -56,6 +56,10 @@ INPUTS_COMMIT = "Add generated conversion inputs for GitHub Copilot and Claude C
 DEFAULT_GOAL = "Upgrade this solution to .NET 10 and make the application ready to run on OpenShift."
 TEMPLATES = Path(__file__).resolve().parent / "templates"
 RUNBOOK_TEMPLATE = TEMPLATES / "conversion-runbook.md"            # the header both sections share
+# A React / npm conversion's (a record with `techStack`): the same three files, with npm's commands and VS Code.
+RUNBOOK_TEMPLATE_NPM = TEMPLATES / "conversion-runbook-npm.md"
+RUNBOOK_SECTIONS_NPM = {engines.COPILOT: TEMPLATES / "conversion-runbook-npm-copilot.md",
+                        engines.CLAUDE: TEMPLATES / "conversion-runbook-npm-claude.md"}
 RUNBOOK_SECTIONS = {engines.COPILOT: TEMPLATES / "conversion-runbook-copilot.md",
                     engines.CLAUDE: TEMPLATES / "conversion-runbook-claude.md"}
 RECORD = "conversion.json"
@@ -154,6 +158,9 @@ def opening_for(record: dict, engine: str | None = None) -> str:
     """The first message of a conversion for `engine` (else the one a record from before both engines was prepared
     for). The same goal and done checks for both; each engine's own mechanics."""
     engine = engine or engines.of_record(record)
+    if record.get("techStack"):
+        from app.engine import convert_stack
+        return convert_stack.opening(record, engine)
     own = (record.get("engines") or {}).get(engine) or {}
     instructions = own.get("instructions") or (record.get("instructions") if engine == engines.of_record(record) else None)
     return opening_message(record["goal"], record.get("solution"), engine, instructions)
@@ -226,6 +233,9 @@ def verify_refusal(rec: dict) -> str | None:
     """Why this conversion cannot be verified now, or None: its worktree has uncommitted changes, or its branch has
     nothing beyond its inputs."""
     worktree = Path(rec["worktree"])
+    if rec.get("techStack"):
+        return ("the verifier builds and tests .NET solutions only: a React / npm conversion is reviewed from its branch's "
+                "commits for now")
     if not worktree.exists():
         return f"the worktree {worktree} does not exist"
     changed = uncommitted(rec)
@@ -482,11 +492,12 @@ def check_advisories(db, files: dict[str, str] | None = None, now: datetime.date
     from sqlalchemy import text
 
     from app.engine.inputs import render
+    from app.techstacks.filters import dotnet_sql
 
     now = now or datetime.datetime.now(datetime.timezone.utc)
     checked, problems, stale = [], [], []
     for t in (targets or []) + render.package_targets(files or {}):
-        rows = db.execute(text("SELECT metadata, fetched_at FROM package_lookup_cache WHERE package_id = :p"),
+        rows = db.execute(text(f"SELECT metadata, fetched_at FROM package_lookup_cache WHERE package_id = :p AND {dotnet_sql()}"),
                           {"p": t["package"].lower()}).all()
         answers = [(m.get(t["asked"]) or {}, fetched) for m, fetched in rows if (m or {}).get(t["asked"])]
         entry = {**{k: t[k] for k in ("project", "package", "asked")},
@@ -552,6 +563,11 @@ def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, g
     repository = _repository(db, engagement_id, slug)
     if refused := last_scan.refusal(db, repository.id):
         raise ResultsMixed(refused)
+    # A repository whose projects are all of another tech stack (React / npm) is prepared by convert_stack; one with .NET
+    # projects, or none, takes the .NET preparation below, unchanged.
+    from app.engine import convert_stack
+    if (stack_id := convert_stack.stack_of(db, repository)) is not None:
+        return convert_stack.prepare(db, engagement_id, slug, stack_id, baseline=baseline, goal=goal, when_run=when_run)
     engagement = db.get(models.Engagement, engagement_id)
     root = Path(repository.local_path)
     latest = (records(engagement_id, slug) or [None])[-1]
@@ -902,7 +918,12 @@ def runbook_scope(record: dict) -> str:
 
 
 def _runbook_values(record: dict) -> dict:
+    extra = {}
+    if record.get("techStack"):
+        from app.engine import convert_stack
+        extra = convert_stack.runbook_values(record)
     return dict(
+        **extra,
         repository=record["repository"], branch=record["branch"], worktree=record["worktree"],
         solution=record.get("solution") or "<solution>.sln", solution_path=solution_path(record),
         base=record["baseline"][:8], head=(record.get("head") or "")[:8],
@@ -939,7 +960,10 @@ def runbook_section(record: dict, engine: str) -> str:
                        "instructions say they win for this conversion. |\n") if own else "",
         work_items=("The work items, in order: " + ", ".join(f"`{n}`" for n in names) + ".") if names else "",
         design_questions=runbook_design(record))
-    text = string.Template(RUNBOOK_SECTIONS[engine].read_text(encoding="utf-8")).substitute(values)
+    sections = RUNBOOK_SECTIONS_NPM if record.get("techStack") else RUNBOOK_SECTIONS
+    text = string.Template(sections[engine].read_text(encoding="utf-8")).substitute(values)
+    if record.get("techStack"):
+        return text  # a React / npm conversion has no stages before it (app.engine.convert_stack)
     # Its first step marks the conversion stage as started (app.engine.stages), after the section's heading.
     from app.engine import stages
 
@@ -957,7 +981,8 @@ def runbook_header(record: dict) -> str:
         + (f"{config.label} (optional), " if config.enabled else "")
         + "then the conversion. The Conversion tab shows each stage's status and only the current stage's section; "
         "press **Skip** there, with a reason, to leave an optional stage out.")
-    return string.Template(RUNBOOK_TEMPLATE.read_text(encoding="utf-8")).substitute(values)
+    template = RUNBOOK_TEMPLATE_NPM if record.get("techStack") else RUNBOOK_TEMPLATE
+    return string.Template(template.read_text(encoding="utf-8")).substitute(values)
 
 
 def stage_sections(record: dict) -> dict:
@@ -988,6 +1013,10 @@ def render_runbook(record: dict) -> str:
     """RUNBOOK.md: the shared header; the stages before the conversion (the review, for each engine, and the external
     preparation when enabled); then a complete section for each engine, GitHub Copilot's and Claude Code's, and the
     external tool's under its display name when enabled."""
+    if record.get("techStack"):
+        # A React / npm conversion has no stage before it (app.engine.convert_stack): the header, a section for each engine.
+        return (runbook_header(record) + "".join("\n" + runbook_section(record, e) for e in engines.ENGINES)
+                + runbook_footer(record))
     sections = stage_sections(record)
     before = "".join("\n" + text for text in sections["review"].values())
     if sections["external"]:

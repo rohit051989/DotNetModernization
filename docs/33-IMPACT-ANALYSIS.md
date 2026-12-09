@@ -549,6 +549,61 @@ work-item conflict; recurring across the estate it is one catalog rule conflict.
 
 **Not built.** The LLM residue (Part H).
 
+## React (npm) repositories (impact-analysis 2.5.0)
+
+`impact-analysis` runs for a React repository (`phase0-repository-discovery` v23 dropped its `when: tech_stack eq dotnet`).
+Its registration launches the step's dispatcher (`steps/step-003-fingerprinting/dispatch.py --hook impact --original-needs
+entry-point-inventory`). The .NET program needs the .NET `entry-point-inventory`, which a repository with no .NET code does not
+have (the input is optional since 2.5.0), so the dispatcher runs it only where that input exists, and otherwise the npm pack's
+hook alone does the step (`techstacks/npm/impact.py`). With neither, the step fails, as a missing required input fails. A .NET
+repository's step is unchanged: with nothing enabled, a bypass byte for byte. The hook writes the same tables as the .NET
+program (`work_item_impacts`, `impact_summaries`, `file_impact_rollup`), so the Impact tab, its API, staleness and the estate
+step are shared. It replaces only the npm projects' rows, and recomputes the repository's rollup over every row.
+
+**Work items and seeds.** A work item is a found item on an npm project (the `package.json`), from `item-detection`'s
+occurrences. Its seeds are each occurrence's file and every evidence `source_path` that is not repository-level; an item with
+no file of its own is seeded with the project's `package.json`, so every work item has at least its evidence. Items the
+engagement decided are not applicable get none.
+
+**Resolutions (Part C).** As for .NET: the default always, the chosen one when decided (a decision for no stack or for npm), the
+effective one marked. A resolution is offered when it has an active npm variant (`resolution_tech_stack_variants`).
+
+**Rules (Part D).** Catalog data, as for .NET: the npm variant's `impact_rules`, else the resolution's own, else the default
+rule. Authored in `catalog/items/react-*.yaml` under `tech_stacks.npm.variants.<resolution>.impact_rules`, validated by the same
+`app/items/impact_rules.py`. React's primitives (Part E):
+
+| Primitive | Returns |
+|---|---|
+| `select: self` | The seed's files |
+| `importing_files` | Files that import the given files: `import`, `export … from`, `require`, `import()` with a literal path; a relative path or one under the project's `baseUrl` |
+| `package_importers` | Files that import the named package or packages (`package:`; `{value}` stands for what the occurrences found, such as `node-sass`) |
+| `package_manifest` | The project's `package.json` |
+| `lock_file` | The project's `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` or `pnpm-lock.yaml` |
+| `project_files` | Files of the project matching `pattern`, relative to the project folder (`*` crosses folders): `public/index.html`, `.env*` |
+| `referencing_tests` | Test files `test-coverage-assessment` mapped to the given files |
+
+`create` rules propose a file once per `for_each` file, or once per project when the path has no `{file.dir}` or `{file.stem}`
+(`{project.dir}/vite.config.js`); a proposed file that exists is an update. A .NET primitive (`convention_files`,
+`config_elements`, `version_declaration`, …) reaches nothing here and is recorded as a known limit; `client_call_sites` is left
+to `dependency-and-context-map`, whose integration edges React does not have, so a React repository has no client rows.
+
+**Certainty and limits (Part F).** Confirmed: a file reached through a resolved import, an exact package name, a file that
+exists, or a test mapped at 0.8 or more. Possible: a test mapped on its name alone. A file in the result containing `import(x)`
+or `require(x)` with a path computed at run time adds a known limit naming it (the analyzer's `computed_loads`, 1.3.0); what it
+loads is not traced. Traversal paths are seed-last, joined by ` ← `: `src/index.js ← imports src/App.js ← imports
+src/Counter.js`.
+
+**No artifact.** The hook writes the tables only; the `impact-analysis` artifact (2.1.0) is the .NET program's, so a React-only
+repository has none, and the artifact schema is unchanged (CLAUDE.md rule 21 does not apply). The two rollups (the pack's and
+`app/impact/rollup.py`) are one rule written twice and held equal by `backend/tests/test_techstack_impact.py`.
+
+**Conversion inputs (CLAUDE.md rule 20).** The conversion's inputs read the effective impact rows without regard to the stack, so a
+rescanned React repository's work items now carry a "Files this changes" table. Applied for Copilot and for Claude Code: both
+engines render it from the one content model (`render.py`, `claude.py`), with no engine-specific text. The reviewer's guide
+(`REVIEWING-A-PREPARATION.md`) says so.
+
+**Not built.** Reachability through a component tree beyond the rules' chains, JSX usage of a component by name, CSS and asset
+imports, and a React rule set in the catalog (to be authored there; until then the default rule applies).
 ## Large repositories (release 5: impact-analysis 2.3.1)
 
 Progress per file indexed and per work item. Artifact unchanged. Every step reports progress, writes a timing profile, keeps to its time and stall limits and ends its whole process tree when stopped: `11-STEP-CONTRACT.md`, "Time limits, progress and stopping". The registration's fixed `timeout_seconds` is gone.

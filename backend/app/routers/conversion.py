@@ -260,6 +260,7 @@ def get_conversion_evidence(plan_id: uuid.UUID, path: str = Query(..., min_lengt
 
 _DISCOVERY_JOB = "phase0-repository-discovery"
 _VERIFICATION_JOB = "conversion-verification"
+_BASELINE_JOB = "baseline-verification"
 
 
 class PrepareWarningsOut(BaseModel):
@@ -773,3 +774,33 @@ def verify_conversion(repository_id: uuid.UUID, number: int, payload: VerifyIn, 
     return LaunchedOut(job_execution_id=_launch(db, background_tasks, _VERIFICATION_JOB, {
         "engagement_id": repo.engagement_id, "repository_id": str(repo.id), "conversion": str(number),
         "assistant": payload.assistant, "run_token": str(uuid.uuid4())}))
+
+
+class BaselineRunIn(BaseModel):
+    tech_stack: str = "npm"
+    install_scripts: bool = False
+
+
+@router.post(
+    "/repositories/{repository_id}/baseline-verification",
+    response_model=LaunchedOut,
+    status_code=202,
+    summary="Build a repository's projects of one tech stack and run their tests, as a workflow job",
+    operation_id="start_baseline_verification",
+    responses={404: {"model": ErrorResponse, "description": "Repository not found."},
+               422: {"model": ErrorResponse, "description": "The tech stack is not one that is switched on and builds."}},
+)
+def start_baseline_verification(repository_id: uuid.UUID, payload: BaselineRunIn, background_tasks: BackgroundTasks,
+                                db: Session = Depends(get_db)):
+    """Runs the repository's own npm ci, build and test in each project's folder (lifecycle step baseline-verification), on
+    the machine it is registered on. Install scripts are skipped unless `install_scripts` is true."""
+    from app.techstacks import registry as stack_registry
+
+    repo = _repository(db, repository_id)
+    stack = stack_registry.pack(payload.tech_stack, needs="build.py")
+    if stack is None:
+        raise error(422, f"'{payload.tech_stack}' is not a tech stack that is switched on and has a build.",
+                    field="tech_stack", code="NO_STACK_BUILD")
+    return LaunchedOut(job_execution_id=_launch(db, background_tasks, _BASELINE_JOB, {
+        "engagement_id": repo.engagement_id, "repository_id": str(repo.id), "tech_stack": stack.id,
+        "install_scripts": "true" if payload.install_scripts else "false", "run_token": str(uuid.uuid4())}))

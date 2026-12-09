@@ -20,6 +20,9 @@ interface RepositorySurfaceSectionProps {
    * (the single-operator model; CLAUDE.md "Operating model"). */
   localPath: string
   refreshToken: number
+  /** A React repository has no inbound entry points and no backend reach: only what its code calls, without Linux
+   * verdicts, since those calls run in the user's browser. */
+  outboundOnly?: boolean
 }
 
 const KIND_LABEL: Record<EntryPointKind, string> = {
@@ -540,23 +543,28 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: 'am
  * (the outbound-invocation inventory), side by side where the page is wide enough, then SOAP compatibility and the
  * backend calls each inbound operation reaches, then the hardcoded paths the code uses. A bar at the top links to each section and expands or collapses
  * them all. */
-export function RepositorySurfaceSection({ repositoryId, localPath, refreshToken }: RepositorySurfaceSectionProps) {
+export function RepositorySurfaceSection({ repositoryId, localPath, refreshToken, outboundOnly = false }: RepositorySurfaceSectionProps) {
+  const sections = outboundOnly ? SURFACE_SECTIONS.filter((s) => s === 'outbound') : SURFACE_SECTIONS
   return (
     <SectionGroup
       label="Surface sections"
       // Just below the repository page's sticky header (its height, --repo-header).
       barClassName="top-[var(--repo-header,0px)]"
-      order={SURFACE_SECTIONS.map((s) => surfaceSectionId(repositoryId, s))}
+      order={sections.map((s) => surfaceSectionId(repositoryId, s))}
     >
       <div className="space-y-4 p-4">
-        <RepositoryInboundPanel repositoryId={repositoryId} localPath={localPath} refreshToken={refreshToken} />
-        <RepositoryOutboundPanel repositoryId={repositoryId} localPath={localPath} refreshToken={refreshToken} />
-        <div className="min-w-0">
-          <RepositoryBackendReachPanel repositoryId={repositoryId} localPath={localPath} refreshToken={refreshToken} />
-        </div>
-        <div className="min-w-0">
-          <HardcodedPathsSection repositoryId={repositoryId} refreshToken={refreshToken} />
-        </div>
+        {!outboundOnly && <RepositoryInboundPanel repositoryId={repositoryId} localPath={localPath} refreshToken={refreshToken} />}
+        <RepositoryOutboundPanel repositoryId={repositoryId} localPath={localPath} refreshToken={refreshToken} showLinux={!outboundOnly} />
+        {!outboundOnly && (
+          <div className="min-w-0">
+            <RepositoryBackendReachPanel repositoryId={repositoryId} localPath={localPath} refreshToken={refreshToken} />
+          </div>
+        )}
+        {!outboundOnly && (
+          <div className="min-w-0">
+            <HardcodedPathsSection repositoryId={repositoryId} refreshToken={refreshToken} />
+          </div>
+        )}
       </div>
     </SectionGroup>
   )

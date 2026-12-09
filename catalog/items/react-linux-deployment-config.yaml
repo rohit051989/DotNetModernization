@@ -1,0 +1,89 @@
+category: hosting
+deleted: false
+description: A React application in a repository that moves from Windows to Linux hosting needs deployment configuration for the target, meaning a Dockerfile that serves the build with nginx and an nginx configuration. Where a Dockerfile already exists it is made nginx-compatible; where there is none it is created. Raised only for a Windows to Linux repository, and not where an IIS web.config already raises the IIS hosting item.
+detection:
+  match:
+    all:
+    - id: linux-deployment
+      signal:
+        name: REACT_LINUX_DEPLOYMENT
+    any: []
+    atLeast: []
+    metadata: []
+    none:
+    - id: spa-on-iis
+      signal:
+        name: REACT_SPA_IIS_HOSTING
+engine_guidance: This React application is moving from Windows to Linux hosting. Make sure it can be deployed there as a container serving the static build with nginx. If the project or the repository has a Dockerfile, change it to build the app and serve the output with an unprivileged nginx image, and do not add a second one. If there is none, add one. Add or update the nginx configuration with a try_files fallback to index.html, a health path and cache headers for hashed assets.
+excluded_roles: []
+id: react-linux-deployment-config
+name: React app needs Linux deployment configuration
+owner_team: null
+resolutions:
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: Add or adapt a Dockerfile and nginx configuration so the build is served by an unprivileged nginx container.
+  effort: low
+  engine_guidance: 'Check the project folder, then the repository root, for a Dockerfile. If one exists, keep its conventions (base image registry, tags, build arguments) and change it to a multi-stage build: a Node image runs the project''s build script, and an unprivileged nginx image (non-root user, a port above 1024) serves the build output. Never add a second Dockerfile for a project that has one. If none exists, add one beside package.json with the same shape. Add or update nginx.conf with a try_files fallback to index.html for client-side routes, a health path, and long cache headers for hashed assets. Use the build output folder the project''s build script writes (build for Create React App, dist for Vite).'
+  id: nginx-container
+  is_default: true
+  linux_compatible: true
+  name: Dockerfile and nginx configuration
+  notes: null
+  phase: 5
+  status: active
+  target_description: nginx container on Linux
+scope: application
+status: active
+tech_stacks:
+  npm:
+    deleted: false
+    detection:
+      match:
+        all:
+        - id: linux-deployment
+          signal:
+            name: REACT_LINUX_DEPLOYMENT
+        any: []
+        atLeast: []
+        metadata: []
+        none:
+        - id: spa-on-iis
+          signal:
+            name: REACT_SPA_IIS_HOSTING
+    engine_guidance: This React application is moving from Windows to Linux hosting. Make sure it can be deployed there as a container serving the static build with nginx. If the project or the repository has a Dockerfile, change it to build the app and serve the output with an unprivileged nginx image, and do not add a second one. If there is none, add one. Add or update the nginx configuration with a try_files fallback to index.html, a health path and cache headers for hashed assets.
+    signal_support:
+      REACT_LINUX_DEPLOYMENT:
+        extractor_name: NpmProjectExtractor
+        introduced_in_version: 1.1.0
+      REACT_SPA_IIS_HOSTING:
+        extractor_name: NpmProjectExtractor
+        introduced_in_version: 1.0.0
+    status: active
+    variants:
+      nginx-container:
+        container_ready: true
+        deleted: false
+        engine_guidance: 'Check the project folder, then the repository root, for a Dockerfile. If one exists, keep its conventions (base image registry, tags, build arguments) and change it to a multi-stage build: a Node image runs the project''s build script, and an unprivileged nginx image (non-root user, a port above 1024) serves the build output. Never add a second Dockerfile for a project that has one. If none exists, add one beside package.json with the same shape. Add or update nginx.conf with a try_files fallback to index.html for client-side routes, a health path, and long cache headers for hashed assets. Use the build output folder the project''s build script writes (build for Create React App, dist for Vite).'
+        impact_rules:
+        - action: review
+          from: seed
+          id: project
+          reason: The project that is given Linux deployment configuration
+          select: self
+        - action: create
+          create: Dockerfile that builds the app and serves the build output from an unprivileged nginx image
+          for_each: project
+          id: dockerfile
+          proposed_path: '{project.dir}/Dockerfile'
+        - action: create
+          create: nginx configuration with a try_files fallback to index.html, a health path and cache headers
+          for_each: project
+          id: nginx-config
+          proposed_path: '{project.dir}/nginx.conf'
+        is_default: true
+        linux_compatible: true
+        status: active
+        target_description: nginx container on Linux

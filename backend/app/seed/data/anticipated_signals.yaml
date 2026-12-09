@@ -26,4 +26,106 @@
 # and were removed. Add an entry the next time a signal is declared ahead of
 # its code.
 
-signals: []
+signals:
+  # The npm tech stack's signals (docs/DATA-MODEL-MULTI-TECH-STACK.html, section 5): registered ahead of the step that
+  # extracts them, claimed by ReactCodeExtractor and NpmProjectExtractor in extractors.yaml. Both extractors are
+  # implemented now (the fingerprinting step's dispatcher runs them when the npm stack is switched on), and every React
+  # item has an npm binding in catalog/items, which is what keeps these signals from running on a .NET project
+  # (tests/test_react_signals.py enforces it: no item that needs only npm signals is ready without a binding).
+  # signal_introduced_in_version is the first version of the npm tech stack's own registry stream.
+  - name: REACT_CLASS_COMPONENT
+    category: SOURCE_CONSTRUCT
+    type: BASE_CLASS
+    description: "A class that extends React.Component or React.PureComponent (imported from react)."
+    extractor: ReactCodeExtractor
+    evidence_kind: FILE
+    value_semantics: "the class name, or (anonymous); one row per class, with its line range."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_LEGACY_LIFECYCLE
+    category: SOURCE_CONSTRUCT
+    type: API_INVOCATION
+    description: "A legacy lifecycle method declared in a React class component: componentWillMount, componentWillReceiveProps or componentWillUpdate, or the UNSAFE_ form of one."
+    extractor: ReactCodeExtractor
+    evidence_kind: FILE
+    value_semantics: "the method name; one row per method declared, with its line range."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_ENZYME_IMPORT
+    category: SOURCE_CONSTRUCT
+    type: NAMESPACE
+    description: "An import of, or require of, the enzyme module (Enzyme has no adapter for React 18 or later)."
+    extractor: ReactCodeExtractor
+    evidence_kind: FILE
+    value_semantics: "the module name (enzyme); one row per import or require."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_REDUX_CREATE_STORE
+    category: SOURCE_CONSTRUCT
+    type: API_INVOCATION
+    description: "A call to createStore imported from redux, which Redux deprecates in favour of Redux Toolkit."
+    extractor: ReactCodeExtractor
+    evidence_kind: FILE
+    value_semantics: "createStore; one row per call."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_CRA_SCRIPTS
+    category: PACKAGE_DEPENDENCY
+    type: PACKAGE
+    description: "A package.json that depends on react-scripts (Create React App), which is deprecated and no longer maintained."
+    extractor: NpmProjectExtractor
+    evidence_kind: FILE
+    value_semantics: "the react-scripts version as declared."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_VERSION
+    category: FRAMEWORK_REFERENCE
+    type: PACKAGE
+    description: "The version of react a package.json declares as a runtime dependency."
+    extractor: NpmProjectExtractor
+    evidence_kind: FILE
+    value_semantics: "the react version as declared (for example 17.0.2 or ^16.14.0)."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_JAVASCRIPT_PROJECT
+    category: PROJECT_METADATA
+    type: FILE_PRESENCE
+    description: "A React project written in JavaScript: no typescript package and no tsconfig.json."
+    extractor: NpmProjectExtractor
+    evidence_kind: FILE
+    value_semantics: "javascript; one row per project."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_NPM_PACKAGE_DEPRECATED
+    category: PACKAGE_DEPENDENCY
+    type: PACKAGE
+    description: "A declared npm package the registry marks deprecated or that is known to be unmaintained (for example node-sass, enzyme, react-scripts)."
+    extractor: NpmProjectExtractor
+    evidence_kind: FILE
+    value_semantics: "the package name; one row per package per package.json."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_PACKAGE_MANAGER
+    category: PROJECT_METADATA
+    type: FILE_PRESENCE
+    description: "The package manager of an npm project: the lock file that governs it (package-lock.json or npm-shrinkwrap.json is npm, pnpm-lock.yaml is pnpm, yarn.lock is yarn), in the project folder or the nearest folder above it."
+    extractor: NpmProjectExtractor
+    evidence_kind: FILE
+    value_semantics: "npm, pnpm or yarn; source_path is the lock file; one row per project."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_NODE_ENGINE
+    category: PROJECT_METADATA
+    type: LITERAL
+    description: "The Node version an npm project asks for: engines.node in its package.json, else the first line of a .nvmrc or .node-version file."
+    extractor: NpmProjectExtractor
+    evidence_kind: FILE
+    value_semantics: "the version or range as written (for example >=16 or 18.17.0); source_path is the file that says so; one row per project."
+    signal_introduced_in_version: 1.0.0
+  - name: REACT_LINUX_DEPLOYMENT
+    category: HOSTING_INDICATOR
+    type: FILE_PRESENCE
+    description: "A React project in a repository that moves from Windows to Linux hosting, and whether it already has a Dockerfile (its own, or the repository's) that must be made to serve the build with nginx."
+    extractor: NpmProjectExtractor
+    evidence_kind: FILE
+    value_semantics: "dockerfile-present or dockerfile-missing; source_path is the Dockerfile, or the package.json when there is none; one row per project; emitted only for a Windows to Linux repository."
+    signal_introduced_in_version: 1.1.0
+  - name: REACT_SPA_IIS_HOSTING
+    category: HOSTING_INDICATOR
+    type: CONFIG_ELEMENT
+    description: "A React single-page application hosted by IIS: a web.config with URL rewrite rules next to the build, or an ASP.NET host that serves it (UseSpa, static files)."
+    extractor: NpmProjectExtractor
+    evidence_kind: FILE
+    value_semantics: "the hosting form (iis-web-config or aspnet-spa); one row per project."
+    signal_introduced_in_version: 1.0.0

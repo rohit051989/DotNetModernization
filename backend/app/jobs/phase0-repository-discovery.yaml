@@ -36,6 +36,22 @@ parameters:
     default: false
     description: "Start the next conversion even when the latest has been run. Off on a rescan, which refreshes only a conversion not run yet."
 
+# v19: one tech stack per repository (for now). solution-discovery sets the job context's `tech_stack` ("dotnet", or the one
+# other stack the repository is of). The steps that exist for .NET only carry `when: tech_stack eq dotnet`, so a React
+# repository does not run them: entry-point-inventory, test-coverage-assessment and impact-analysis. The steps with a tech-stack hook behind them (solution-discovery, application-fingerprinting,
+# dependency-assessment, dependency-hierarchy, item-detection) run for every repository, as REACT-SUPPORT-IMPACT.html says;
+# .NET repositories run every step as before.
+# v20: dependency-hierarchy has a hook for the npm stack (steps/step-003-fingerprinting/dispatch.py --hook hierarchy), so it
+# no longer carries the condition: a React repository's graph comes from package.json and the lock file.
+# v21: outbound-invocation-inventory has a hook for the npm stack (--hook outbound) and no longer carries the condition:
+# a React repository's outbound calls (fetch and axios) come from its code. It has no inbound entry points to list.
+# v22: test-coverage-assessment has a hook for the npm stack (--hook tests) and no longer carries the condition: a React
+# repository's test files, which source files they test, coverage from an existing report and CI maturity come from its
+# code, package.json and pipelines.
+# v23: impact-analysis has a hook for the npm stack (--hook impact) and no longer carries the condition: a React
+# repository's work items get the files their conversion touches, from the catalog's React rules. entry-point-inventory,
+# which only a .NET repository produces, became an optional input of the step (2.5.0); without it the dispatcher does not
+# run the .NET program. entry-point-inventory is the one step left that carries the condition.
 stub_policy: continue
 
 flow:
@@ -52,6 +68,9 @@ flow:
   # v7: entry-point-inventory is implemented and consumes both upstream
   # artifacts, so both are wired here.
   - step: entry-point-inventory
+    when:
+      context: tech_stack
+      eq: dotnet
     inputs:
       solution-project-inventory: "${artifacts.solution-project-inventory}"
       application-fingerprint: "${artifacts.application-fingerprint}"

@@ -1,0 +1,10 @@
+{
+  "name": "modernization-platform-npm-analyzer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Parse-only React code analyzer of the npm tech stack pack (approved dependency: the TypeScript compiler API).",
+  "type": "module",
+  "dependencies": {
+    "typescript": "~6.0.2"
+  }
+}

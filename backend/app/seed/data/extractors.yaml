@@ -315,3 +315,27 @@ extractors:
       - UNC_PATH_LITERAL
       - UNQUALIFIED_HOSTNAME_URL
       - WINDOWS_PATH_LITERAL
+  - name: ReactCodeExtractor
+    status: implemented
+    owner_team: platform
+    tech_stack_id: npm
+    description: "React code constructs found by parsing JavaScript and TypeScript with the TypeScript compiler API (techstacks/npm/analyzer): class components, legacy lifecycle methods, Enzyme imports and Redux createStore. Runs in the fingerprinting step's dispatcher (steps/step-003-fingerprinting/dispatch.py) when the npm tech stack is switched on."
+    emits:
+      - REACT_CLASS_COMPONENT
+      - REACT_ENZYME_IMPORT
+      - REACT_LEGACY_LIFECYCLE
+      - REACT_REDUX_CREATE_STORE
+  - name: NpmProjectExtractor
+    status: implemented
+    owner_team: platform
+    tech_stack_id: npm
+    description: "Facts about a React project read from package.json, the lock file and web.config: the build tool, the React version, JavaScript or TypeScript, deprecated packages, IIS hosting of the SPA, the package manager and the Node version. Runs in the fingerprinting step's dispatcher (steps/step-003-fingerprinting/dispatch.py) when the npm tech stack is switched on."
+    emits:
+      - REACT_CRA_SCRIPTS
+      - REACT_JAVASCRIPT_PROJECT
+      - REACT_LINUX_DEPLOYMENT
+      - REACT_NODE_ENGINE
+      - REACT_NPM_PACKAGE_DEPRECATED
+      - REACT_PACKAGE_MANAGER
+      - REACT_SPA_IIS_HOSTING
+      - REACT_VERSION

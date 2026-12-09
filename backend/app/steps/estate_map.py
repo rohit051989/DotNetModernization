@@ -40,6 +40,7 @@ from app.impact import stale as impact_stale
 from app.items import coupling
 from app.workflow.adapters.base import compute_checksum
 from app.workflow.contract import StepContext, StepOutput, StepResult
+from app.techstacks.filters import dotnet_only
 
 STEP_NAME = "dependency-and-context-map"
 # endpoint-register 1.1.0 (additive): production-host grouping and the
@@ -102,7 +103,7 @@ def load_estate(db: Session, engagement_id: str) -> dict:
     projects = [
         {"id": p.id, "repository_id": p.repository_id, "repository_slug": slugs[p.repository_id], "relative_path": p.relative_path,
          "name": Path(p.relative_path).stem, "assembly_name": p.assembly_name, "root_namespace": p.root_namespace}
-        for p in db.query(models.Project).filter(models.Project.repository_id.in_(ids)).order_by(models.Project.relative_path)
+        for p in dotnet_only(db.query(models.Project)).filter(models.Project.repository_id.in_(ids)).order_by(models.Project.relative_path)
     ]
     paths = {p["id"]: p["relative_path"] for p in projects}
     references = [
@@ -135,7 +136,8 @@ def load_estate(db: Session, engagement_id: str) -> dict:
          "current_version": a.current_version, "recommended_version": a.recommended_version, "outcome": a.outcome,
          "deprecated": a.deprecated, "vulnerable": a.vulnerable, "not_in_client_feed": a.not_in_client_feed,
          "breaking_members": a.breaking_members, "feed_source": a.feed_source}
-        for a in db.query(models.PackageAssessment).filter(models.PackageAssessment.repository_id.in_(ids))
+        for a in db.query(models.PackageAssessment).filter(models.PackageAssessment.repository_id.in_(ids)).filter(
+            models.PackageAssessment.tech_stack_id.is_(None) | (models.PackageAssessment.tech_stack_id == "dotnet"))
     ]
     return {
         "repositories": repositories, "included": included, "sources": sources, "projects": projects,

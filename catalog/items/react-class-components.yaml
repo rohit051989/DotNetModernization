@@ -1,0 +1,128 @@
+category: framework
+deleted: false
+description: React class components, including the legacy lifecycle methods (componentWillMount, componentWillReceiveProps, componentWillUpdate) that React no longer supports in strict mode. One occurrence per file.
+detection:
+  match:
+    all: []
+    any:
+    - id: class-component
+      signal:
+        name: REACT_CLASS_COMPONENT
+    - id: legacy-lifecycle
+      signal:
+        name: REACT_LEGACY_LIFECYCLE
+    atLeast: []
+    metadata: []
+    none: []
+  occurrence_source:
+    also:
+    - REACT_LEGACY_LIFECYCLE
+    group_by: source_path
+    signal: REACT_CLASS_COMPONENT
+engine_guidance: The file defines a React class component. Convert it to a function component with hooks, and replace each legacy lifecycle method with useEffect or derived state.
+excluded_roles: []
+id: react-class-components
+name: Class components and legacy lifecycle methods
+owner_team: null
+resolutions:
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: Rewrite class components as function components with hooks.
+  effort: high
+  engine_guidance: Convert the class to a function component. State becomes useState or useReducer, lifecycle methods become useEffect with correct dependencies, and refs use useRef. Keep props and rendered output the same and keep the tests passing.
+  id: function-components-hooks
+  is_default: true
+  linux_compatible: true
+  name: Function components and hooks
+  notes: null
+  phase: 4
+  status: active
+  target_description: Function components
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: Replace the unsupported lifecycle methods and keep the class.
+  effort: medium
+  engine_guidance: Keep the class component and replace only the legacy lifecycle methods with componentDidMount, componentDidUpdate or getDerivedStateFromProps.
+  id: keep-class-fix-lifecycle
+  is_default: false
+  linux_compatible: true
+  name: Keep the class, replace only the legacy lifecycle methods
+  notes: null
+  phase: 4
+  status: active
+  target_description: Class component, supported lifecycle methods
+scope: occurrence
+status: active
+tech_stacks:
+  npm:
+    deleted: false
+    detection:
+      match:
+        all: []
+        any:
+        - id: class-component
+          signal:
+            name: REACT_CLASS_COMPONENT
+        - id: legacy-lifecycle
+          signal:
+            name: REACT_LEGACY_LIFECYCLE
+        atLeast: []
+        metadata: []
+        none: []
+      occurrence_source:
+        also:
+        - REACT_LEGACY_LIFECYCLE
+        group_by: source_path
+        signal: REACT_CLASS_COMPONENT
+    engine_guidance: The file defines a React class component. Convert it to a function component with hooks, and replace each legacy lifecycle method with useEffect or derived state.
+    signal_support:
+      REACT_CLASS_COMPONENT:
+        extractor_name: ReactCodeExtractor
+        introduced_in_version: 1.0.0
+      REACT_LEGACY_LIFECYCLE:
+        extractor_name: ReactCodeExtractor
+        introduced_in_version: 1.0.0
+    status: active
+    variants:
+      function-components-hooks:
+        container_ready: true
+        deleted: false
+        engine_guidance: Convert the class to a function component. State becomes useState or useReducer, lifecycle methods become useEffect with correct dependencies, and refs use useRef. Keep props and rendered output the same and keep the tests passing.
+        impact_rules:
+        - action: rewrite
+          from: seed
+          id: component
+          reason: A class component becomes a function component with hooks; props and output stay the same
+          select: self
+        - action: update
+          from: component
+          id: tests
+          reason: 'Tests of the component follow its new shape: state and lifecycle are checked through behaviour'
+          traverse: referencing_tests
+        is_default: true
+        linux_compatible: true
+        status: active
+        target_description: Function components
+      keep-class-fix-lifecycle:
+        container_ready: true
+        deleted: false
+        engine_guidance: Keep the class component and replace only the legacy lifecycle methods with componentDidMount, componentDidUpdate or getDerivedStateFromProps.
+        impact_rules:
+        - action: update
+          from: seed
+          id: lifecycle
+          reason: The legacy lifecycle methods are replaced in place and the class stays
+          select: self
+        - action: review
+          from: lifecycle
+          id: tests
+          reason: Tests of the component may need a check after the lifecycle change
+          traverse: referencing_tests
+        is_default: false
+        linux_compatible: true
+        status: active
+        target_description: Class component, supported lifecycle methods

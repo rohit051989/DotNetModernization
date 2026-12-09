@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { listCatalogItems, listItemDecisions } from '../../api/items'
+import { listCatalogItems, listItemDecisions, listTechStacks } from '../../api/items'
 import {
   ITEM_CATEGORIES,
   type CatalogItem,
@@ -7,6 +7,7 @@ import {
   type EngagementDecisionStatus,
   type ItemScope,
   type ReadinessState,
+  type TechStack,
 } from '../../types/items'
 import { EmptyState } from '../../components/EmptyState'
 import { LimitedList } from '../../components/LimitedList'
@@ -16,6 +17,7 @@ import { detectionProfile, type DetectionProfile, type DetectionType } from './i
 import { ItemForm } from './ItemForm'
 import { CatalogExportPanel } from './CatalogExportPanel'
 import { useIsAdmin } from '../../auth/AuthContext'
+import { StackChip } from '../../components/StackChip'
 
 const SCOPES: { scope: ItemScope; label: string; hint: string }[] = [
   { scope: 'application', label: 'Application scope', hint: 'decided once per project' },
@@ -70,6 +72,8 @@ export function ItemList({ engagementId, selectedItemId, onSelectItem, refreshTo
   const [search, setSearch] = useState('')
   const [stateFilter, setStateFilter] = useState<ReadinessState | ''>('')
   const [categoryFilter, setCategoryFilter] = useState('')
+  const [techStackFilter, setTechStackFilter] = useState('')
+  const [stacks, setStacks] = useState<TechStack[]>([])
   const [decisionFilter, setDecisionFilter] = useState<DecisionFilter>('all')
   const [detectionFilter, setDetectionFilter] = useState<DetectionType | ''>('')
   const [showDeprecated, setShowDeprecated] = useState(false)
@@ -109,6 +113,21 @@ export function ItemList({ engagementId, selectedItemId, onSelectItem, refreshTo
     return map
   }, [decisions])
 
+  useEffect(() => {
+    let cancelled = false
+    listTechStacks().then((rows) => { if (!cancelled) setStacks(rows) }).catch(() => { if (!cancelled) setStacks([]) })
+    return () => { cancelled = true }
+  }, [refreshToken])
+
+  // The stacks to show: those switched on that some item is bound to. Nothing while only .NET is in use.
+  const stackById = useMemo(() => new Map(stacks.map((s) => [s.id, s])), [stacks])
+  const stackLabel = (id: string) => stackById.get(id)?.display_name ?? id
+  const shownStacks = (item: CatalogItem) => (item.tech_stacks ?? []).filter((id) => stackById.get(id)?.enabled)
+  const stackOptions = useMemo(() => {
+    const used = new Set(items.flatMap((item) => (item.tech_stacks ?? []).filter((id) => stackById.get(id)?.enabled)))
+    return used.size === 0 ? [] : stacks.filter((s) => s.enabled && (s.id === 'dotnet' || used.has(s.id)))
+  }, [items, stacks, stackById])
+
   const profiles = useMemo(() => new Map(items.map((item) => [item.id, detectionProfile(item.detection?.match)])), [items])
 
   const filtered = useMemo(() => {
@@ -118,6 +137,11 @@ export function ItemList({ engagementId, selectedItemId, onSelectItem, refreshTo
       if (detectionFilter && profiles.get(item.id)?.type !== detectionFilter) return false
       if (stateFilter && item.state !== stateFilter) return false
       if (categoryFilter && item.category !== categoryFilter) return false
+      if (techStackFilter) {
+        const bound = item.tech_stacks ?? []
+        // An item with no binding is a .NET item.
+        if (!(techStackFilter === 'dotnet' ? bound.length === 0 || bound.includes('dotnet') : bound.includes(techStackFilter))) return false
+      }
       if (!isMaster && decisionFilter !== 'all') {
         const status = liveDecisionByItem.get(item.id)?.status ?? 'none'
         if (status !== decisionFilter) return false
@@ -132,18 +156,19 @@ export function ItemList({ engagementId, selectedItemId, onSelectItem, refreshTo
       }
       return true
     })
-  }, [items, search, stateFilter, categoryFilter, decisionFilter, detectionFilter, profiles, showDeprecated, isMaster, liveDecisionByItem])
+  }, [items, search, stateFilter, categoryFilter, techStackFilter, decisionFilter, detectionFilter, profiles, showDeprecated, isMaster, liveDecisionByItem])
 
   useEffect(() => {
     if (!selectedItemId && filtered.length > 0) onSelectItem(filtered[0].id)
   }, [filtered, selectedItemId, onSelectItem])
 
   const filtersActive =
-    search !== '' || stateFilter !== '' || categoryFilter !== '' || decisionFilter !== 'all' || detectionFilter !== '' || showDeprecated
+    search !== '' || stateFilter !== '' || categoryFilter !== '' || techStackFilter !== '' || decisionFilter !== 'all' || detectionFilter !== '' || showDeprecated
   function clearFilters() {
     setSearch('')
     setStateFilter('')
     setCategoryFilter('')
+    setTechStackFilter('')
     setDecisionFilter('all')
     setDetectionFilter('')
     setShowDeprecated(false)
@@ -200,6 +225,17 @@ export function ItemList({ engagementId, selectedItemId, onSelectItem, refreshTo
               </option>
             ))}
           </select>
+          {(stackOptions.length > 0 || techStackFilter !== '') && (
+            <select
+              value={techStackFilter}
+              onChange={(event) => setTechStackFilter(event.target.value)}
+              className={selectClass}
+              aria-label="Tech stack"
+            >
+              <option value="">All tech stacks</option>
+              {stackOptions.map((s) => <option key={s.id} value={s.id}>{s.display_name}</option>)}
+            </select>
+          )}
           <select
             value={detectionFilter}
             onChange={(event) => setDetectionFilter(event.target.value as DetectionType | '')}
@@ -298,6 +334,9 @@ export function ItemList({ engagementId, selectedItemId, onSelectItem, refreshTo
                           <span className="truncate font-mono text-[11px] text-neutral-400">{item.id}</span>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5">
                             <CategoryBadge category={item.category} />
+                            {shownStacks(item).map((id) => (
+                              <StackChip key={id} label={stackLabel(id)} />
+                            ))}
                             <DetectionBadge profile={profiles.get(item.id) ?? detectionProfile(item.detection?.match)} />
                             {item.status === 'deprecated' && (
                               <span className="text-[11px] font-medium text-neutral-500">deprecated</span>

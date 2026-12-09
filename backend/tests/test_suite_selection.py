@@ -155,9 +155,13 @@ class RunSuitesList(unittest.TestCase):
     def test_it_prints_the_suites_and_why_and_runs_none(self):
         done = self.run_suites("-Paths", "frontend/src/App.tsx,steps/step-003-fingerprinting/src/X.cs")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("Suites to run (4):", done.stdout)
+        # The frontend's two suites, and the fingerprinting step's: its two C# test projects and its Python tests (the
+        # dispatcher's, since the step has a tests/__init__.py).
+        self.assertIn("Suites to run (5):", done.stdout)
         self.assertIn("  frontend tests: the frontend: frontend/src/App.tsx", done.stdout)
         self.assertIn("  C# Fingerprinting.Tests: step step-003-fingerprinting: steps/step-003-fingerprinting/src/X.cs",
+                      done.stdout)
+        self.assertIn("  step step-003-fingerprinting: step step-003-fingerprinting: steps/step-003-fingerprinting/src/X.cs",
                       done.stdout)
         self.assertNotIn("== ", done.stdout)                     # nothing ran
 

@@ -265,6 +265,11 @@ class RepositorySummary(BaseModel):
     slug: str = Field(description="Normalised slug, unique within the engagement.")
     source_type: Literal["local_path", "git_clone"] = Field(description="How this repository was registered.")
     provider: str | None = Field(description="Derived from the asserted clone URL's host.")
+    tech_stacks: list[str] | None = Field(
+        default=None,
+        description="The tech stacks found in the repository ('dotnet', 'npm', ...), recorded by solution-discovery "
+                    "when another stack is switched on. Null: not recorded, which is a .NET repository.",
+    )
     criticality: Criticality = Field(description="Business criticality.")
     retirement_status: RetirementStatus = Field(description="'active', 'slated_for_retirement', or 'decommissioned'.")
     current_hosting_os: HostingOs = Field(description="Where the application is hosted today.")

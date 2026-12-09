@@ -46,6 +46,14 @@ CONTENT_FIELDS: dict[type, tuple[str, ...]] = {
                             "linux_compatible", "container_ready", "notes", "status", "deleted", "impact_rules",
                             "engine_guidance", "confirm_design", "phase"),
     models.ResolutionDerivation: ("item_id", "action", "dependent_resolution_id", "applies_to", "reason", "deleted"),
+    # The per tech stack tables (docs/DATA-MODEL-MULTI-TECH-STACK.html, "New tables"). They carry a whole-row hash only
+    # (`seeded_hash`, no per-field record), so a reseed keeps an edited row whole: see _seed_whole_row. A binding's
+    # readiness `state` and its edit_version are computed, not content.
+    models.ItemTechStackBinding: ("detection", "excluded_roles", "engine_guidance", "status", "deleted"),
+    models.ResolutionTechStackVariant: ("item_id", "is_default", "target_description", "engine_guidance", "impact_rules",
+                                        "effort", "consumer_impact", "linux_compatible", "container_ready", "status",
+                                        "deleted"),
+    models.SignalTechStackSupport: ("extractor_name", "introduced_in_version"),
 }
 
 # Content fields added after baselines were first recorded. Absent and empty
@@ -57,6 +65,9 @@ OPTIONAL_FIELDS: dict[type, dict[str, object]] = {
     # 33-IMPACT-ANALYSIS Part D; 36 Part K; 36 "Design questions before converting" (unset is false).
     # 36 "Phases" (unset is null).
     models.ItemResolution: {"impact_rules": [], "engine_guidance": None, "confirm_design": False, "phase": None},
+    models.ItemTechStackBinding: {"excluded_roles": [], "engine_guidance": None},
+    models.ResolutionTechStackVariant: {"target_description": None, "engine_guidance": None, "impact_rules": [],
+                                        "effort": None, "consumer_impact": None},
 }
 
 ENGINE_GUIDANCE_FILE = Path(__file__).resolve().parents[1] / "seed" / "data" / "engine_guidance.yaml"
@@ -117,7 +128,10 @@ def with_engine_guidance(model: type, row_id: str, desired: dict, item_id: str |
             "phase": factory_phase(item_id, row_id)}
 
 TABLES = {models.CatalogItem: "catalog_items", models.ItemResolution: "item_resolutions",
-          models.ResolutionDerivation: "resolution_derivations"}
+          models.ResolutionDerivation: "resolution_derivations",
+          models.ItemTechStackBinding: "item_tech_stack_bindings",
+          models.ResolutionTechStackVariant: "resolution_tech_stack_variants",
+          models.SignalTechStackSupport: "signal_tech_stack_support"}
 
 
 def content(row) -> dict:
@@ -179,6 +193,12 @@ def edit_state(row) -> str:
 def row_label(row) -> str:
     if isinstance(row, models.ResolutionDerivation):
         return f"{row.resolution_id} -> {row.dependent_item_id}"
+    if isinstance(row, models.ItemTechStackBinding):
+        return f"{row.item_id} / {row.tech_stack_id}"
+    if isinstance(row, models.ResolutionTechStackVariant):
+        return f"{row.resolution_id} / {row.tech_stack_id}"
+    if isinstance(row, models.SignalTechStackSupport):
+        return f"{row.signal_name} / {row.tech_stack_id}"
     return row.id
 
 
@@ -224,6 +244,8 @@ def seed_row(db: Session, model: type, key: dict, desired: dict, report: dict) -
     want = {f: v for f, v in applied.items() if not f.startswith("_")}
     now = datetime.datetime.now(datetime.timezone.utc)
     row = db.get(model, tuple(key.values()) if len(key) > 1 else next(iter(key.values())))
+    if not hasattr(model, "seeded_fields"):
+        return _seed_whole_row(db, model, key, row, desired, applied, now, report)
     if row is None:
         row = model(**key)
         if model is models.CatalogItem:
@@ -299,6 +321,48 @@ def seed_row(db: Session, model: type, key: dict, desired: dict, report: dict) -
         report["kept_edits"].append(label)
         return row, "kept_edit"
     return row, "unchanged"
+
+
+def _seed_whole_row(db: Session, model: type, key: dict, row, desired: dict, applied: dict, now, report: dict):
+    """The same rule as seed_row for a table that records only a whole-row hash: a row nobody edited takes the new
+    default; an edited row is left whole, as kept_edit when the default did not change and as a conflict when it did
+    (docs/DATA-MODEL-MULTI-TECH-STACK.html: these tables have `seeded_hash` and no per-field record)."""
+    shown = {k: v for k, v in desired.items() if not k.startswith("_")}
+    if row is None:
+        row = model(**key)
+        _apply(row, applied, now)
+        row.seeded_hash = digest(desired)
+        db.add(row)
+        report["inserted"].append(f"{TABLES[model]} {row_label(row)}")
+        return row, "inserted"
+    label = f"{TABLES[model]} {row_label(row)}"
+    if row.seeded_hash is None:
+        if content(row) == shown:
+            row.seeded_hash = digest(desired)
+            report["adopted"].append(label)
+            return row, "adopted"
+        report["conflicts"].append({
+            "table": TABLES[model], "row": row_label(row),
+            "reason": "no seed baseline (created in the UI): which side changed is unknown",
+            "fields": _diff(content(row), shown),
+        })
+        return row, "conflict"
+    if digest(content(row)) == row.seeded_hash:
+        if digest(desired) == row.seeded_hash:
+            return row, "unchanged"
+        _apply(row, applied, now)
+        row.seeded_hash = digest(desired)
+        report["updated"].append(label)
+        return row, "updated"
+    if digest(desired) == row.seeded_hash:
+        report["kept_edits"].append(label)
+        return row, "kept_edit"
+    report["conflicts"].append({
+        "table": TABLES[model], "row": row_label(row),
+        "reason": "edited since seeding, and the seed's default changed too",
+        "fields": _diff(content(row), shown),
+    })
+    return row, "conflict"
 
 
 def merge(report: dict, other: dict) -> dict:

@@ -82,7 +82,8 @@ def live_decision(db: Session, engagement_id: str, item_id: str) -> models.Engag
         db.query(models.EngagementDecision)
         .filter(models.EngagementDecision.engagement_id == engagement_id, models.EngagementDecision.item_id == item_id,
                 models.EngagementDecision.status != "superseded", models.EngagementDecision.category.is_(None),
-                models.EngagementDecision.path_file.is_(None))
+                models.EngagementDecision.path_file.is_(None),
+                models.EngagementDecision.tech_stack_id.is_(None) | (models.EngagementDecision.tech_stack_id == "dotnet"))
         .first()
     )
 

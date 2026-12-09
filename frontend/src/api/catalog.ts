@@ -17,6 +17,8 @@ export interface EngagementCreate {
   id: string
   client_name: string
   target_framework: string
+  /** For each runtime of a tech stack that is switched on (for example { node: '22' }); omit when none is set. */
+  target_runtimes?: Record<string, string>
   target_platform?: string | null
   description?: string | null
   default_engine?: ConversionEngine

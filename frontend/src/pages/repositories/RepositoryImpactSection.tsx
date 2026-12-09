@@ -276,7 +276,7 @@ function ResolutionFiles({ resolution, localPath }: { resolution: ResolutionImpa
 
 /** Part J: where the default and the chosen resolution are both computed,
  * side by side — counts first, then the file lists beneath. */
-function WorkItemDetail({ repositoryId, workItem, localPath }: { repositoryId: string; workItem: WorkItemSummary; localPath: string | null }) {
+function WorkItemDetail({ repositoryId, workItem, localPath, react }: { repositoryId: string; workItem: WorkItemSummary; localPath: string | null; react: boolean }) {
   const [data, setData] = useState<WorkItemImpact | null>(null)
   const [failed, setFailed] = useState(false)
 
@@ -334,10 +334,12 @@ function WorkItemDetail({ repositoryId, workItem, localPath }: { repositoryId: s
             <td className="pr-4 text-neutral-500">Files to review</td>
             {cells((r) => r.to_review)}
           </tr>
-          <tr>
-            <td className="pr-4 text-neutral-500">Client files changed · to review</td>
-            {cells((r) => `${r.client_changed} · ${r.client_review}`)}
-          </tr>
+          {!react && (
+            <tr>
+              <td className="pr-4 text-neutral-500">Client files changed · to review</td>
+              {cells((r) => `${r.client_changed} · ${r.client_review}`)}
+            </tr>
+          )}
           <tr>
             <td className="pr-4 text-neutral-500">Confirmed · possible</td>
             {cells((r) => `${r.confirmed} · ${r.possible}`)}
@@ -345,8 +347,10 @@ function WorkItemDetail({ repositoryId, workItem, localPath }: { repositoryId: s
         </tbody>
       </table>
       <p className="text-[11px] text-neutral-400">
-        Files changed are updated, rewritten or deleted; new files and files to review are counted apart and never added to them. Structural figures
-        come from impact analysis; client files are added by the estate job and listed with the files below.
+        Files changed are updated, rewritten or deleted; new files and files to review are counted apart and never added to them.
+        {react
+          ? ' Every file is reached through the code: its imports, the packages it uses, its tests and the project files.'
+          : ' Structural figures come from impact analysis; client files are added by the estate job and listed with the files below.'}
       </p>
 
       <div className="flex flex-col gap-4 lg:flex-row">
@@ -392,7 +396,7 @@ function FileWorkItems({ file }: { file: FileRollup }) {
 /** impact-analysis's Impact section (33-IMPACT-ANALYSIS Part J): the repository summary,
  * hotspots and conflicts, each work item with its default-versus-chosen
  * side by side, and the per-file view. */
-export function RepositoryImpactSection({ repositoryId, localPath, refreshToken }: { repositoryId: string; localPath: string | null; refreshToken: number }) {
+export function RepositoryImpactSection({ repositoryId, localPath, refreshToken, react = false }: { repositoryId: string; localPath: string | null; refreshToken: number; react?: boolean }) {
   const [data, setData] = useState<ImpactSummary | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'not_scanned' | 'error'>('loading')
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -444,7 +448,7 @@ export function RepositoryImpactSection({ repositoryId, localPath, refreshToken 
         {t.stale_work_items > 0 && (
           <p className="mt-1 text-xs text-amber-700">{t.stale_work_items} work item(s) stale: a decision changed after impact was computed. Rescan to recompute.</p>
         )}
-        <p className="mt-1 text-[11px] text-neutral-400">{data.client_impact_note}</p>
+        {!react && <p className="mt-1 text-[11px] text-neutral-400">{data.client_impact_note}</p>}
       </div>
 
       {/* Hotspots and conflicts, Part G */}
@@ -538,7 +542,7 @@ export function RepositoryImpactSection({ repositoryId, localPath, refreshToken 
                   {open && (
                     <tr>
                       <td colSpan={4} className="pb-3">
-                        <WorkItemDetail repositoryId={repositoryId} workItem={w} localPath={localPath} />
+                        <WorkItemDetail repositoryId={repositoryId} workItem={w} localPath={localPath} react={react} />
                       </td>
                     </tr>
                   )}

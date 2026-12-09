@@ -1,0 +1,12 @@
+{
+  "_about": "Packages a React project should move off, as a shipped fallback for dependency checks that cannot reach the configured npm registry. The registry's own deprecation notice, where reachable, is the primary source (a later step); this list only names what is widely known. Each entry says why and what replaces it. Add to it by pull request.",
+  "packages": {
+    "babel-eslint": {"reason": "deprecated; renamed", "replacement": "@babel/eslint-parser"},
+    "enzyme": {"reason": "unmaintained; has no adapter for React 18 or later", "replacement": "@testing-library/react"},
+    "enzyme-adapter-react-16": {"reason": "unmaintained with Enzyme; React 16 only", "replacement": "@testing-library/react"},
+    "node-sass": {"reason": "deprecated: LibSass, which it wraps, is deprecated", "replacement": "sass"},
+    "react-scripts": {"reason": "Create React App is deprecated and no longer maintained", "replacement": "vite"},
+    "request": {"reason": "deprecated since 2020", "replacement": "a maintained HTTP client (fetch, axios, got)"},
+    "tslint": {"reason": "deprecated in favour of ESLint", "replacement": "eslint with typescript-eslint"}
+  }
+}

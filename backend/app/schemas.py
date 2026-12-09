@@ -672,6 +672,12 @@ class EngagementBase(BaseModel):
         default="net10.0",
         description="The .NET target framework moniker the estate moves to — what dependency-assessment checks every package against.",
     )
+    target_runtimes: dict[str, str] | None = Field(
+        default=None,
+        description="The target version of each other runtime the estate moves to, by runtime name, e.g. {'node': '22'}. "
+        "Only the runtimes of switched-on tech stacks are accepted. .NET's is target_framework, which is untouched. "
+        "On an update, omit it to leave it unchanged.",
+    )
 
 
 ConversionEngine = Literal["github-copilot", "claude-code"]
@@ -708,6 +714,8 @@ class Engagement(BaseModel):
     target_platform: str | None = Field(description="Intended deployment target, e.g. 'OpenShift 4'.")
     default_posture: str = Field(description="Default migration posture for this engagement.")
     target_framework: str = Field(description="The .NET target framework moniker packages must support (dependency-assessment).")
+    target_runtimes: dict[str, str] | None = Field(
+        default=None, description="The target version of each other runtime, by runtime name, e.g. {'node': '22'}; null: none set.")
     production_environment: str | None = Field(
         default=None,
         description="The environment whose host names a service in the endpoint register (dependency-and-context-map). "

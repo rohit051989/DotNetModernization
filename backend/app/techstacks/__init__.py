@@ -1,0 +1,1 @@
+"""Tech stacks as packs behind one switch (ENABLED_TECH_STACKS). See app.techstacks.registry; a step works out which stacks to run in its own dispatcher (steps/step-003-fingerprinting/dispatch.py, stacks_to_run)."""

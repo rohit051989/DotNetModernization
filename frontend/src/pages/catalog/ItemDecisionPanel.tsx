@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { listItemDecisions, supersedeItemDecision } from '../../api/items'
 import { ApiError } from '../../api/client'
 import type { Engagement } from '../../types/catalog'
@@ -9,12 +9,17 @@ import { LimitedList } from '../../components/LimitedList'
 import { useToast } from '../../components/Toast'
 import { ItemDecisionForm } from './ItemDecisionForm'
 import { formatDate } from './itemHelpers'
+import type { ItemStacks } from './useItemStacks'
 import { CategoryDecisionList } from '../repositories/structure/PathDecisions'
 
 interface ItemDecisionPanelProps {
   item: CatalogItem
   engagement: Engagement
   resolutions: ItemResolution[]
+  /** The tech stack selected in the dropdown at the item's title: the decision is recorded for it. */
+  techStackId?: string
+  /** The tech stacks and the item's bindings, read once by the item page (useItemStacks). */
+  stackView: Pick<ItemStacks, 'stacks' | 'bindings'>
   refreshToken: number
   onDecisionChanged: () => void
 }
@@ -103,7 +108,7 @@ function DecisionBody({ decision, resolutions }: { decision: EngagementDecision;
 /** Client-scoped: writes `engagement_decisions` only (CLAUDE.md rule 9). This
  * replaces the old lifecycle steps 13–15 — 28-ITEM-AND-CONVERSION-MODEL.md
  * Part F. */
-export function ItemDecisionPanel({ item, engagement, resolutions, refreshToken, onDecisionChanged }: ItemDecisionPanelProps) {
+export function ItemDecisionPanel({ item, engagement, resolutions, techStackId = 'dotnet', stackView, refreshToken, onDecisionChanged }: ItemDecisionPanelProps) {
   // An item with categories (the hardcoded path) is decided per category, not as a whole (38-PATH-CLASSIFICATION.md Part I).
   const perCategory = (item.categories?.length ?? 0) > 0
   const { showToast } = useToast()
@@ -135,9 +140,34 @@ export function ItemDecisionPanel({ item, engagement, resolutions, refreshToken,
     }
   }, [engagement.id, item.id, refreshToken, localToken])
 
-  const live = decisions.find((d) => d.status !== 'superseded') ?? null
+  // Tech stacks: the decision is for the stack selected at the item's title. An item with no binding is decided as it
+  // always was, for the engagement as a whole (no stack on the decision).
+  // The item's live bindings on switched-on stacks, and each one's live, active variants: built once per read.
+  const { bound, variantIdsByStack } = useMemo(() => {
+    const enabledIds = new Set(stackView.stacks.filter((s) => s.enabled).map((s) => s.id))
+    const liveBindings = stackView.bindings.filter((b) => b.deleted_at === null && enabledIds.has(b.tech_stack_id))
+    const byStack = new Map(liveBindings.map((b) => [
+      b.tech_stack_id,
+      new Set(b.variants.filter((v) => v.deleted_at === null && v.status === 'active').map((v) => v.resolution_id)),
+    ]))
+    return { bound: liveBindings, variantIdsByStack: byStack }
+  }, [stackView.stacks, stackView.bindings])
+  // A stack with no live binding (deleted, switched off, or .NET) is decided for the item as a whole.
+  const activeScope = bound.some((b) => b.tech_stack_id === techStackId) ? techStackId : 'all'
+  // The resolutions offered are those defined for the scope: a stack's own, or the ones every bound stack has.
+  const offered = bound.length === 0
+    ? resolutions
+    : resolutions.filter((r) => (activeScope === 'all' ? bound : bound.filter((b) => b.tech_stack_id === activeScope))
+        .every((b) => variantIdsByStack.get(b.tech_stack_id)?.has(r.id)))
+
+  const inScope = (d: EngagementDecision) => (d.tech_stack_id ?? 'all') === activeScope
+  // A decision made for every stack (before the item had a stack to choose) still answers for the selected one, and so
+  // does its history.
+  const answers = (d: EngagementDecision) => inScope(d) || d.tech_stack_id === null
+  const live = decisions.find((d) => d.status !== 'superseded' && inScope(d))
+    ?? decisions.find((d) => d.status !== 'superseded' && d.tech_stack_id === null) ?? null
   const history = decisions
-    .filter((d) => d.status === 'superseded')
+    .filter((d) => d.status === 'superseded' && answers(d))
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
 
   function changed() {
@@ -271,8 +301,9 @@ export function ItemDecisionPanel({ item, engagement, resolutions, refreshToken,
         <ItemDecisionForm
           item={item}
           engagement={engagement}
-          resolutions={resolutions}
+          resolutions={offered}
           decision={live}
+          techStackId={live ? live.tech_stack_id : activeScope === 'all' ? null : activeScope}
           onClose={() => setShowForm(false)}
           onSaved={() => {
             setShowForm(false)

@@ -153,6 +153,20 @@ written in advance.
 **"No instruction yet" for a resolution on the guidance allow-list.** A change marked "no instruction yet: do not
 change; a person supplies it" is deliberate, not a defect.
 
+**An npm repository's inputs are smaller.** A React / npm repository's inputs have the work items, the rules with npm's build
+and test commands (`npm ci`, `npm run build`, `npm test`, per project folder) and the decision sheet. They have no assessment
+addendum and no helper agents: those belong to .NET. A "Conversion scope" section appears only when a `package.json` project was
+left out in the Scope tab. That is not a gap in the preparation. Its
+record says it is of the npm tech stack, it has no package step and no in-scope solution, and its runbook is for VS Code and
+Claude Code.
+
+**A React work item's "Files this changes" comes from impact-analysis's React rules.** Each work item's instruction lists the
+files its conversion touches under the effective resolution, as for .NET: the files the occurrences were found in, the files
+that import them, the project's `package.json` and lock file, its tests, and the files the rules propose (`new: vite.config.js`).
+`review` means a person should check the file, not that it changes. Until the catalog has React rules for a resolution, its
+table is the evidence files alone, each `update`; that is the default rule, not a gap. A work item with no row has not been
+rescanned since React impact existed. Both engines render the same table.
+
 Also absent by design: no setting or secret value (each is named by its file, key and line); no change to a project
 outside the scope.
 

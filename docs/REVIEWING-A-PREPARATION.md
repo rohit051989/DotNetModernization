@@ -44,7 +44,8 @@ left them out, when and why, and each excluded project's folder has an `OUT-OF-S
 edits inside them. A project this track does not convert is counted and listed apart, under "Not converted by this
 track", in the instructions, the addendum and the decision sheet, even when the scope excluded it too: a non-.NET
 project file counted among the projects outside the scope is a gap. Saving a scope that leaves out the test projects of
-kept projects warns, in the Scope tab and in the save's message, that verification cannot run their tests.
+kept projects warns, in the Scope tab and in the save's message, that verification cannot run their tests. A React repository has the same section for an excluded `package.json` project: it is
+missing from the work items, the commands and the tests, and there is no `in-scope.sln` or solution to look at.
 
 **The addendum** (`assessment-addendum.md`), every section limited to in-scope files:
 
@@ -317,6 +318,21 @@ engine guidance or is on a reviewed allow-list (`backend/app/seed/data/engine_gu
 its reason. A conversion that chooses an allow-listed resolution tells the engine "no instruction yet: do not change; a
 person supplies it", and the warning repeats the reason. That is on purpose, not a defect; writing the guidance is
 the fix, through the catalog (below).
+
+**An npm repository's inputs are smaller.** A React / npm repository's inputs have the work items, the rules with npm's build
+and test commands (`npm ci`, `npm run build`, `npm test`, per project folder) and the decision sheet. They have no assessment
+addendum and no `.claude/agents/`: those are .NET's, and are not built for npm yet. A "Conversion scope" section appears only when a
+`package.json` project was left out in the Scope tab. That is not a
+gap in the preparation. Its record says `techStack: npm`, it has no package step and no in-scope.sln (`solution` is null), its
+runbook is for VS Code and Claude Code, and Verify is refused for it for now. A work item whose npm binding was soft-deleted
+in the catalog shows the item's own guidance, not the deleted binding's: that is expected.
+
+**A React work item's "Files this changes" comes from impact-analysis's React rules.** Each work item's instruction lists the
+files its conversion touches under the effective resolution, as for .NET: the files the occurrences were found in, the files
+that import them, the project's `package.json` and lock file, its tests, and the files the rules propose (`new: vite.config.js`).
+`review` means a person should check the file, not that it changes. Until the catalog has React rules for a resolution, its
+table is the evidence files alone, each `update`; that is the default rule, not a gap. A work item with no row has not been
+rescanned since React impact existed. Both engines render the same table.
 
 Also absent by design: no setting or secret value (each is named by its file, key and line); no platform document, path
 or term (the engine reads only the branch); no change to a project outside the scope.

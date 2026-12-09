@@ -1,0 +1,21 @@
+{
+  "step_name": "baseline-verification",
+  "lifecycle_step_no": 20,
+  "display_name": "Baseline verification",
+  "owner_code": "P",
+  "version": "1.0.2",
+  "owner_team": "platform",
+  "viewpoint": "DEVELOPMENT",
+  "implementation_status": "implemented",
+  "consumes": [],
+  "produces": [
+    {
+      "artifact_type": "baseline-verification",
+      "artifact_version": "1.0.0"
+    }
+  ],
+  "adapter_type": "python",
+  "adapter_config": {
+    "entrypoint": "app.steps.baseline_verification:run"
+  }
+}

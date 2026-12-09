@@ -85,6 +85,17 @@ items:
   container-runs-as-root: 5
   windows-build-pipeline: 5
 
+  # React / npm items (docs/DATA-MODEL-MULTI-TECH-STACK.html): the build tool and the dependencies first, then the code, then
+  # how the build is hosted.
+  react-cra-to-vite: 1
+  react-deprecated-npm-packages: 3
+  react-enzyme-tests: 3
+  react-legacy-redux: 3
+  react-version-upgrade: 3
+  react-class-components: 4
+  react-javascript-to-typescript: 4
+  react-linux-deployment-config: 5
+  react-spa-on-iis-host: 5
   # unused-code-and-vulnerability-analysis reports only and changes no code (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md):
   # its findings are left unchanged until a person decides. Where it sits in a conversion is the lead's checklist
   # item 5 (a post-conversion second phase); 6 until then. The two items it replaced keep the same phase.

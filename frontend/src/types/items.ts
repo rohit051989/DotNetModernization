@@ -129,6 +129,9 @@ export interface CatalogItem {
   id: string
   name: string
   description: string | null
+  /** The tech stacks the item has a live binding for (computed from its bindings). Empty or absent: no binding, which is
+   * every item from before tech stacks, and applies to .NET. */
+  tech_stacks?: string[]
   scope: ItemScope
   category: string
   detection: ItemDetection
@@ -266,6 +269,8 @@ export interface EngagementDecision {
   engagement_id: string
   item_id: string
   item_name: string
+  /** The one tech stack the decision covers; null or absent: every tech stack the item is bound to. */
+  tech_stack_id?: string | null
   /** The item's category this decision is for; null for the item's own decision. */
   category?: string | null
   /** With path_value: the decision for one path, an exception to its category's. */
@@ -339,6 +344,9 @@ export interface WorkListDecisions {
  * whole (e.g. clearing something an approval needs is a 422). `status` can
  * be omitted but never null. */
 export interface EngagementDecisionUpsertInput {
+  /** Names which decision this is: send it to create or change a decision for one tech stack; omit it for the one that
+   * covers every tech stack the item is bound to. */
+  tech_stack_id?: string | null
   outcome?: EngagementDecisionOutcome
   resolution_id?: string | null
   candidates_considered?: string[] | null
@@ -475,4 +483,73 @@ export interface CatalogExportStatus {
   /** Our repository: export into catalog/items, then commit. An installation: export the local edits outside the
    * platform folder, to send upstream. */
   command: string
+}
+
+// ---------- tech stacks: an item's bindings, variants and signal support (docs/DATA-MODEL-MULTI-TECH-STACK.html) ----------
+
+/** A tech stack and whether it is switched on for this platform (ENABLED_TECH_STACKS). */
+export interface TechStack {
+  id: string
+  display_name: string
+  status: string
+  enabled: boolean
+  /** The runtime an engagement sets a target version for (for example 'node'); null: none of its own. */
+  runtime?: string | null
+}
+
+/** One tech stack's form of a resolution: its guidance and flags. A resolution with none is not offered for the stack. */
+export interface TechStackVariant {
+  resolution_id: string
+  tech_stack_id: string
+  item_id: string
+  is_default: boolean
+  target_description: string | null
+  engine_guidance: string | null
+  effort: EffortLevel | null
+  consumer_impact: ConsumerImpact | null
+  linux_compatible: boolean
+  container_ready: boolean
+  status: ItemStatus
+  deleted_at: string | null
+  deleted_by: string | null
+}
+
+/** Whether a tech stack's scan can see a signal. */
+export interface SignalSupport {
+  signal_name: string
+  tech_stack_id: string
+  extractor_name: string
+  state: ReadinessState
+  state_reason: Record<string, unknown> | null
+  introduced_in_version: string
+}
+
+/** An item's detection on one tech stack, with its readiness (computed from the support of the signals it reads). */
+export interface TechStackBinding {
+  item_id: string
+  tech_stack_id: string
+  detection: Record<string, unknown>
+  engine_guidance: string | null
+  state: ReadinessState
+  state_reason: Record<string, unknown> | null
+  status: ItemStatus
+  deleted_at: string | null
+  deleted_by: string | null
+  edit_version: number
+  variants: TechStackVariant[]
+  signal_support: SignalSupport[]
+}
+
+export interface TechStackBindingInput {
+  detection: Record<string, unknown>
+  excluded_roles?: ProjectRole[]
+  /** Omit to leave the stored guidance unchanged. */
+  engine_guidance?: string | null
+  status?: ItemStatus
+}
+
+export interface TechStackVariantInput {
+  is_default?: boolean
+  target_description?: string | null
+  engine_guidance?: string | null
 }

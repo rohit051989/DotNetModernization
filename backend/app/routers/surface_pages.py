@@ -293,6 +293,7 @@ _VERDICT_RANK = """case when usage <> 'used' then 9 else case linux_verdict when
 def _endpoint(o: str = "") -> str:
     """The endpoint as shown (app.routers.surface._endpoint_display), in SQL; `o` the table's alias with its dot."""
     return (f"case when {o}resolution = 'unresolved' then 'unresolved (' || coalesce({o}placeholder, 'dynamic') || ')' "
+            f"when {o}endpoint_scheme is null and {o}endpoint_host is null and {o}endpoint_path is not null then {o}endpoint_path "
             f"else coalesce({o}endpoint_scheme, '?') || '://' || coalesce({o}endpoint_host, '?') "
             f"|| coalesce(':' || {o}endpoint_port, '') || coalesce({o}endpoint_path, '') end")
 

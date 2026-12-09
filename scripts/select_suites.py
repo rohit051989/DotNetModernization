@@ -15,6 +15,7 @@ The rules, by each changed path (relative to the repository, forward slashes):
   (backend/app/jobs/), the catalog (catalog/), seed data (backend/app/seed/) and migrations (backend/alembic/) ->
   the seed and registration tests and the reproduce check;
 - steps/<step>/ otherwise -> that step's tests: its C# test projects and its Python tests;
+- techstacks/<id>/ -> that tech stack pack's own tests, and the backend test modules that run the pack;
 - a script SCRIPT_TESTS names -> the backend test modules that test it ("backend tests"); any other script -> the
   backend suite;
 - one backend test module (backend/tests/test_*.py) -> that module alone ("backend tests"); the reproduce check's
@@ -47,6 +48,10 @@ SCRIPT_TESTS = {
     "scripts/import-client-changes.ps1": ("tests.test_import_client_changes",),
     "scripts/preflight.py": ("tests.test_client_install",),
 }
+# The backend test modules that run a tech stack pack (its discovery, its fingerprint, its signals): a change to a pack
+# runs them, with the pack's own tests.
+PACK_TESTS = ("tests.test_techstacks", "tests.test_techstack_projects", "tests.test_techstack_fingerprint",
+              "tests.test_react_detection")
 SHOWN = 3   # paths named in a reason, before "and N more"
 _TEST_MODULE = re.compile(r"^backend/tests/(test_[A-Za-z0-9_]+)\.py$")
 
@@ -68,6 +73,9 @@ def suites(root: Path) -> list[dict]:
     for folder in sorted((p for p in steps.iterdir() if (p / "tests" / "__init__.py").is_file()),
                          key=lambda p: p.name.lower()) if steps.is_dir() else []:
         out.append({"name": f"step {folder.name}", "kind": "step", "step": folder.name})
+    packs = root / "techstacks"
+    for folder in sorted((p for p in packs.iterdir() if (p / "tests").is_dir()), key=lambda p: p.name.lower()) if packs.is_dir() else []:
+        out.append({"name": f"techstack {folder.name}", "kind": "techstack", "stack": folder.name})
     if (root / "third_party" / "code-modernization" / "scripts" / "tests").is_dir():
         out.append({"name": "third_party code-modernization", "kind": "third-party"})
     return out
@@ -98,6 +106,11 @@ def rules(path: str) -> list[tuple[str, str]]:
         parts = path.split("/")
         if len(parts) >= 2 and not _seed(path):
             found.append((f"step:{parts[1]}", f"step {parts[1]}"))
+    elif path.startswith("techstacks/"):
+        parts = path.split("/")
+        if len(parts) >= 3:
+            found.append((f"techstack:{parts[1]}", f"tech stack {parts[1]}"))
+        found.append(("tests:" + ",".join(PACK_TESTS), "a tech stack pack, and the backend tests that run it"))
     elif path in SCRIPT_TESTS:
         found.append(("tests:" + ",".join(SCRIPT_TESTS[path]), "a script, and its tests"))
     elif path.startswith("scripts/"):
@@ -138,6 +151,10 @@ def select(paths: list[str], root: Path) -> dict:
                 chosen = [s for s in every if s.get("step") == what[5:] and s["kind"] in ("csharp", "step")]
                 if not chosen:
                     continue                            # a step with no tests of its own
+            elif what.startswith("techstack:"):
+                chosen = [s for s in every if s["kind"] == "techstack" and s.get("stack") == what[10:]]
+                if not chosen:
+                    continue                            # a pack with no tests of its own
             elif what.startswith("tests:"):
                 modules += [m for m in what[6:].split(",") if m not in modules]
                 chosen = [s for s in every if s["kind"] == "backend-tests"]

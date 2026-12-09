@@ -908,3 +908,38 @@ Never "WCF applications: 145". The **Applications** and **Patterns** cards still
 ## Large repositories (release 5: application-fingerprinting, scanner 1.7.0)
 
 A project folder that holds another project is read without the nested one: each project's own files, once. Before 1.7.0 a web project holding its modules in a subfolder (Orchard.Web and its Modules) read every module's code again as its own. Projects are fingerprinted in parallel (bounded: processors - 1, at most 8), each within `project_seconds`, over which it is recorded `failed` with `NOT_CHECKED` and the reason; finished projects are kept, so a rerun continues from there. Artifact unchanged. Every step reports progress, writes a timing profile, keeps to its time and stall limits and ends its whole process tree when stopped: `11-STEP-CONTRACT.md`, "Time limits, progress and stopping". The registration's fixed `timeout_seconds` is gone.
+
+## Other tech stacks' fingerprints (React / npm)
+
+A repository of another tech stack (`ENABLED_TECH_STACKS`, `docs/19-SOLUTION-DISCOVERY.md`) is fingerprinted by that stack's
+own hook after the .NET program has run (`steps/step-003-fingerprinting/dispatch.py`, `techstacks/<id>/fingerprint.py`). The
+hook writes `fingerprint_signals` and `project_fingerprints` rows under its own extractors (npm: `NpmProjectExtractor`,
+`ReactCodeExtractor`) and never touches an artifact, so the `application-fingerprint` artifact holds only the .NET program's
+signals and its schema is unchanged.
+
+Cost. Every scan step registered through the dispatcher, .NET ones included, now starts the platform's Python
+(`.venv\Scripts\python.exe`) before the .NET program, even when it only bypasses to it: an estimated 80 to 150 ms per
+step, under a second per scan (an estimate, not a measurement). It cannot be avoided through registration alone. The
+npm analyzer's document is kept in the scan's run folder (`npm-analyzer\`, keyed by the analyzer, the TypeScript
+version and the source files' sizes and times), so outbound, impact and test coverage reuse fingerprinting's parse.
+
+The views read both. `GET /api/results/{artifact_id}/fingerprint` and `.../fingerprint/signals` (`app/results/views.py`)
+add those rows to the artifact's own, under the same categories, and the overview's project statuses count the stack's
+projects too. Two rules keep the rows honest: they are read only for the repository's **newest** `application-fingerprint`
+artifact (the rows are the latest scan's, so an older artifact never claims them), and only for projects of a stack still
+recorded on the repository (a switched-off stack's leftover rows are not shown).
+
+**`REACT_LINUX_DEPLOYMENT`** is written only for a repository registered as moving from Windows to Linux hosting
+(`current_hosting_os` windows, `target_hosting_os` linux): one row per React project, `dockerfile-present` (the
+project's own Dockerfile, else the repository's; `source_path` names it) or `dockerfile-missing`. The item
+`react-linux-deployment-config` reads it, unless the project's IIS `web.config` already raises
+`react-spa-on-iis-host`, whose nginx resolution does the same. A Linux to Linux repository gets no row. Changing a
+repository's hosting needs a rescan to take effect.
+
+npm's project-level facts, one row per project: `REACT_VERSION`, `REACT_CRA_SCRIPTS`, `REACT_JAVASCRIPT_PROJECT`,
+`REACT_NPM_PACKAGE_DEPRECATED`, `REACT_SPA_IIS_HOSTING`, **`REACT_PACKAGE_MANAGER`** (npm, pnpm or yarn: the lock file that
+governs the project, found in its folder or the nearest folder above) and **`REACT_NODE_ENGINE`** (`engines.node` of
+its package.json, else the first line of a `.nvmrc` or `.node-version`; the value as written). The project card on the
+repository's Projects & fingerprint tab shows them with the framework, the language and the build tool; the build tool is
+not a signal but the first of react-scripts, vite, next, webpack and parcel among the project's direct packages
+(`/api/repositories/{id}/projects/page?tech_stack=npm`, `build_tool`, `package_manager`, `node_version`).

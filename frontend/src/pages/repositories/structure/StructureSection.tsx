@@ -73,7 +73,7 @@ export function StructureSection({ repositoryId, localPath, refreshToken, assess
       <p className="text-xs text-neutral-500">
         {s.project_count} projects ({Object.entries(s.count_by_project_kind).map(([k, v]) => `${v} ${k}`).join(', ')}) from {overview!.roots.length} root
         {overview!.roots.length === 1 ? '' : 's'} · {s.package_count} packages ({s.internal_package_count} internal, {s.external_package_count} external,{' '}
-        {s.transitive_package_count} transitive) · {s.assembly_count} assembly references · {s.edge_count} edges
+        {s.transitive_package_count} transitive){s.assembly_count > 0 ? ` · ${s.assembly_count} assembly references` : ''} · {s.edge_count} edges
         {s.cycle_count > 0 ? ` · ${s.cycle_count} cycle${s.cycle_count === 1 ? '' : 's'}` : ''}
         {s.not_checked_count > 0 ? ` · ${s.not_checked_count} not checked` : ''}
       </p>

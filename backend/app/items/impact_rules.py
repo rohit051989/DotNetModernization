@@ -58,11 +58,14 @@ PRIMITIVES = (
     "implemented_interfaces", "implementations_of", "signature_types", "declaring_files", "referencing_files",
     "config_elements", "convention_files", "referencing_tests", "project_file", "project_files", "entry_points",
     "hosting_project", "deploy_parameter_files", "client_call_sites", "version_declaration",
+    # React (npm), evaluated by techstacks/npm/impact.py; `referencing_tests` and `project_files` serve both stacks.
+    "importing_files", "package_importers", "package_manifest", "lock_file",
 )
 ACTIONS = ("update", "rewrite", "delete", "create", "review")
 FILTERS = ("has_attribute", "in_project", "namespace_prefix", "excludes_generated", "extension")
 CONVENTION_KINDS = ("svc", "asmx", "reference", "wsdl", "webforms_markup")
-PATH_PLACEHOLDERS = ("{project.dir}", "{node.project.dir}", "{node.environment}", "{type.name}", "{type.base_name}", "{type.resource}")
+PATH_PLACEHOLDERS = ("{project.dir}", "{node.project.dir}", "{node.environment}", "{type.name}", "{type.base_name}", "{type.resource}",
+                     "{file.dir}", "{file.stem}")
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 DEFAULT_RULES = [
@@ -133,6 +136,8 @@ def validate(rules: list) -> list[str]:
                     problems.append(f"{where}: convention_files needs kind: {' | '.join(CONVENTION_KINDS)}")
                 if primitive == "project_files" and not str(rule.get("pattern") or "").strip():
                     problems.append(f"{where}: project_files needs a pattern, e.g. App.config or Properties/*.json")
+                if primitive == "package_importers" and not (isinstance(rule.get("package"), (str, list)) and rule.get("package")):
+                    problems.append(f"{where}: package_importers needs package: a package name, or a list of them, e.g. react-dom")
                 if primitive == "config_elements" and not str(rule.get("path") or "").strip():
                     problems.append(f"{where}: config_elements needs a path, e.g. system.serviceModel/services")
                 # An action describes what happens to the file. An element is

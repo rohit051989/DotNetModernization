@@ -52,6 +52,10 @@ class NodeNotFound(Exception):
     pass
 
 
+# The items of another tech stack that name a package in an occurrence's value (React: the deprecated npm packages). A
+# .NET package item's value is "<package id> <version> ...", matched by prefix; these carry the package name alone.
+_STACK_ITEMS = """SELECT item_id FROM item_tech_stack_bindings WHERE tech_stack_id <> 'dotnet' AND deleted_at IS NULL"""
+
 # An edge is visible when the view keeps both its kind and its target.
 _VISIBLE = """
     (:transitive OR e.kind <> 'package_dependency')
@@ -96,11 +100,14 @@ def _nodes_out(db: Session, repository_id: uuid.UUID, rows: list, view: View) ->
     if package_rows:
         keys = [r.node_id for r in package_rows]
         prefixes = [_like_prefix(f"{r.detail['package']['packageId']} {r.detail['package']['version']}") for r in package_rows]
-        by_package = dict(db.execute(text("""
-            SELECT p.key, count(o.id) FROM unnest(CAST(:keys AS text[]), CAST(:prefixes AS text[])) AS p(key, prefix)
-            JOIN item_occurrences o ON o.repository_id = :rid AND o.detection_state = 'found' AND o.item_id LIKE 'package-%'
-                                   AND lower(o.value) LIKE p.prefix
-            GROUP BY 1"""), {"rid": repository_id, "keys": keys, "prefixes": prefixes}).all())
+        names = [r.detail["package"]["packageId"].lower() for r in package_rows]
+        by_package = dict(db.execute(text(f"""
+            SELECT p.key, count(o.id)
+            FROM unnest(CAST(:keys AS text[]), CAST(:prefixes AS text[]), CAST(:names AS text[])) AS p(key, prefix, name)
+            JOIN item_occurrences o ON o.repository_id = :rid AND o.detection_state = 'found'
+                                   AND ((o.item_id LIKE 'package-%' AND lower(o.value) LIKE p.prefix)
+                                        OR (o.item_id IN ({_STACK_ITEMS}) AND lower(o.value) = p.name))
+            GROUP BY 1"""), {"rid": repository_id, "keys": keys, "prefixes": prefixes, "names": names}).all())
 
     out = {}
     for r in rows:
@@ -360,9 +367,12 @@ def node_detail(db: Session, repository_id: uuid.UUID, node_id: str, view: View)
         items = db.execute(text("""
             SELECT o.item_id, c.name, p.relative_path, o.file_path, o.value FROM item_occurrences o
             JOIN catalog_items c ON c.id = o.item_id LEFT JOIN projects p ON p.id = o.project_id
-            WHERE o.repository_id = :rid AND o.detection_state = 'found' AND o.item_id LIKE 'package-%' AND lower(o.value) LIKE :prefix
+            WHERE o.repository_id = :rid AND o.detection_state = 'found'
+              AND ((o.item_id LIKE 'package-%' AND lower(o.value) LIKE :prefix)
+                   OR (o.item_id IN (""" + _STACK_ITEMS + """) AND lower(o.value) = :name))
             ORDER BY c.name, p.relative_path LIMIT 200"""),
-            {"rid": repository_id, "prefix": _like_prefix(f"{package['packageId']} {package['version']}")}).all()
+            {"rid": repository_id, "prefix": _like_prefix(f"{package['packageId']} {package['version']}"),
+             "name": package["packageId"].lower()}).all()
     else:
         items = []
 

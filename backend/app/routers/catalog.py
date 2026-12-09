@@ -146,7 +146,9 @@ def export_item_catalog(
     repository by `python -m app.items.catalog_export export`."""
     from app.items import catalog_export
 
-    files = catalog_export.changed_files(db) if changed_only else catalog_export.export_files(db)
+    files = catalog_export.changed_files(db) if changed_only else {
+        **catalog_export.export_files(db),
+        **{f"{catalog_export.SUPPORT_FOLDER}/{n}": v for n, v in catalog_export.support_files(db).items()}}
     name = "catalog-edits.zip" if changed_only else "catalog-items.zip"
     return Response(
         content=catalog_export.zip_bytes(files),

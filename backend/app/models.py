@@ -109,12 +109,13 @@ SOURCE_CONTROL_STATUS = ("GIT", "NONE")
 # ---- solution-discovery — solution & project discovery (19-SOLUTION-DISCOVERY.md) ----
 SCAN_STATUS = ("complete", "partial", "failed")
 PARSE_STATUS = ("success", "partial", "failed", "out_of_scope")
+# 'javascript', 'typescript' and 'npm' are the npm tech stack's (a4c8e1f7b2d6); the rest are .NET's.
 PROJECT_FORMAT = ("legacy_msbuild", "sdk_style", "unknown")
-PROJECT_LANGUAGE = ("csharp", "vb", "fsharp", "sql", "ssis", "cpp", "shared", "unknown")
+PROJECT_LANGUAGE = ("csharp", "vb", "fsharp", "sql", "ssis", "cpp", "shared", "unknown", "javascript", "typescript")
 SOLUTION_PROJECT_RESOLUTION_STATUS = ("resolved", "unresolved")
 PROJECT_REFERENCE_RESOLUTION_STATUS = ("resolved", "unresolved", "external_repository")
-PACKAGE_DECLARATION_SOURCE = ("packagereference", "packages_config")
-PACKAGE_MANAGEMENT_STYLE = ("packagereference", "packages_config", "mixed", "none")
+PACKAGE_DECLARATION_SOURCE = ("packagereference", "packages_config", "package_json", "lockfile")  # last two: npm
+PACKAGE_MANAGEMENT_STYLE = ("packagereference", "packages_config", "mixed", "none", "npm")
 REPOSITORY_ARTIFACT_CATEGORY = (
     "build",
     "package",
@@ -338,8 +339,25 @@ class CatalogRevision(Base):
     )
 
 
+class TechStack(Base):
+    """A tech stack the platform can work with (dotnet, npm, later others). Reference data: a row tags nothing. Which
+    stacks are switched on is the ENABLED_TECH_STACKS setting (app.techstacks), not this table."""
+
+    __tablename__ = "tech_stacks"
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    display_name: Mapped[str] = mapped_column(Text, nullable=False)
+    project_languages: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    package_manager: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="planned")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+
 class Engagement(Base):
     __tablename__ = "engagements"
+
+    # The target per tech stack, e.g. {"dotnet": "net10.0", "node": "22"}. NULL: only target_framework applies.
+    target_runtimes: Mapped[dict | None] = mapped_column(JSONB)
 
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     client_name: Mapped[str] = mapped_column(Text, nullable=False)
@@ -863,6 +881,9 @@ class Repository(Base):
 
     __tablename__ = "repositories"
 
+    # The tech stacks found in the repository, for the list's filter. NULL: not recorded (legacy, .NET).
+    tech_stacks: Mapped[list | None] = mapped_column(JSONB)
+
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
@@ -1063,6 +1084,10 @@ class Project(Base):
 
     __tablename__ = "projects"
 
+    # The project's tech stack (tech_stacks.id). NULL is a legacy row, which is .NET until the one-time
+    # assignment script runs (docs/DATA-MODEL-MULTI-TECH-STACK.html).
+    tech_stack_id: Mapped[str | None] = mapped_column(Text, ForeignKey("tech_stacks.id"))
+
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
     )
@@ -1177,6 +1202,10 @@ class ProjectPackage(Base):
     `packages.config` entry. See 19-SOLUTION-DISCOVERY.md Part C."""
 
     __tablename__ = "project_packages"
+
+    # The project's tech stack (tech_stacks.id). NULL is a legacy row, which is .NET until the one-time
+    # assignment script runs (docs/DATA-MODEL-MULTI-TECH-STACK.html).
+    tech_stack_id: Mapped[str | None] = mapped_column(Text, ForeignKey("tech_stacks.id"))
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid()
@@ -1463,6 +1492,10 @@ class Extractor(Base):
 
     __tablename__ = "extractors"
 
+    # The project's tech stack (tech_stacks.id). NULL is a legacy row, which is .NET until the one-time
+    # assignment script runs (docs/DATA-MODEL-MULTI-TECH-STACK.html).
+    tech_stack_id: Mapped[str | None] = mapped_column(Text, ForeignKey("tech_stacks.id"))
+
     name: Mapped[str] = mapped_column(Text, primary_key=True)
     description: Mapped[str | None] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, nullable=False)
@@ -1674,6 +1707,10 @@ class ResolutionDerivation(Base):
 
     __tablename__ = "resolution_derivations"
 
+    # The project's tech stack (tech_stacks.id). NULL is a legacy row, which is .NET until the one-time
+    # assignment script runs (docs/DATA-MODEL-MULTI-TECH-STACK.html).
+    tech_stack_id: Mapped[str | None] = mapped_column(Text, ForeignKey("tech_stacks.id"))
+
     resolution_id: Mapped[str] = mapped_column(Text, ForeignKey("item_resolutions.id"), primary_key=True)
     dependent_item_id: Mapped[str] = mapped_column(Text, ForeignKey("catalog_items.id"), primary_key=True)
     # The leading item: the resolution's own item, kept for keyed lookups.
@@ -1754,6 +1791,9 @@ class EngagementDecision(Base):
     )
     engagement_id: Mapped[str] = mapped_column(Text, ForeignKey("engagements.id"), nullable=False)
     item_id: Mapped[str] = mapped_column(Text, ForeignKey("catalog_items.id"), nullable=False)
+    # The one tech stack this decision covers (tech_stacks.id). NULL: every tech stack the item is bound to, which is what
+    # every decision from before tech stacks means (docs/DATA-MODEL-MULTI-TECH-STACK.html, section 6).
+    tech_stack_id: Mapped[str | None] = mapped_column(Text, ForeignKey("tech_stacks.id"))
     # Nullable: a pending decision may not have chosen yet. Approval requires it.
     resolution_id: Mapped[str | None] = mapped_column(Text, ForeignKey("item_resolutions.id"))
     # What was on the menu when the decision was taken. The menu grows
@@ -1821,6 +1861,7 @@ class EngagementDecision(Base):
             "uq_engagement_decisions_live",
             "engagement_id",
             "item_id",
+            "tech_stack_id",
             "category",
             "path_file",
             "path_value",
@@ -2154,6 +2195,10 @@ class PackageAssessment(Base):
 
     __tablename__ = "package_assessments"
 
+    # The project's tech stack (tech_stacks.id). NULL is a legacy row, which is .NET until the one-time
+    # assignment script runs (docs/DATA-MODEL-MULTI-TECH-STACK.html).
+    tech_stack_id: Mapped[str | None] = mapped_column(Text, ForeignKey("tech_stacks.id"))
+
     id: Mapped[str] = mapped_column(Text, primary_key=True)
     repository_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False
@@ -2209,7 +2254,7 @@ class PackageAssessment(Base):
             name="ck_package_assessments_breaking_evidence",
         ),
         CheckConstraint(
-            "feed_source IS NULL OR feed_source IN ('client_feed', 'nuget_org_fallback')",
+            "feed_source IS NULL OR feed_source IN ('client_feed', 'nuget_org_fallback', 'npm_registry')",
             name="ck_package_assessments_feed_source",
         ),
         CheckConstraint("confidence >= 0 AND confidence <= 1", name="ck_package_assessments_confidence"),
@@ -2224,6 +2269,10 @@ class PackageLookupCache(Base):
     cleared by the demo reset."""
 
     __tablename__ = "package_lookup_cache"
+
+    # The project's tech stack (tech_stacks.id). NULL is a legacy row, which is .NET until the one-time
+    # assignment script runs (docs/DATA-MODEL-MULTI-TECH-STACK.html).
+    tech_stack_id: Mapped[str | None] = mapped_column(Text, ForeignKey("tech_stacks.id"))
 
     feed_url_normalised: Mapped[str] = mapped_column(Text, primary_key=True)
     package_id: Mapped[str] = mapped_column(Text, primary_key=True)
@@ -3423,6 +3472,85 @@ class ToolchainCheck(Base):
     checked_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     ready: Mapped[bool] = mapped_column(Boolean, nullable=False)
     result: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+
+class ItemTechStackBinding(Base):
+    """An item's detection, excluded roles and engine guidance on one tech stack
+    (docs/DATA-MODEL-MULTI-TECH-STACK.html, "New tables"). An item with no binding keeps the detection on
+    `catalog_items` and behaves as before. Soft delete and deprecate stay separate (CLAUDE.md rule 7)."""
+
+    __tablename__ = "item_tech_stack_bindings"
+
+    item_id: Mapped[str] = mapped_column(Text, ForeignKey("catalog_items.id"), primary_key=True)
+    tech_stack_id: Mapped[str] = mapped_column(Text, ForeignKey("tech_stacks.id"), primary_key=True)
+    detection: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    excluded_roles: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    engine_guidance: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default="not_ready")
+    state_reason: Mapped[dict | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="active")
+    deleted_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[str | None] = mapped_column(Text)
+    seeded_hash: Mapped[str | None] = mapped_column(Text)
+    edit_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+
+    __table_args__ = (
+        CheckConstraint(f"state IN {READINESS_STATE}", name="ck_item_tech_stack_bindings_state"),
+        CheckConstraint(f"status IN {ITEM_STATUS}", name="ck_item_tech_stack_bindings_status"),
+    )
+
+
+class ResolutionTechStackVariant(Base):
+    """One tech stack's form of a resolution: its guidance, impact rules and flags. A resolution with no variant for a
+    stack is not offered for it (docs/DATA-MODEL-MULTI-TECH-STACK.html, "New tables")."""
+
+    __tablename__ = "resolution_tech_stack_variants"
+
+    resolution_id: Mapped[str] = mapped_column(Text, ForeignKey("item_resolutions.id"), primary_key=True)
+    tech_stack_id: Mapped[str] = mapped_column(Text, ForeignKey("tech_stacks.id"), primary_key=True)
+    # The resolution's own item, kept for keyed lookups.
+    item_id: Mapped[str] = mapped_column(Text, ForeignKey("catalog_items.id"), nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    target_description: Mapped[str | None] = mapped_column(Text)
+    engine_guidance: Mapped[str | None] = mapped_column(Text)
+    impact_rules: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    effort: Mapped[str | None] = mapped_column(Text)
+    consumer_impact: Mapped[str | None] = mapped_column(Text)
+    linux_compatible: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    container_ready: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="active")
+    deleted_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[str | None] = mapped_column(Text)
+    seeded_hash: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        CheckConstraint("effort IS NULL OR effort IN " + str(EFFORT), name="ck_resolution_tech_stack_variants_effort"),
+        CheckConstraint("consumer_impact IS NULL OR consumer_impact IN " + str(CONSUMER_IMPACT),
+                        name="ck_resolution_tech_stack_variants_consumer_impact"),
+        CheckConstraint(f"status IN {ITEM_STATUS}", name="ck_resolution_tech_stack_variants_status"),
+        # At most one live default per item and tech stack. Exactly one is a later, additive trigger.
+        Index("uq_resolution_variants_one_default", "item_id", "tech_stack_id", unique=True,
+              postgresql_where=text("is_default AND deleted_at IS NULL")),
+    )
+
+
+class SignalTechStackSupport(Base):
+    """Whether one tech stack's scan can see a signal, and which extractor claims it
+    (docs/DATA-MODEL-MULTI-TECH-STACK.html, "New tables")."""
+
+    __tablename__ = "signal_tech_stack_support"
+
+    signal_name: Mapped[str] = mapped_column(Text, ForeignKey("signal_registry_entries.name"), primary_key=True)
+    tech_stack_id: Mapped[str] = mapped_column(Text, ForeignKey("tech_stacks.id"), primary_key=True)
+    extractor_name: Mapped[str] = mapped_column(Text, ForeignKey("extractors.name"), nullable=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default="not_ready")
+    state_reason: Mapped[dict | None] = mapped_column(JSONB)
+    introduced_in_version: Mapped[str] = mapped_column(Text, nullable=False)
+    seeded_hash: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        CheckConstraint(f"state IN {READINESS_STATE}", name="ck_signal_tech_stack_support_state"),
+    )
 
 
 HARDCODED_PATH_METHOD = ("rule", "llm", "review", "pending")

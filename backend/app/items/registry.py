@@ -57,6 +57,10 @@ def upsert_extractor(db: Session, data: dict) -> tuple[models.Extractor, bool]:
     extractor.emits = sorted(set(data.get("emits", [])))
     extractor.planned_emits = sorted(set(data.get("planned_emits", [])))
     extractor.owner_team = data.get("owner_team")
+    # The tech stack an extractor belongs to (extractors.tech_stack_id), set only when the declaration says so: an
+    # existing .NET extractor has no key, so its NULL (legacy, which is .NET) is never overwritten.
+    if "tech_stack_id" in data:
+        extractor.tech_stack_id = data["tech_stack_id"]
     extractor.updated_at = readiness._now()
     return extractor, created
 

@@ -141,6 +141,93 @@ def item_state(
     return "not_ready", {"state": "not_ready", "reason_code": "signal_not_ready", "blocking_signals": blocking}
 
 
+# ---------- per tech stack readiness (docs/DATA-MODEL-MULTI-TECH-STACK.html, section 5) ----------
+# Support row state, then binding state, then an item rollup: "ready if any live binding is ready". The same cascade as
+# above, one level down: whether a tech stack's scan can see a signal is that stack's own answer.
+
+
+def support_state(support: models.SignalTechStackSupport, extractors: dict[str, models.Extractor]) -> tuple[str, dict | None]:
+    extractor = extractors.get(support.extractor_name)
+    if extractor is not None and extractor.status == "implemented" and support.signal_name in extractor.emits:
+        return "ready", None
+    return "not_ready", {"state": "not_ready", "reason_code": "extractor_not_implemented",
+                         "expected_extractor": support.extractor_name}
+
+
+def binding_state(binding: models.ItemTechStackBinding, supports: dict[tuple[str, str], models.SignalTechStackSupport],
+                  ) -> tuple[str, dict | None]:
+    """A binding is ready when every signal its detection reads is supported on its tech stack and that support is
+    ready. A signal with no support row for the stack is not seen by that stack's scan at all."""
+    detection = binding.detection
+    referenced = sorted(referenced_signal_names(detection))
+    if not referenced and not detection.get("match", {}).get("metadata"):
+        return "not_ready", {"state": "not_ready", "reason_code": "signal_mapping_pending", "blocking_signals": []}
+    blocking = []
+    for name in referenced:
+        support = supports.get((binding.tech_stack_id, name))
+        if support is None:
+            blocking.append({"signal": name, "reason_code": "signal_not_supported", "tech_stack": binding.tech_stack_id})
+        elif support.state != "ready":
+            blocking.append({"signal": name, "reason_code": "extractor_not_implemented",
+                             "expected_extractor": support.extractor_name, "tech_stack": binding.tech_stack_id})
+    if not blocking:
+        return "ready", None
+    return "not_ready", {"state": "not_ready", "reason_code": "signal_not_ready", "blocking_signals": blocking}
+
+
+def _live_bindings(db: Session, item_id: str | None = None) -> dict[str, list[models.ItemTechStackBinding]]:
+    query = db.query(models.ItemTechStackBinding).filter(models.ItemTechStackBinding.deleted_at.is_(None))
+    if item_id is not None:
+        query = query.filter(models.ItemTechStackBinding.item_id == item_id)
+    result: dict[str, list[models.ItemTechStackBinding]] = {}
+    for binding in query.order_by(models.ItemTechStackBinding.item_id, models.ItemTechStackBinding.tech_stack_id):
+        result.setdefault(binding.item_id, []).append(binding)
+    return result
+
+
+def _recompute_support(db: Session, extractors: dict[str, models.Extractor],
+                       rows: list[models.SignalTechStackSupport] | None = None) -> list[dict]:
+    changed = []
+    for support in (db.query(models.SignalTechStackSupport) if rows is None else rows):
+        state, reason = support_state(support, extractors)
+        if state != support.state:
+            changed.append({"signal": support.signal_name, "tech_stack": support.tech_stack_id,
+                            "from": support.state, "to": state})
+        support.state, support.state_reason = state, reason
+    return changed
+
+
+def _apply_bindings(item: models.CatalogItem, bindings: list[models.ItemTechStackBinding],
+                    supports: dict[tuple[str, str], models.SignalTechStackSupport]) -> None:
+    """Each live binding's state, then the item's rollup: ready if any live binding is ready."""
+    for binding in bindings:
+        binding.state, binding.state_reason = binding_state(binding, supports)
+    if any(b.state == "ready" for b in bindings):
+        item.state, item.state_reason = "ready", None
+    else:
+        item.state = "not_ready"
+        item.state_reason = {"state": "not_ready", "reason_code": "no_tech_stack_ready",
+                             "tech_stacks": {b.tech_stack_id: b.state_reason for b in bindings}}
+
+
+def recompute_bindings(db: Session, item: models.CatalogItem,
+                       extractors: dict[str, models.Extractor] | None = None) -> bool:
+    """The item's bindings and its rollup, after the legacy computation. False when the item has no live binding,
+    which leaves its state exactly as the legacy detection gave it. Only the support rows of the item's own tech
+    stacks are recomputed (an import recomputes item after item; refresh_readiness does every row at once)."""
+    bindings = _live_bindings(db, item.id).get(item.id)
+    if not bindings:
+        return False
+    db.flush()
+    if extractors is None:
+        extractors = {e.name: e for e in db.query(models.Extractor).all()}
+    stacks = {b.tech_stack_id for b in bindings}
+    rows = db.query(models.SignalTechStackSupport).filter(models.SignalTechStackSupport.tech_stack_id.in_(stacks)).all()
+    _recompute_support(db, extractors, rows)
+    _apply_bindings(item, bindings, {(s.tech_stack_id, s.signal_name): s for s in rows})
+    return True
+
+
 # ---------- propagation ----------
 
 
@@ -159,10 +246,11 @@ def recompute_item(db: Session, item: models.CatalogItem) -> bool:
     signals = {s.name: s for s in db.query(models.SignalRegistryEntry).all()}
     extractors = {e.name: e for e in db.query(models.Extractor).all()}
     state, reason = item_state(item.detection, signals, _declared_by(extractors))
-    changed = state != item.state
+    before = item.state
     item.state = state
     item.state_reason = reason
-    return changed
+    recompute_bindings(db, item, extractors)  # an item with a live binding is the rollup of its bindings instead
+    return item.state != before
 
 
 def refresh_readiness(db: Session, touched_signals: set[str] | None = None) -> dict:
@@ -192,8 +280,20 @@ def refresh_readiness(db: Session, touched_signals: set[str] | None = None) -> d
     affected = {entry["signal"] for entry in changed_signals} | (touched_signals or set())
     declared_by = _declared_by(extractors)
 
+    support_changes = _recompute_support(db, extractors)
+    supports = {(s.tech_stack_id, s.signal_name): s for s in db.query(models.SignalTechStackSupport)}
+    bound = _live_bindings(db)
+
     changed_items: list[dict] = []
     for item in db.query(models.CatalogItem).order_by(models.CatalogItem.id):
+        if item.id in bound:
+            # The rollup of its bindings, whichever signal moved: a support row can change without a signal changing.
+            before = item.state
+            _apply_bindings(item, bound[item.id], supports)
+            if item.state != before:
+                changed_items.append({"item_id": item.id, "from": before, "to": item.state})
+                item.updated_at = _now()
+            continue
         if not affected & referenced_signal_names(item.detection):
             continue
         state, reason = item_state(item.detection, signals, declared_by)
@@ -205,4 +305,4 @@ def refresh_readiness(db: Session, touched_signals: set[str] | None = None) -> d
             item.updated_at = _now()
 
     db.flush()
-    return {"signals_changed": changed_signals, "items_changed": changed_items}
+    return {"signals_changed": changed_signals, "items_changed": changed_items, "support_changed": support_changes}

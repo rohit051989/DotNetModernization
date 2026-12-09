@@ -724,6 +724,13 @@ after a run that completes. Both engines alike: this decides whether inputs are 
 A scope step before preparation: the dev team chooses which of a repository's solutions and projects its conversions
 cover, and the rest are left untouched (backend `app.scope`; the repository page's Scope tab).
 
+**React.** A React repository has the Scope tab too: its projects are its `package.json` files (a monorepo has several; a
+single app has one, which must stay kept). An excluded project is not in the conversion's model (`engine/inputs/stack.py`): none of
+its findings, its commands or its tests, and the instructions have the same "Conversion scope" section naming it. The shared
+model carries it, so both engines get it (rule 20): Copilot and Claude Code name the project in their instructions, and Claude
+Code's settings deny edits in its folder (`claude.excluded_edit_rules`). Not for React: `in-scope.sln` (MSBuild), solutions, and
+project dependencies (an npm workspace's links are not read), so the dependency check never refuses a React save.
+
 **The rules.**
 
 - **The project is the unit of scope.** Selecting or deselecting a solution is a shortcut for its projects:
@@ -1461,6 +1468,34 @@ Rule 20, for each engine:
   container and the manifests' probes on its paths.
 - **Claude Code**: applied. The same through the mechanics table. The parity test passes, and the coverage test checks
   every guided resolution in both engines.
+
+## Part Q addendum — Conversion inputs of another tech stack: React / npm (2026-12-02)
+
+A repository's React / npm projects get conversion inputs from the same content model and the same two renderers
+(`backend/app/engine/inputs/stack.py`; `collect.py`'s .NET model is untouched). A model carries `techStack`; with it set,
+`render.work_items`, `render.commands`, `render.without_guidance` and `render.render` hand over to `stack.py`.
+
+- **Work items:** one per change that has an instruction, chosen as for .NET (the engagement's decision, else the default),
+  from the stack's own variant of the resolution. A resolution with no live variant for the stack is never offered or chosen.
+  A decision for the stack wins over one that covers every stack. Ordered by phase, then by name.
+  A soft-deleted binding gives no guidance (2026-12-08): the item's own guidance is used, as when it has no binding. Both
+  engines: applied, since both render the one model.
+- **Commands:** the repository's own `npm ci`, `npm run build` and `npm test`, per project folder (`npm --prefix <folder> ...`;
+  none for a project at the root).
+- **Rules and decision sheet:** written once, in GitHub Copilot's form, with no .NET term (a test refuses `dotnet` and `.sln`).
+  The rules forbid hiding a failure (`@ts-ignore`, `eslint-disable`, a skipped test, `--legacy-peer-deps`).
+- **Both engines (rule 20):** GitHub Copilot: applied (`.github/upgrades/skills/`, `copilot-instructions.md`, the decision sheet).
+  Claude Code: applied through `claude.MECHANICS`; it gets no `.claude/agents/` (the three are .NET's) and no assessment
+  addendum. The parity test (`tests/test_engine_stack.py`) compares each work item's body in both.
+- **Preparation (`app/engine/convert_stack.py`):** `convert.prepare` hands over when a repository has React / npm projects and
+  none of .NET. The branch `conversion/<n>`, its worktree, both engines' inputs committed as the platform, the conversion
+  record (with `techStack` and `commands`) and the runbook are as for .NET, so status, refresh and the Conversion tab are the
+  same. The runbook and the first message are npm's (`templates/conversion-runbook-npm*.md`; GitHub Copilot in VS Code agent
+  mode reading the work items by path, Claude Code from the worktree). A repository with .NET projects keeps its .NET
+  conversion unchanged, and its npm projects are not prepared (a repository with both is a later decision).
+- **Not built yet:** the conversion's scope (a project left out), the assessment addendum, the helper agents, impact rules
+  for npm, the platform's package step (package changes go to the engine as instructions), and verification of the result
+  (`verify` is refused for an npm conversion; the branch's commits are reviewed by hand).
 
 ## Part Q addendum — Stages before the conversion: review and external preparation (2026-11-27)
 

@@ -1,4 +1,5 @@
 import type { DashboardStepBrief } from '../types/dashboard'
+import { isNotApplicable } from './stepStatus'
 
 interface Segment {
   tone: string
@@ -17,7 +18,6 @@ interface DiscoveryProgressBarProps {
 const SKIP_REASON_TITLES: Record<string, string> = {
   POLICY_DISABLED_GLOBAL: 'disabled globally',
   POLICY_DISABLED_ENGAGEMENT: 'disabled for this engagement',
-  CONDITION_FALSE: 'not applicable — condition false',
   TIER_NOT_APPLICABLE: 'not applicable for this tier',
   UPSTREAM_SKIPPED: 'skipped — upstream step skipped',
   CASCADED_POLICY: 'skipped — cascaded from a disabled step',
@@ -56,7 +56,10 @@ function segmentFor(step: DashboardStepBrief): Segment {
  * not-implemented grey hatched, failed red, running amber pulsing, waiting (paused) amber, pending
  * (not yet reached, no row at all) empty. At a glance it shows which steps
  * are real and which are stubs — see 16-DASHBOARD-SPEC.md Band 2. */
-export function DiscoveryProgressBar({ steps, stepsTotal, onClick }: DiscoveryProgressBarProps) {
+export function DiscoveryProgressBar({ steps: allSteps, stepsTotal: allTotal, onClick }: DiscoveryProgressBarProps) {
+  // Steps that do not apply to the repository (a false `when:` condition) are left out, and out of the total.
+  const steps = allSteps.filter((s) => !isNotApplicable(s))
+  const stepsTotal = allTotal - (allSteps.length - steps.length)
   const pending = Math.max(0, stepsTotal - steps.length)
   const segments: Segment[] = [
     ...steps.map(segmentFor),

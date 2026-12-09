@@ -32,6 +32,7 @@ from app import models
 from app.config import settings
 from app.db import make_engine
 from app.workflow import processes
+from app.techstacks.filters import dotnet_sql
 
 JOB = "phase0-repository-discovery"
 BACKEND = Path(__file__).resolve().parents[3]
@@ -168,10 +169,11 @@ def newer_than_snapshot(db: Session, repository_id) -> list[dict]:
     take a release published after the experiment's snapshot. Upgraded, never unresolved or unknown; reported apart."""
     from sqlalchemy import text
 
-    rows = db.execute(text("""
+    rows = db.execute(text(f"""
         SELECT p.relative_path, a.package_id, a.current_version, a.recommended_version
         FROM package_assessments a JOIN projects p ON p.id = a.project_id
         WHERE a.repository_id = :r AND a.outcome = 'current' AND a.outcome_reason LIKE :reason
+          AND {dotnet_sql('a')}
         ORDER BY p.relative_path, a.package_id"""), {"r": repository_id, "reason": NEWER_THAN_LOOKUPS + "%"})
     return [{"project": project, "package": package, "version": version, "snapshotRecommended": recommended}
             for project, package, version, recommended in rows]
