@@ -350,7 +350,7 @@ on the later item's approaches when they are written.
 
 | First | Then | Why this order | What goes wrong reversed |
 |---|---|---|---|
-| `windows-auth-connection-string` | `sensitive-config-key` | Fix authentication while the connection string is still in the config file, then move it to an OCP4 Secret | The auth fix has to edit a Secret, not a config file: different `allowed_paths` and a different approach for the same finding |
+| `windows-auth-connection-string` | `secret-in-repository` | Fix authentication while the connection string is still in the config file, then move it to an OCP4 Secret | The auth fix has to edit a Secret, not a config file: different `allowed_paths` and a different approach for the same finding |
 | `serilog-file-sink` | `hardcoded-windows-path` | Removing the file sink removes its path with it | A path about to be deleted is externalised first, and the work list carries a spurious occurrence |
 | `wcf-service-host` → ASP.NET Core web host: its configuration migration | `hardcoded-windows-path`, `unqualified-hostname`, and any item fixing a value held in a Web Deploy SetParam file | The host's move to ASP.NET Core moves each environment's values out of `SetParam.xml` into `appsettings.{Environment}.json` and deletes the SetParam files (`33-IMPACT-ANALYSIS.md`, `deploy_parameter_files`). The fixes then apply where the values now live | A fix edits a SetParam file the host conversion is about to delete: the edit is lost, or carried across by hand. `impact-analysis` reports the pair as a `delete_with_change` conflict on each SetParam file, and wherever it recurs across the estate, as one catalog rule conflict: the rule pair is the catalog's, not the application's |
 | `package-upgrade-safe` | `package-upgrade-breaking` — **one unit** for the same package | Bump the version everywhere the package is referenced, then fix the call sites, in one change (`30-DEPENDENCY-ASSESSMENT.md` Part D2). One package can be safe in one project and breaking in another | Fixing call sites first writes against an API the project does not reference yet; bumping only the safe projects splits the solution across two versions of one library, and bumping alone leaves the build broken in between |
@@ -362,9 +362,9 @@ An item's description states its constraints in one paragraph, read by the input
 x", "runs AFTER x", "runs as ONE UNIT with x", or "runs FIRST" (before every other change of
 the repository; 2026-11-25). Items in one unit are one task and one commit.
 
-Same-line pairs that are *not* ordered: an XML connection string also fires
-`sensitive-config-key` through its `connectionString` attribute. That is the first row
-above, not a separate constraint.
+Same-line pairs that are *not* ordered: an XML connection string that carries a password
+also fires `secret-in-repository` (before registry 1.18.0, `sensitive-config-key` fired on
+every connection string). That is the first row above, not a separate constraint.
 
 ### Repository-level signals are visible to every project
 
@@ -477,7 +477,7 @@ come from registry 1.17.0: APIs only .NET Framework has, in class libraries. Eac
 occurrence, on whichever lines (`occurrence_source.also` joins a file's existing occurrence with the same value).
 `directory-services-usage` also locates the signed-in user's identity checks (`CURRENT_USER_IDENTITY_CHECK`), through an
 `atLeast` group its first condition always meets: a signal can locate places without being a reason the item applies.
-From fingerprinting 1.13.0 (2026-12-04) that signal also marks a directory lookup of one account's groups: a method that
+From fingerprinting 1.14.0 (2026-12-04; 1.13.0 in our source, before it met the credential extractor) that signal also marks a directory lookup of one account's groups: a method that
 asks for `memberof` with a filter on one account (`samaccountname` or `userprincipalname`, with a value, never a
 literal), directly or through the code's own directory helper.
 
@@ -720,7 +720,7 @@ condition in the last column changes.
 
 | Signals | Why no item | Revisit when |
 |---|---|---|
-| Redis — `STACKEXCHANGE_REDIS_PACKAGE`, `REDIS_CONNECTION_CONFIG` | The client runs on Linux unchanged. The real work — endpoint, TLS, password as a Secret — is configuration, covered by `sensitive-config-key` and the outbound inventory (`outbound-invocation-inventory`) | A Redis-specific conversion appears (e.g. a Windows-only cache provider) |
+| Redis — `STACKEXCHANGE_REDIS_PACKAGE`, `REDIS_CONNECTION_CONFIG` | The client runs on Linux unchanged. The real work — endpoint, TLS, password as a Secret — is configuration, covered by `secret-in-repository` and the outbound inventory (`outbound-invocation-inventory`) | A Redis-specific conversion appears (e.g. a Windows-only cache provider) |
 | Kafka — `CONFLUENT_KAFKA_PACKAGE`, `KAFKA_BOOTSTRAP_CONFIG` | Confluent.Kafka ships Linux native libraries and runs unchanged. The one real risk, **SASL/GSSAPI (Kerberos) authentication, cannot be assessed from these signals: it needs a new config signal** for the `sasl.mechanism` / `SaslMechanism` setting before an item can detect it | That signal is registered |
 | Vault — `VAULTSHARP_PACKAGE`, `VAULT_CONFIG` | Works on Linux. The work is a platform choice (Kubernetes auth method, or Vault Agent injection instead of the SDK) the client makes once, not a per-project finding | The engagement's secret-delivery pattern is decided |
 | Entity Framework 6 — `ENTITYFRAMEWORK_PACKAGE`, `SYSTEM_DATA_ENTITY_NAMESPACE` | EF6 6.3+ runs on .NET 8/10. Porting to EF Core is an optional decision, not a blocker | A client wants EF Core as a target state |
@@ -1424,6 +1424,7 @@ seed after the authored items.
 | `aspnet-webforms` | Detects on `EXPOSES_WEBFORMS_UI`. The `.aspx` pages and their code-behind may sit in different projects from the site's configuration |
 | `fx-aspnet-mvc` | Detects on `EXPOSES_HTTP_API`. The controllers may be in a library separate from the web project |
 | `asmx-service` | Detects on `EXPOSES_ASMX_SERVICE` |
+| `fx47-class-library` | Excluded on `ASMX_FILE`, `WEB_METHOD_ATTRIBUTE` and `EXPOSES_ASMX_SERVICE`: an ASMX web service project (OutputType Library) is not a class library. Renamed ".NET Framework class library": it detects every .NET Framework version, not only 4.7 |
 | `aspnetcore-rest-api-legacy` | Unchanged. Its signals (the ASP.NET Core package and the legacy API constructs) sit on the same project by construction |
 | `wcf-nettcp-client` | New resolution `migrate-to-service-protocol`: an internal client whose service is being re-platformed moves to whatever the service will expose |
 

@@ -330,6 +330,8 @@ def _resolve_batch_status(exit_status: str, stub_policy: str, on_failure: str) -
         return ("COMPLETED", False) if stub_policy == "continue" else ("FAILED", True)
     if exit_status == "AWAITING_APPROVAL":
         return "STOPPED", True
+    if exit_status == "WAITING":           # paused: app.workflow.waiting continues this same execution later
+        return "WAITING", True
     # TIMED_OUT and STALLED (release 5): failures, told apart so the job page can say which, and why.
     if exit_status in ("FAILED", "TIMED_OUT", "STALLED"):
         return "FAILED", on_failure != "continue"
@@ -682,7 +684,8 @@ def _invoke_step(
     step_execution.stderr_tail = next(
         (d.message for d in result.diagnostics if d.code == "PROCESS_STDERR"), None
     )
-    step_execution.ended_at = _now()
+    # A waiting step has not ended: app.workflow.waiting ends it when it is resolved.
+    step_execution.ended_at = None if result.exit_status == "WAITING" else _now()
 
     if result.outputs:
         _register_artifacts(db, step_execution, job_execution, result.outputs)
@@ -760,8 +763,22 @@ def run_execution(
             for se in db.query(models.WfStepExecution).filter_by(job_execution_id=prior_execution.id)
         }
 
+    # Continuing this same execution after a step that waited (app.workflow.waiting): the steps it already ran
+    # (completed, skipped, or failed without halting) stay as they are, and the run goes on from the first step not
+    # run here. Nothing is carried from another execution.
+    done_here = {
+        se.step_name: se
+        for se in db.query(models.WfStepExecution).filter_by(job_execution_id=job_execution.id)
+        if se.ended_at is not None
+    }
+    if done_here:
+        prior_steps_by_name = {}
+
     resume_index = len(flow_steps)
     for i, node in enumerate(flow_steps):
+        if done_here:
+            resume_index = 0
+            break
         prior = prior_steps_by_name.get(node.step)
         allow_rerun = bool(node.restart and node.restart.allow_start_if_complete)
         if prior is None or prior.batch_status != "COMPLETED" or allow_rerun:
@@ -776,7 +793,7 @@ def run_execution(
     }
 
     job_execution.batch_status = "STARTED"
-    job_execution.started_at = _now()
+    job_execution.started_at = job_execution.started_at or _now()
     commit()
 
     run_base = _run_base_dir(db, instance, job_execution)
@@ -787,6 +804,9 @@ def run_execution(
     step_statuses: dict[str, str] = {}
 
     for i, node in enumerate(flow_steps):
+        if node.step in done_here:
+            step_statuses[node.step] = done_here[node.step].exit_status
+            continue
         if i < resume_index:
             carried = _carry_forward_step(db, job_execution, prior_steps_by_name[node.step])
             step_statuses[node.step] = carried.exit_status
@@ -858,7 +878,8 @@ def run_execution(
             job_execution.batch_status = step_execution.batch_status
             job_execution.exit_status = result.exit_status
             job_execution.exit_message = result.exit_message
-            job_execution.ended_at = _now()
+            # A waiting step pauses the execution, which has not ended: app.workflow.waiting continues it.
+            job_execution.ended_at = None if result.exit_status == "WAITING" else _now()
             db.flush()
             return job_execution
 

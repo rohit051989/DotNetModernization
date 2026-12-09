@@ -9,7 +9,7 @@ import { CollapsibleSection } from '../../components/CollapsibleSection'
 import { LimitedList } from '../../components/LimitedList'
 import { usePolling } from '../../hooks/usePolling'
 
-const BATCH_STATUS_OPTIONS = ['STARTING', 'STARTED', 'COMPLETED', 'FAILED', 'STOPPING', 'STOPPED', 'ABANDONED']
+const BATCH_STATUS_OPTIONS = ['STARTING', 'STARTED', 'WAITING', 'COMPLETED', 'FAILED', 'STOPPING', 'STOPPED', 'ABANDONED']
 const POLL_INTERVAL_MS = 5000
 
 function formatRelative(iso: string | null): string {

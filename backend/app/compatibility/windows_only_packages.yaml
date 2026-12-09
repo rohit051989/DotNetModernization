@@ -57,8 +57,8 @@ treatments:
   missing-ocp4-manifests: container
   custom-file-logger-provider: container
   serilog-file-sink: container
-  enterprise-vault-secret-reference: container
-  sensitive-config-key: container
+  secret-in-repository: container
+  certificate-in-repository: container
   unqualified-hostname: container
   aspnetcore-iis-hosting: container
   windows-build-pipeline: container

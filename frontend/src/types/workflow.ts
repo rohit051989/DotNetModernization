@@ -8,6 +8,7 @@ export type BatchStatus =
   | 'STOPPING'
   | 'STOPPED'
   | 'ABANDONED'
+  | 'WAITING'
   | 'UNKNOWN'
 
 export type ExitStatus = 'COMPLETED' | 'FAILED' | 'NOOP' | 'AWAITING_APPROVAL' | 'NOT_IMPLEMENTED' | 'SKIPPED' | string

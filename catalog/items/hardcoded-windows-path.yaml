@@ -1,28 +1,129 @@
+categories:
+- decision_needed: true
+  default_resolution: path-secret-store
+  description: Where the application loads a certificate or private key from (X509Certificate2, a .pfx / .pem / .key file).
+  id: CERTIFICATE
+  name: Certificate
+  recommendation: Load the certificate or key from the secret store (HashiCorp Vault, or an OpenShift Secret mounted as files), its location from configuration; never from the image or a host folder.
+  resolutions:
+  - path-secret-store
+- decision_needed: true
+  default_resolution: path-secret-store
+  description: 'A folder or file the application reads secrets from (passwords, keys, tokens): a vault agent''s or secret loader''s secret directory. Not a certificate.'
+  id: SECRET_LOCATION
+  name: Secret
+  recommendation: Read the secrets from the secret store (HashiCorp Vault, or an OpenShift Secret mounted as files), its location from configuration; never from a host folder.
+  resolutions:
+  - path-secret-store
+- decision_needed: true
+  default_resolution: externalize-path-setting
+  description: A settings file the application reads as its own configuration (for example an extra .json, .xml or .ini it loads at start-up).
+  id: CONFIGURATION
+  name: Configuration
+  recommendation: Load configuration from the application's own configuration sources (environment-specific settings, a ConfigMap or environment variables), not from a fixed file path.
+  resolutions:
+  - externalize-path-setting
+  - path-package-with-application
+- decision_needed: true
+  default_resolution: path-container-logging
+  description: Where the application or its host writes logs (a file logger's folder, a .log file, the IIS stdout log).
+  id: LOGGING
+  name: Log
+  recommendation: Write logs to the container's console (standard output), where the platform collects them; mount storage only where log files must be kept.
+  resolutions:
+  - path-container-logging
+  - path-mount-network-storage
+- decision_needed: true
+  default_resolution: path-mount-network-storage
+  description: 'Files the application only reads: documents, content, templates or input it opens and never changes.'
+  id: FILE_READ
+  name: File Read
+  recommendation: 'Read the files from storage outside the container: a mounted network volume (the default: the code keeps its file calls) or object storage. When the application runs in more than one container, every one of them reads the same files.'
+  resolutions:
+  - path-mount-network-storage
+  - path-object-storage
+- decision_needed: true
+  default_resolution: path-mount-network-storage
+  description: Where the application writes, creates, copies, moves or deletes its own data files (exports, uploads, archives, generated output).
+  id: FILE_WRITE
+  name: File Write
+  recommendation: 'Write to storage outside the container: a mounted network volume (the default) or object storage, its location from configuration. The container''s own disk is lost on restart and is not shared between containers.'
+  resolutions:
+  - path-mount-network-storage
+  - path-object-storage
+- decision_needed: true
+  default_resolution: path-mount-network-storage
+  description: 'Where the application exchanges files with another system: a drop folder another system writes to or reads from, or a remote endpoint it sends files to or fetches them from.'
+  id: FILE_EXCHANGE
+  name: File Exchange
+  recommendation: 'Exchange the files through storage both systems reach: a mounted network volume (the default), object storage, or FTP / SFTP; the location or endpoint from configuration.'
+  resolutions:
+  - path-mount-network-storage
+  - path-object-storage
+  - path-file-transfer
+- decision_needed: false
+  default_resolution: null
+  description: Where the application keeps temporary files it creates and discards.
+  id: TEMPORARY
+  name: Temporary
+  recommendation: 'No decision needed: use Path.GetTempPath() (/tmp in the container), never a fixed temporary path. Where the container''s root filesystem is read-only, the deployment mounts a writable emptyDir at /tmp.'
+  resolutions:
+  - path-retain-runtime
+- decision_needed: true
+  default_resolution: path-package-with-application
+  description: A library or assembly the application loads at run time (Assembly.LoadFrom, NativeLibrary.Load, DllImport). Not documentation or content files.
+  id: LIBRARY
+  name: Library / Assembly
+  recommendation: The library is part of the project's publish output and is loaded relative to the application (AppContext.BaseDirectory), or referenced as a package.
+  resolutions:
+  - path-package-with-application
+- decision_needed: true
+  default_resolution: path-package-with-application
+  description: A program the application starts (Process.Start), or the executable a host starts for it (IIS processPath).
+  id: EXECUTABLE
+  name: Executable
+  recommendation: The program ships in the container image and starts from there (the container's entry point replaces the IIS processPath).
+  resolutions:
+  - path-package-with-application
+- decision_needed: false
+  default_resolution: null
+  description: The application's own folders resolved at run time (ContentRootPath, WebRootPath, AppContext.BaseDirectory) and the files it reads from them.
+  id: APP_RUNTIME
+  name: Application Run-time
+  recommendation: 'No decision needed: ContentRootPath, WebRootPath and AppContext.BaseDirectory resolve correctly in the container; make sure the files are in the publish output.'
+  resolutions:
+  - path-retain-runtime
 category: configuration
 deleted: false
 description: |-
-  A C:\, G:\ or UNC path literal in C# source or a configuration value. None of these exist in a Linux container. Overlaps serilog-file-sink by design: a Serilog sink path is also a path literal. Conversion ordering (depends_on) resolves the overlap, detection does not.
+  A hardcoded path in C# source or a configuration value: a C:\, G:\ or UNC path literal, and every other path the hardcoded path analysis finds (docs/38-PATH-CLASSIFICATION.md). One occurrence per path, each with the category the LLM mapped it to; the decision is taken per category (one item plus one category is one decision), by the engagement: there is no default. Overlaps serilog-file-sink by design: a Serilog sink path is also a path literal. Conversion ordering (depends_on) resolves the overlap, detection does not.
   Conversion ordering (docs/28 Part E): runs AFTER serilog-file-sink, whose removal takes the sink's path with it; its occurrences here are then gone rather than externalised. Becomes a depends_on entry. Also runs AFTER wcf-service-host's move to an ASP.NET Core web host where that applies: a path in a Web Deploy SetParam file is fixed in the appsettings.{Environment}.json the host conversion moved it to.
 detection:
   match:
-    all:
+    all: []
+    any:
     - id: windows-path-literal
       signal:
         name: WINDOWS_PATH_LITERAL
-    any: []
+    - id: unc-path-literal
+      signal:
+        name: UNC_PATH_LITERAL
     atLeast: []
     metadata: []
     none: []
   occurrence_source:
-    group_by: source_path
+    also:
+    - UNC_PATH_LITERAL
+    group_by: source_path_and_value
+    paths: hardcoded-paths
     signal: WINDOWS_PATH_LITERAL
 engine_guidance: |-
-  A Windows path (one that starts with a drive letter, or a UNC path to a network share) written
-  into source code or a configuration value. These paths do not exist in a Linux container, so file
-  access fails at run time.
+  A hardcoded path (a drive letter, a UNC path to a network share, or another fixed location)
+  written into source code or a configuration value. These paths do not exist in a Linux container,
+  so file access fails at run time.
 excluded_roles: []
 id: hardcoded-windows-path
-name: Hardcoded Windows path literal
+name: Hardcoded path
 owner_team: null
 resolutions:
 - consumer_impact: low
@@ -49,6 +150,130 @@ resolutions:
   container_ready: true
   deleted: false
   derivations: []
+  description: Logs go to standard output, where the platform collects them, instead of files in a host folder.
+  effort: low
+  engine_guidance: |-
+    Write the logs to the console (standard output and standard error) through the logging provider
+    the application uses, and remove the file log path and any IIS stdout log setting. Do not write
+    log files inside the container.
+  id: path-container-logging
+  is_default: false
+  linux_compatible: true
+  name: Log to the container's console
+  notes: null
+  phase: 5
+  status: active
+  target_description: Console logging provider; stdout / stderr collected by the platform
+- consumer_impact: medium
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: Files are exchanged with the other system over FTP or SFTP instead of a shared Windows folder; the endpoint comes from configuration and its credentials from the secret store.
+  effort: medium
+  engine_guidance: |-
+    Exchange the files with the other system over FTP or SFTP: read the endpoint and folder from
+    configuration and the credentials from the secret store. Do not write a UNC path or a drive
+    letter, and do not put credentials in code or configuration files.
+  id: path-file-transfer
+  is_default: false
+  linux_compatible: true
+  name: Transfer over FTP / SFTP
+  notes: null
+  phase: 5
+  status: active
+  target_description: FTP / SFTP endpoint from configuration, credentials from the secret store
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: A network share is mounted into the container as a persistent volume; the code keeps its file calls and reads the mount path from configuration. Every container of the application sees the same files.
+  effort: low
+  engine_guidance: |-
+    Read the share's location from configuration, where the value is the path of a volume mounted
+    into the container; keep the file calls. Do not write a UNC path or a drive letter.
+  id: path-mount-network-storage
+  is_default: false
+  linux_compatible: true
+  name: Mount network storage
+  notes: null
+  phase: 5
+  status: active
+  target_description: Persistent volume backed by network storage (NFS / SMB), path from configuration
+- consumer_impact: medium
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: The code reads and writes the files through an object storage client (S3-compatible or Azure Blob) instead of the file system; the bucket and its credentials come from configuration and the secret store.
+  effort: high
+  engine_guidance: |-
+    Read and write the files through the object storage client the application uses (or add one:
+    S3-compatible or Azure Blob), the bucket or container from configuration and its credentials
+    from the secret store. Do not write a UNC path, a drive letter or a mounted folder path.
+  id: path-object-storage
+  is_default: false
+  linux_compatible: true
+  name: Use object / blob storage
+  notes: null
+  phase: 5
+  status: active
+  target_description: Object / blob storage (S3-compatible or Azure Blob) through its client library
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: A file the application only reads (content, a library) ships in the container image and is read from an application-relative path.
+  effort: low
+  engine_guidance: |-
+    Add the file to the application's output or image, and read it from a path relative to the
+    content root or `AppContext.BaseDirectory`. Keep the location configurable where the
+    configuration already names it.
+  id: path-package-with-application
+  is_default: false
+  linux_compatible: true
+  name: Package with the application
+  notes: null
+  phase: 5
+  status: active
+  target_description: File in the image, path relative to the content root or AppContext.BaseDirectory
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: 'The path is already resolved at run time (temp folder, application base directory) or used only by tests: no change, the location must exist in the container.'
+  effort: low
+  engine_guidance: |-
+    Make no change to this path: it is resolved at run time or used only by tests. Make sure the
+    folder it resolves to is writable in the container where the code writes to it.
+  id: path-retain-runtime
+  is_default: false
+  linux_compatible: true
+  name: 'Retain: resolved at run time'
+  notes: null
+  phase: 5
+  status: active
+  target_description: No change
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: A certificate, key or secret file is read from a secret mounted into the container or from a secret store, never from a host folder.
+  effort: medium
+  engine_guidance: |-
+    Read the certificate, key or secret from a location given by configuration, where the secret is
+    mounted into the container as files, or from the secret store the application already uses. Do
+    not write a host folder or a Windows path; do not copy secret material into the repository.
+  id: path-secret-store
+  is_default: false
+  linux_compatible: true
+  name: Load from a secret store
+  notes: null
+  phase: 5
+  status: active
+  target_description: Kubernetes / OpenShift Secret mounted as files, or the organisation's secret store; location from configuration
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
   description: Rewrite the literal to a fixed path under a volume mounted into the pod.
   effort: low
   engine_guidance: |-
@@ -59,9 +284,9 @@ resolutions:
   is_default: false
   linux_compatible: true
   name: Rewrite to a mounted Linux path
-  notes: Faster, but leaves a literal behind; the path is now fixed to the deployment manifest.
+  notes: 'Deprecated: it replaces one fixed path with another. Use Externalize to configuration or Mount network or object storage.'
   phase: 5
-  status: active
+  status: deprecated
   target_description: Literal /mnt/<volume>/... backed by a PVC
 scope: occurrence
 status: active

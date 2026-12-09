@@ -63,6 +63,11 @@ RULES: dict[tuple[str, str], str] = {
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/external/redact"): OWNER,
     # Which of its projects its conversions cover: saving prepares an unrun conversion again, on its machine.
     ("PUT", "/api/repositories/{repository_id}/scope"): OWNER,
+    # The LLM category mapping (38-PATH-CLASSIFICATION.md Part F): reading the agent's answers file, and preparing the
+    # pack again, both in the repository's run output.
+    ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/sync"): OWNER,
+    ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/prepare"): OWNER,
+    ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/open-vscode"): OWNER,
     # A job on the owner's repository.
     ("POST", "/api/workflow/executions/{execution_id}/resume"): EXECUTION_OWNER,
     ("POST", "/api/workflow/executions/{execution_id}/stop"): EXECUTION_OWNER,
@@ -81,6 +86,9 @@ ON_ITS_MACHINE = {
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/external/redact"),
     ("PUT", "/api/repositories/{repository_id}/scope"),
+    ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/sync"),
+    ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/prepare"),
+    ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/open-vscode"),
 }
 
 

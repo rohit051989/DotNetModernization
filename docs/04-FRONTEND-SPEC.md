@@ -503,7 +503,9 @@ with **Copy**, and a field for the folder (the command's own target by default);
 not the top of a clone of the same repository, and the dialog shows its message. **Forget my clone here** removes the
 record. An evidence file of a conversion, and an artifact no view reads (a SARIF export, a log), are only on the
 owner's machine, and say so instead of linking. The Conversion tab shows the
-conversions as their owner's machine last published them, with when. When the repository's machine cannot build or
+conversions as their owner's machine last published them, with when, each conversion's "Instructions for ..." (the
+selected engine's instruction files, with their text: `app.results.conversions.instructions`) included; there each
+file says whose machine has it instead of **Open in VS Code**. When the repository's machine cannot build or
 test its baseline on its own frameworks (36-COPILOT-ENHANCED-CONVERSION Part P), the header says so on every tab, in
 one line ("Baseline tests cannot run here: needs the .NET 8 runtime (x64)."), and the Conversion tab repeats it beside
 **Start the next conversion**, with each missing runtime or build tool, the projects that need it, what the machine
@@ -560,9 +562,18 @@ list's filters). Origin is the hierarchy step's own decision (`37-DEPENDENCY-HIE
 
 ## Dependency graph (repository page)
 
+The **Projects & fingerprint** tab lists, under Shared libraries, the repository's **Hardcoded paths**: every
+hardcoded file, network, URI or device path in its code and configuration, as Source file · Detected path · Path type ·
+**Category** (the LLM's, "Not categorised yet" until it has run) · Actual usage · Recommendation · **Target decision**
+· **LLM Suggestion** (Finding, Explanation, Recommended Action, Recommended Target Decision, or "—"), the source file linked to the code, with the
+count per category and the engagement's **target decision per category** above (`38-PATH-CLASSIFICATION.md` Parts
+H and I). The Work list's Hardcoded path item lists one value per path with "Category → decision".
+
 The repository page's **Dependency graph** tab (until release 7, the "Structure" section) shows the repository's
 dependency graph, as a node-link graph (React Flow, laid out top to bottom by dagre) or an indented tree. The section
-that was "Structure & fingerprint" is now **Projects & fingerprint**. Its behaviour, API and libraries are specified in `37-DEPENDENCY-HIERARCHY.md` Part E. In
+that was "Structure & fingerprint" is now **Projects & fingerprint**; under its framework distribution it lists the
+repository's **Shared libraries** (library projects two or more of its projects reference, each with the projects that
+use it, a page at a time). The graph's behaviour, API and libraries are specified in `37-DEPENDENCY-HIERARCHY.md` Part E. In
 short:
 - it opens on the roots; + and − expand and collapse, and nothing expands on a double click;
 - children load when a node is expanded, 20 at a time ("+N more");

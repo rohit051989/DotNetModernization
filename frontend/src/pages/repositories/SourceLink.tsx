@@ -12,6 +12,8 @@ type SourceLinkProps = {
   line: number
   className?: string
   title?: string
+  /** False: no "more ways to open" menu beside the link (a run of line numbers, where one menu per number crowds). */
+  menu?: boolean
   children: ReactNode
 }
 
@@ -234,7 +236,7 @@ function RecordCloneDialog({ repository, onClose, onRecorded }: {
   )
 }
 
-function EditorLink({ localPath, filePath, line, className, title, children }: SourceLinkProps & { localPath: string }) {
+function EditorLink({ localPath, filePath, line, className, title, menu = true, children }: SourceLinkProps & { localPath: string }) {
   const { editors, choice } = useEditorChoice()
   const { showToast } = useToast()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -306,18 +308,20 @@ function EditorLink({ localPath, filePath, line, className, title, children }: S
       >
         {children}
       </a>
-      <button
-        type="button"
-        aria-label={`More ways to open ${filePath}`}
-        aria-expanded={menuOpen}
-        onClick={(event) => {
-          event.stopPropagation()
-          setMenuOpen((open) => !open)
-        }}
-        className="ml-0.5 rounded px-0.5 align-baseline text-[10px] text-neutral-400 opacity-40 hover:bg-neutral-100 hover:text-neutral-700 group-hover/source:opacity-100 focus-visible:opacity-100"
-      >
-        ▾
-      </button>
+      {menu && (
+        <button
+          type="button"
+          aria-label={`More ways to open ${filePath}`}
+          aria-expanded={menuOpen}
+          onClick={(event) => {
+            event.stopPropagation()
+            setMenuOpen((open) => !open)
+          }}
+          className="ml-0.5 rounded px-0.5 align-baseline text-[10px] text-neutral-400 opacity-40 hover:bg-neutral-100 hover:text-neutral-700 group-hover/source:opacity-100 focus-visible:opacity-100"
+        >
+          ▾
+        </button>
+      )}
       {menuOpen && (
         <span
           role="menu"

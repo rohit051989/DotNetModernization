@@ -1,0 +1,21 @@
+{
+  "step_name": "path-classification",
+  "lifecycle_step_no": 8,
+  "display_name": "Hardcoded path discovery & classification",
+  "owner_code": "P",
+  "version": "1.0.0",
+  "owner_team": "platform",
+  "viewpoint": "DEVELOPMENT",
+  "implementation_status": "implemented",
+  "consumes": [],
+  "produces": [
+    {
+      "artifact_type": "path-classification",
+      "artifact_version": "1.0.0"
+    }
+  ],
+  "adapter_type": "python",
+  "adapter_config": {
+    "entrypoint": "app.steps.path_classification:run"
+  }
+}

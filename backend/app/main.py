@@ -24,6 +24,7 @@ from app.routers import (
     editors,
     hierarchy,
     decisions,
+    paths,
     estate,
     estate_pages,
     engagement_guidance,
@@ -140,12 +141,18 @@ async def lifespan(app: FastAPI):
     watch = platform_version.Watch(running)
     watch.start()
     _reconcile_orphaned_executions()
+    # Executions paused at a step that waits for something outside the platform (the LLM category mapping): checked
+    # every minute, and continued once resolved (app.workflow.waiting). A WAITING execution is not orphaned.
+    from app.workflow.waiting import Watcher
+    waiting = Watcher()
+    waiting.start()
     _report_existing_data()
     # No discovery run starts here: a conversion prepared for one engine gains the other's inputs at its next rescan
     # or prepare, and the Conversion tab says so until then (app.results.conversions).
     try:
         yield
     finally:
+        waiting.stop()
         watch.stop()
         beat.stop()
 
@@ -409,5 +416,6 @@ app.include_router(toolchain.router)
 app.include_router(deletion.router)
 app.include_router(editors.router)
 app.include_router(hierarchy.router)
+app.include_router(paths.router)
 app.include_router(results_views.router)
 app.include_router(engagement_guidance.router)

@@ -91,6 +91,19 @@ def failed_scan(db: Session, repository_id: uuid.UUID) -> dict | None:
     }
 
 
+def waiting_scan(db: Session, repository_id: uuid.UUID) -> dict | None:
+    """The repository's latest discovery run, when it is paused at a step that waits (the LLM category mapping,
+    app.workflow.waiting): which step and its message (how long it waits). None otherwise."""
+    latest = runtime.list_executions(db, job_name=DISCOVERY, repository_id=str(repository_id), limit=1)
+    if not latest or latest[0].batch_status != "WAITING":
+        return None
+    execution = latest[0]
+    step = next((s for s in runtime.get_step_executions(db, execution.id) if s.batch_status == "WAITING"), None)
+    return {"job_execution_id": execution.id, "step": step.step_name if step else None,
+            "message": _short(step.exit_message if step else execution.exit_message),
+            "since": (step.started_at if step else None) or execution.started_at or execution.created_at}
+
+
 PREPARATION = "conversion-preparation"
 
 

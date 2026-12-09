@@ -25,7 +25,7 @@ export type TabSlug = (typeof TABS)[number]['slug']
 /** The discovery steps whose results each tab shows. A tab whose step did not complete in a failed run shows an
  * earlier run's results, and says so. */
 export const TAB_STEPS: Partial<Record<TabSlug, string[]>> = {
-  surface: ['entry-point-inventory', 'outbound-invocation-inventory'],
+  surface: ['entry-point-inventory', 'outbound-invocation-inventory', 'path-classification'],
   compatibility: ['entry-point-inventory', 'outbound-invocation-inventory'],
   projects: ['solution-discovery', 'application-fingerprinting'],
   dependencies: ['dependency-assessment'],

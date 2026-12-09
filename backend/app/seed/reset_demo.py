@@ -44,7 +44,7 @@ CLEARED_TABLES = (
     "endpoint_register_services", "endpoint_register", "endpoint_annotations", "estate_sources",
     # solution-discovery to item-detection output
     "entry_point_backend", "entry_points", "entry_point_scans", "outbound_invocations", "outbound_scans", "package_assessments", "item_occurrences",
-    "hierarchy_edges", "hierarchy_nodes",
+    "hierarchy_edges", "hierarchy_nodes", "hardcoded_paths", "hardcoded_path_scans",
     "fingerprint_signals", "project_fingerprints", "fingerprint_scans",
     "project_packages", "project_references", "solution_projects", "solutions",
     "repository_artifacts", "repository_structure", "projects",

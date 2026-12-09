@@ -25,7 +25,7 @@ from app.workflow.runtime.schemas import (
 )
 
 RESUMABLE_BATCH_STATUSES = ("FAILED", "STOPPED")
-STOPPABLE_BATCH_STATUSES = ("STARTING", "STARTED")
+STOPPABLE_BATCH_STATUSES = ("STARTING", "STARTED", "WAITING")
 RESTARTABLE_BATCH_STATUSES = ("FAILED",)
 
 
@@ -99,6 +99,7 @@ def create_execution(
         raise PreconditionError(failures)
 
     instance, _created = get_or_create_instance(db, job_name, parameters)
+    _stop_waiting_runs(db, job_name, parameters.get("repository_id"))
 
     step_policy_snapshot = _compute_step_policy_snapshot(
         db, parameters.get("engagement_id"), _flow_step_names(definition)
@@ -118,6 +119,21 @@ def create_execution(
     db.flush()
 
     return job_execution, instance, definition
+
+
+def _stop_waiting_runs(db: Session, job_name: str, repository_id) -> None:
+    """A new run of a repository replaces its earlier one still waiting (app.workflow.waiting): that one stops."""
+    if not repository_id:
+        return
+    now = datetime.datetime.now(datetime.timezone.utc)
+    earlier = (db.query(models.WfJobExecution).join(models.WfJobInstance,
+                                                     models.WfJobInstance.id == models.WfJobExecution.job_instance_id)
+               .filter(models.WfJobInstance.job_name == job_name, models.WfJobExecution.batch_status == "WAITING",
+                       models.WfJobInstance.parameters["repository_id"].astext == str(repository_id)))
+    for execution in earlier.all():
+        for step in db.query(models.WfStepExecution).filter_by(job_execution_id=execution.id, batch_status="WAITING"):
+            step.batch_status, step.exit_message, step.ended_at = "STOPPED", "Replaced by a new run", now
+        execution.batch_status, execution.exit_message, execution.ended_at = "STOPPED", "Replaced by a new run", now
 
 
 def launch_job(
@@ -216,6 +232,10 @@ def stop_execution(db: Session, execution_id: uuid.UUID) -> models.WfJobExecutio
             f"{' or '.join(STOPPABLE_BATCH_STATUSES)} executions can be stopped"
         )
 
+    now = datetime.datetime.now(datetime.timezone.utc)
+    # A step waiting for something outside the platform stops with it (app.workflow.waiting).
+    for step in db.query(models.WfStepExecution).filter_by(job_execution_id=execution.id, batch_status="WAITING"):
+        step.batch_status, step.exit_message, step.ended_at = "STOPPED", "Stopped while waiting", now
     execution.batch_status = "STOPPED"
     execution.exit_message = "Stopped by operator request"
     # The step running now stops too, and every process it started ends with it (release 5).

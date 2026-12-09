@@ -5,7 +5,7 @@ import { getRepository } from './api/repositories'
 import type { Engagement } from './types/catalog'
 import { AppShell } from './components/AppShell'
 import type { TabKey } from './components/TabBar'
-import { OPEN_TAB } from './navigation'
+import { OPEN_EXECUTION, OPEN_TAB } from './navigation'
 import { CatalogPage } from './pages/CatalogPage'
 import { RepositoriesPage } from './pages/RepositoriesPage'
 import { DashboardPage } from './pages/DashboardPage'
@@ -142,6 +142,13 @@ function PlatformApp() {
     const open = (event: Event) => handleSelectTab((event as CustomEvent<TabKey>).detail)
     window.addEventListener(OPEN_TAB, open)
     return () => window.removeEventListener(OPEN_TAB, open)
+  })
+
+  // A link inside a page (the Surface's "Run LLM category mapping") asks for one execution.
+  useEffect(() => {
+    const open = (event: Event) => handleNavigateToExecution((event as CustomEvent<string>).detail)
+    window.addEventListener(OPEN_EXECUTION, open)
+    return () => window.removeEventListener(OPEN_EXECUTION, open)
   })
 
   function handleSelectEngagement(engagementId: string | null) {

@@ -286,6 +286,18 @@ def open_in_visual_studio(db: Session, path: str, line: int, installation: str |
             "message": f"{vs.name} did not open {target.name}: {attached.get('reason') or 'no answer'}."}
 
 
+def open_in_vscode(target: Path) -> dict:
+    """Opens a folder or file in VS Code (`code <target>`), started out of this process's tree so it lives on. For a
+    folder the platform itself wrote (the LLM category mapping's copy of the code): the caller checks the path."""
+    code = shutil.which("code")
+    if code is None:
+        raise EditorNotAvailable("VS Code is not installed on this machine (code is not on PATH)")
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([code, str(target)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, close_fds=True, creationflags=flags)
+    return {"opened": True, "message": f"Opened {target.name} in VS Code."}
+
+
 def _helper(vs: VisualStudio, target: Path, line: int, wait_seconds: int) -> dict:
     """Runs the helper that talks to this installation's automation object; its one line of JSON."""
     done = processes.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(HELPER),

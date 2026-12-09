@@ -1,0 +1,111 @@
+category: framework
+deleted: false
+description: 'A class library that targets .NET Standard. Without this item it matched none: a .NET Framework library is fx47-class-library, and modern .NET below the target is target-framework-retarget. .NET Standard 2.0 and 2.1 run on .NET 10 unchanged, so the decision is not whether it works but which framework it should target, and that depends on who uses it: a library a .NET Framework project or another team''s application still references must keep a .NET Standard build. Shared libraries, on the Projects & fingerprint tab, lists who references each one in the repository. A .NET Standard 1.x library moves to 2.0 at least: 1.x pulls in many small, outdated System.* packages.'
+detection:
+  match:
+    all: []
+    any: []
+    atLeast: []
+    metadata:
+    - equals: net-standard
+      field: frameworkFamily
+      id: standard-framework
+    - field: outputType
+      id: not-an-executable
+      notIn:
+      - WinExe
+      - Exe
+    none: []
+engine_guidance: |-
+  A class library that targets .NET Standard. .NET Standard 2.0 and 2.1 run on the target framework
+  unchanged, so the change is only which framework the library builds for, and that depends on who references
+  it: a .NET Framework project can reference a .NET Standard 2.0 build, but not one built for the target
+  framework alone. Its consumers are the projects whose `ProjectReference` names it.
+excluded_roles:
+- DATABASE
+- DEPLOYMENT
+- TEST
+id: netstandard-class-library
+name: .NET Standard class library
+owner_team: null
+resolutions:
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: 'Keep the library on .NET Standard 2.0 (or 2.1): it runs on .NET 10 unchanged, and a .NET Framework project can still use it. Move a 1.x library to 2.0.'
+  effort: low
+  engine_guidance: |-
+    Keep the library on .NET Standard: it runs on the target framework unchanged.
+    1. If `<TargetFramework>` is a .NET Standard 1.x version, set it to `netstandard2.0`, and remove the
+       `NETStandard.Library` and `System.*` package references that .NET Standard 2.0 provides itself. Leave a
+       library already on `netstandard2.0` or `netstandard2.1` as it is.
+    2. Keep `RootNamespace`, `AssemblyName` and the strong-name key (`SignAssembly`,
+       `AssemblyOriginatorKeyFile`) exactly as they are: the assembly's identity must not change.
+    3. Change no source file unless the move from 1.x needs it, and then keep the behaviour identical.
+    4. Build the library and every project that references it, and run their tests.
+  id: netstandard-keep
+  is_default: true
+  linux_compatible: true
+  name: Keep .NET Standard 2.0
+  notes: null
+  phase: 3
+  status: active
+  target_description: .NET Standard 2.0 class library
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: 'Set TargetFrameworks to netstandard2.0;net10.0: .NET Framework projects keep using the .NET Standard build, and .NET 10 projects get the .NET 10 build and its newer APIs.'
+  effort: low
+  engine_guidance: |-
+    Build the library for both .NET Standard and the target framework, so its .NET Framework consumers keep
+    the .NET Standard build and its consumers on the target framework get the target framework's build.
+    1. Replace `<TargetFramework>` with `<TargetFrameworks>`: the library's .NET Standard version (at least
+       `netstandard2.0`) and the target framework, separated by a semicolon.
+    2. Keep `RootNamespace`, `AssemblyName` and the strong-name key (`SignAssembly`,
+       `AssemblyOriginatorKeyFile`) exactly as they are: the assembly's identity must not change.
+    3. A package reference that only one of the two frameworks needs goes in an `ItemGroup` with a `Condition`
+       on `$(TargetFramework)`; a package the target framework provides itself is referenced for .NET Standard
+       only.
+    4. Change no source file unless a compile error for one of the frameworks needs it, and then keep the
+       behaviour identical (`#if` only where there is no common API).
+    5. Build the library and every project that references it, the .NET Framework ones included, and run their
+       tests.
+  id: netstandard-multi-target
+  is_default: false
+  linux_compatible: true
+  name: Multi-target .NET Standard 2.0 and .NET 10
+  notes: null
+  phase: 3
+  status: active
+  target_description: Class library targeting netstandard2.0 and net10.0
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: 'When every project that uses the library is on .NET 10: target net10.0 only. A .NET Framework project can no longer reference it.'
+  effort: low
+  engine_guidance: |-
+    Retarget the library to the target framework alone, in the same change as every project that references
+    it.
+    1. Set `<TargetFramework>` to the target framework.
+    2. Keep `RootNamespace`, `AssemblyName` and the strong-name key (`SignAssembly`,
+       `AssemblyOriginatorKeyFile`) exactly as they are: the assembly's identity must not change.
+    3. Remove the package references the target framework provides itself (`NETStandard.Library`, and the
+       `System.*` packages whose APIs are part of it).
+    4. Fix only the compile errors this causes, keeping the behaviour identical.
+    5. Every project that references the library must be on the target framework after this change, since a
+       .NET Framework project can no longer reference it. If one of them is not part of this conversion, do not
+       retarget the library: record it as left unchanged in the task's notes, naming that project.
+    6. Build the library and every project that references it, and run their tests.
+  id: netstandard-retarget-net10
+  is_default: false
+  linux_compatible: true
+  name: Retarget to .NET 10
+  notes: null
+  phase: 3
+  status: active
+  target_description: Class library on net10.0
+scope: application
+status: active

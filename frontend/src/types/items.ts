@@ -139,12 +139,27 @@ export interface CatalogItem {
   edit_version: number
   owner_team: string | null
   status: ItemStatus
+  /** The item's categories: one item plus one category is one decision (38-PATH-CLASSIFICATION.md Part I). */
+  categories?: PathCategoryOfItem[] | null
   /** Engine-facing guidance: what the change is and why, for a conversion engine. Never shown to it otherwise. */
   engine_guidance?: string | null
   deleted_at: string | null
   deleted_by: string | null
   created_at: string
   updated_at: string
+}
+
+export interface PathCategoryOfItem {
+  id: string
+  name: string
+  description: string
+  recommendation: string
+  /** The item's resolutions a decision for this category may choose; empty or absent: all its live ones. */
+  resolutions?: string[]
+  /** False: no choice to make, the finding stays as it is; no decision is recorded for the category. */
+  decision_needed?: boolean
+  /** The decision taken by default for the category (its one right answer), with no one to choose. */
+  default_resolution?: string | null
 }
 
 export interface CatalogItemWriteInput {
@@ -250,6 +265,11 @@ export interface EngagementDecision {
   engagement_id: string
   item_id: string
   item_name: string
+  /** The item's category this decision is for; null for the item's own decision. */
+  category?: string | null
+  /** With path_value: the decision for one path, an exception to its category's. */
+  path_file?: string | null
+  path_value?: string | null
   resolution_id: string | null
   resolution_name: string | null
   candidates_considered: string[] | null

@@ -74,6 +74,9 @@ BATCH_STATUS = (
     "STOPPING",
     "STOPPED",
     "ABANDONED",
+    # A step waits for something outside the platform (the LLM category mapping's answers, 38-PATH-CLASSIFICATION.md
+    # Part F): the execution pauses at it and continues, in the same execution, once it is resolved (app.workflow.waiting).
+    "WAITING",
     "UNKNOWN",
 )
 TRIGGERED_BY = ("manual", "api", "resume", "schedule")
@@ -1541,6 +1544,9 @@ class CatalogItem(Base):
     # (36-COPILOT-ENHANCED-CONVERSION Part K). `description` is for catalog authors and never
     # reaches an engine. Null: none written yet.
     engine_guidance: Mapped[str | None] = mapped_column(Text)
+    # The item's categories (38-PATH-CLASSIFICATION.md Part I): [{id, name, description, recommendation}], in display
+    # order. One item plus one category is one decision: an engagement decides per category. Null: no categories.
+    categories: Mapped[list | None] = mapped_column(JSONB)
     # Hash of the content the seed last wrote (app/items/baseline.py): a
     # reseed never overwrites a row edited since. Null: no baseline.
     seeded_hash: Mapped[str | None] = mapped_column(Text)
@@ -1781,6 +1787,12 @@ class EngagementDecision(Base):
     overrides_derivation: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     needs_review: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     review_note: Mapped[str | None] = mapped_column(Text)
+    # One item plus one category is one decision (38-PATH-CLASSIFICATION.md Part I): the category of the item
+    # (catalog_items.categories) this decision is for; null for the item's own decision. With path_file and
+    # path_value, the decision for one path (an exception to its category's decision).
+    category: Mapped[str | None] = mapped_column(Text)
+    path_file: Mapped[str | None] = mapped_column(Text)
+    path_value: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1792,6 +1804,7 @@ class EngagementDecision(Base):
 
     __table_args__ = (
         CheckConstraint(f"status IN {ENGAGEMENT_DECISION_STATUS}", name="ck_engagement_decisions_status"),
+        CheckConstraint("(path_file IS NULL) = (path_value IS NULL)", name="ck_engagement_decisions_path"),
         CheckConstraint("source IN ('manual', 'derived')", name="ck_engagement_decisions_source"),
         CheckConstraint(f"outcome IN {ENGAGEMENT_DECISION_OUTCOME}", name="ck_engagement_decisions_outcome"),
         CheckConstraint("outcome <> 'not_applicable' OR resolution_id IS NULL",
@@ -1804,7 +1817,11 @@ class EngagementDecision(Base):
             "uq_engagement_decisions_live",
             "engagement_id",
             "item_id",
+            "category",
+            "path_file",
+            "path_value",
             unique=True,
+            postgresql_nulls_not_distinct=True,
             postgresql_where=text("status <> 'superseded'"),
         ),
         Index("ix_engagement_decisions_engagement_id", "engagement_id"),
@@ -3402,3 +3419,76 @@ class ToolchainCheck(Base):
     checked_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     ready: Mapped[bool] = mapped_column(Boolean, nullable=False)
     result: Mapped[dict] = mapped_column(JSONB, nullable=False)
+
+
+HARDCODED_PATH_METHOD = ("rule", "llm", "review", "pending")
+
+
+class HardcodedPath(Base):
+    """One hardcoded path a repository's code or configuration holds (app.paths; 38-PATH-CLASSIFICATION.md): where it
+    is, its path type (how it is written) and its category (what the application uses it for). The rules detect the
+    path and its uses; the category is the LLM's (method `llm`), `PENDING` with method `pending` until the LLM step
+    has run; the rules' own category is kept in rule_category for comparison only. Also its actual usage, status
+    (PASS / FAIL / REVIEW) and recommendation, which scanner found it (`detected_by`), and the LLM's finding,
+    explanation and recommended action (`llm_*`). Written by path-classification and replaced per repository on each
+    scan; the LLM's answer is kept for a path still there (same file and value). `original_value` is as shown: a
+    URI's user name, password and query string removed."""
+
+    __tablename__ = "hardcoded_paths"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    repository_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"), nullable=False)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"))
+    file_path: Mapped[str] = mapped_column(Text, nullable=False)
+    line: Mapped[int | None] = mapped_column(Integer)
+    original_value: Mapped[str] = mapped_column(Text, nullable=False)
+    path_type: Mapped[str] = mapped_column(Text, nullable=False)
+    resolution: Mapped[str] = mapped_column(Text, nullable=False)
+    detected_by: Mapped[str] = mapped_column(Text, nullable=False, server_default="pattern")
+    config_key: Mapped[str | None] = mapped_column(Text)
+    code_name: Mapped[str | None] = mapped_column(Text)
+    access: Mapped[str] = mapped_column(Text, nullable=False)
+    uses: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    category: Mapped[str] = mapped_column(Text, nullable=False)
+    method: Mapped[str] = mapped_column(Text, nullable=False)
+    actual_usage: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="REVIEW")
+    recommendation: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    rule_category: Mapped[str] = mapped_column(Text, nullable=False)
+    rule_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    llm_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+    llm_finding: Mapped[str | None] = mapped_column(Text)
+    llm_explanation: Mapped[str | None] = mapped_column(Text)
+    llm_action: Mapped[str | None] = mapped_column(Text)
+    # The target decision the LLM recommends (a resolution of the decision item) and why; a recommendation only.
+    llm_target_decision: Mapped[str | None] = mapped_column(Text)
+    llm_target_decision_reason: Mapped[str | None] = mapped_column(Text)
+    # Why the LLM chose the category.
+    llm_category_reason: Mapped[str | None] = mapped_column(Text)
+    step_execution_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    classified_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                             nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(f"method IN {HARDCODED_PATH_METHOD}", name="ck_hardcoded_paths_method"),
+        CheckConstraint("status IN ('PASS', 'FAIL', 'REVIEW')", name="ck_hardcoded_paths_status"),
+        Index("uq_hardcoded_paths_place", "repository_id", "file_path", "line", "original_value", "path_type",
+              unique=True, postgresql_nulls_not_distinct=True),
+        Index("ix_hardcoded_paths_repository", "repository_id", "category"),
+    )
+
+
+class HardcodedPathScan(Base):
+    """When path-classification last scanned a repository, so the UI can tell "no hardcoded path" from "not scanned
+    yet"."""
+
+    __tablename__ = "hardcoded_path_scans"
+
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"),
+                                                     primary_key=True)
+    scanned_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                          nullable=False)
+    paths_found: Mapped[int] = mapped_column(Integer, nullable=False)

@@ -1,0 +1,231 @@
+{
+  "$comment": "Hardcoded path analysis (docs/38-PATH-CLASSIFICATION.md). The one list of path types (how a path is written; Regex rules), categories (what the application uses it for; usage analysis) and statuses (PASS / FAIL / REVIEW; validation rules), with each category's recommendation. Read by the rules, the validation, the LLM skill and its answer check, the API and the UI. Order is display order. Extend here: add an entry, then its rule and tests.",
+  "families": [
+    {
+      "id": "local",
+      "name": "Local and Windows OS file paths"
+    },
+    {
+      "id": "network",
+      "name": "Network and remote storage paths"
+    },
+    {
+      "id": "dotnet",
+      "name": ".NET and web application paths"
+    },
+    {
+      "id": "uri",
+      "name": "Protocol and URI-based paths"
+    },
+    {
+      "id": "system",
+      "name": "Special Windows system and IPC paths"
+    }
+  ],
+  "pathTypes": [
+    {
+      "id": "WINDOWS_ABSOLUTE",
+      "name": "Windows absolute",
+      "family": "local",
+      "description": "A path from the root of a drive: C:\\folder\\file. The drive may be local or a mapped network drive; a static scan cannot tell which.",
+      "example": "C:\\inetpub\\wwwroot\\MyApp\\appsettings.json"
+    },
+    {
+      "id": "DRIVE_RELATIVE",
+      "name": "Drive-relative",
+      "family": "local",
+      "description": "Relative to the current folder of a drive, with no separator after the colon: C:folder\\file. Not the same as C:\\folder\\file.",
+      "example": "C:Projects\\config.xml"
+    },
+    {
+      "id": "RELATIVE",
+      "name": "Relative",
+      "family": "local",
+      "description": "Resolved against the application's current or base folder, which a static scan does not know.",
+      "example": "..\\Logs\\error.log"
+    },
+    {
+      "id": "ENVIRONMENT_VARIABLE",
+      "name": "Environment variable",
+      "family": "local",
+      "description": "A path starting with an environment variable, %TEMP% or %USERPROFILE%, expanded at run time.",
+      "example": "%TEMP%\\MyApp\\work.tmp"
+    },
+    {
+      "id": "EXTENDED_LENGTH",
+      "name": "Extended-length (\\\\?\\)",
+      "family": "local",
+      "description": "The \\\\?\\ prefix for paths beyond the 260-character limit. Not a network share.",
+      "example": "\\\\?\\C:\\VeryLongFolderPath\\file.txt"
+    },
+    {
+      "id": "VOLUME_GUID",
+      "name": "Volume GUID",
+      "family": "local",
+      "description": "A disk volume by its GUID, without a drive letter.",
+      "example": "\\\\?\\Volume{26a21bda-a627-11d7-9931-806e6f6e6963}\\Logs\\app.log"
+    },
+    {
+      "id": "UNC",
+      "name": "UNC network share",
+      "family": "network",
+      "description": "\\\\server\\share\\... on a file server. A DFS namespace looks the same and cannot be confirmed from the code alone.",
+      "example": "\\\\FileServer01\\AppData\\Exports\\report.csv"
+    },
+    {
+      "id": "ADMIN_SHARE",
+      "name": "Administrative share",
+      "family": "network",
+      "description": "A hidden administrative share on a server: C$, D$, ADMIN$.",
+      "example": "\\\\192.168.1.50\\C$\\ProgramData\\MyApp\\settings.ini"
+    },
+    {
+      "id": "WEBDAV",
+      "name": "WebDAV / SharePoint share",
+      "family": "network",
+      "description": "A WebDAV share reached through DavWWWRoot, such as a SharePoint library.",
+      "example": "\\\\sharepoint.example@SSL\\DavWWWRoot\\sites\\Docs\\file.pdf"
+    },
+    {
+      "id": "APP_RELATIVE",
+      "name": "Application-relative (~/)",
+      "family": "dotnet",
+      "description": "A legacy ASP.NET path relative to the application root, resolved with Server.MapPath.",
+      "example": "~/App_Data/local.mdf"
+    },
+    {
+      "id": "CONTENT_ROOT",
+      "name": "ASP.NET Core content root",
+      "family": "dotnet",
+      "description": "A path taken from IHostEnvironment.ContentRootPath at run time.",
+      "example": "ContentRootPath"
+    },
+    {
+      "id": "WEB_ROOT",
+      "name": "ASP.NET Core web root",
+      "family": "dotnet",
+      "description": "A path taken from IWebHostEnvironment.WebRootPath (wwwroot) at run time.",
+      "example": "WebRootPath"
+    },
+    {
+      "id": "BASE_DIRECTORY",
+      "name": "Application base directory",
+      "family": "dotnet",
+      "description": "A path taken from AppContext.BaseDirectory (or AppDomain.CurrentDomain.BaseDirectory) at run time.",
+      "example": "AppContext.BaseDirectory"
+    },
+    {
+      "id": "SPECIAL_FOLDER",
+      "name": "Windows special folder",
+      "family": "dotnet",
+      "description": "A path taken from Environment.GetFolderPath(Environment.SpecialFolder...) at run time.",
+      "example": "Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)"
+    },
+    {
+      "id": "MAP_PATH",
+      "name": "Server.MapPath",
+      "family": "dotnet",
+      "description": "A legacy ASP.NET virtual path turned into a physical one with Server.MapPath or HostingEnvironment.MapPath.",
+      "example": "Server.MapPath(\"~/App_Data\")"
+    },
+    {
+      "id": "TEMP_DIRECTORY",
+      "name": "Temp directory",
+      "family": "dotnet",
+      "description": "A path taken from Path.GetTempPath() or Path.GetTempFileName() at run time.",
+      "example": "Path.GetTempPath()"
+    },
+    {
+      "id": "FILE_URI",
+      "name": "File URI",
+      "family": "uri",
+      "description": "A file: URI to a local file.",
+      "example": "file:///C:/MyApp/Docs/manual.pdf"
+    },
+    {
+      "id": "UNC_FILE_URI",
+      "name": "UNC file URI",
+      "family": "uri",
+      "description": "A file:// URI naming a server: a network file in URI form.",
+      "example": "file://FileServer01/AppData/Exports/report.csv"
+    },
+    {
+      "id": "FTP_URI",
+      "name": "FTP / FTPS URI",
+      "family": "uri",
+      "description": "An FTP or FTPS file-transfer endpoint.",
+      "example": "ftp://myserver.example/in/file.txt"
+    },
+    {
+      "id": "SFTP_URI",
+      "name": "SFTP URI",
+      "family": "uri",
+      "description": "An SFTP (SSH) file-transfer endpoint.",
+      "example": "sftp://myserver.example/in/file.txt"
+    },
+    {
+      "id": "HTTP_URI",
+      "name": "HTTP / HTTPS file URI",
+      "family": "uri",
+      "description": "An HTTP or HTTPS address of a file (it ends in a file name). Plain API endpoints are not paths and are not listed.",
+      "example": "https://myapp.example/docs/manual.pdf"
+    },
+    {
+      "id": "CLOUD_STORAGE_URI",
+      "name": "Cloud storage URI",
+      "family": "uri",
+      "description": "An Azure Blob, Azure Files or Amazon S3 address.",
+      "example": "https://account.blob.core.windows.net/container/file.pdf"
+    },
+    {
+      "id": "NAMED_PIPE",
+      "name": "Named pipe",
+      "family": "system",
+      "description": "A Windows named pipe: \\\\.\\pipe\\name. Inter-process communication, not file storage.",
+      "example": "\\\\.\\pipe\\MyAppIpcPipe"
+    },
+    {
+      "id": "PHYSICAL_DEVICE",
+      "name": "Physical device",
+      "family": "system",
+      "description": "A raw disk or device: \\\\.\\PhysicalDrive0. Low-level and privileged.",
+      "example": "\\\\.\\PhysicalDrive0"
+    },
+    {
+      "id": "RESERVED_DEVICE",
+      "name": "Reserved device name",
+      "family": "system",
+      "description": "NUL, CON, PRN, AUX, COM1-9 or LPT1-9 used as a file name in a file call.",
+      "example": "NUL"
+    }
+  ],
+  "statuses": [
+    {
+      "id": "PASS",
+      "name": "PASS",
+      "description": "The path satisfies the validation rules: resolved at run time, or relative to the application."
+    },
+    {
+      "id": "FAIL",
+      "name": "FAIL",
+      "description": "The path violates a validation rule and requires correction: a hardcoded environment-specific, user-specific, network or certificate location."
+    },
+    {
+      "id": "REVIEW",
+      "name": "REVIEW",
+      "description": "The path's purpose or the required action cannot be determined reliably."
+    }
+  ],
+  "decisionItem": "hardcoded-windows-path",
+  "review": {
+    "id": "REVIEW",
+    "name": "Review",
+    "recommendation": "Confirm what the path is used for: the LLM categorisation decides its category."
+  },
+  "pending": {
+    "id": "PENDING",
+    "name": "Not categorised yet",
+    "recommendation": "Run the LLM category mapping for this repository (the workflow's LLM step, path-category-llm) to decide the category."
+  },
+  "passRecommendation": "Resolved at run time or relative to the application: no change needed; confirm the location exists in the target environment."
+}

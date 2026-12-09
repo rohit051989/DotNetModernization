@@ -71,6 +71,12 @@ class OccurrenceSource(BaseModel):
         "`any` of several signals. A row at the same path and line as an occurrence already projected (from "
         "`signal`, then `also` in order) joins that occurrence rather than making a second one.",
     )
+    paths: Literal["hardcoded-paths"] | None = Field(
+        default=None,
+        description="'hardcoded-paths': the occurrences are the project's paths from the hardcoded path analysis "
+        "(path-classification, docs/38-PATH-CLASSIFICATION.md), one per file and path, and the item applies to a "
+        "project exactly when it holds one. The signals still decide the item's readiness.",
+    )
     context: OccurrenceContext | None = Field(
         default=None,
         description="Signals looked for in each occurrence's own file: their rows join its evidence, and its value "

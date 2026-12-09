@@ -78,14 +78,18 @@ items:
         effort: medium
 
   - id: hardcoded-windows-path
-    name: "Hardcoded Windows path literal"
+    name: "Hardcoded path"
     scope: occurrence
     category: configuration
     description: >-
-      A C:\, G:\ or UNC path literal in C# source or a configuration value.
-      None of these exist in a Linux container. Overlaps serilog-file-sink by
-      design: a Serilog sink path is also a path literal. Conversion ordering
-      (depends_on) resolves the overlap, detection does not.
+      A hardcoded path in C# source or a configuration value: a C:\, G:\ or
+      UNC path literal, and every other path the hardcoded path analysis finds
+      (docs/38-PATH-CLASSIFICATION.md). One occurrence per path, each with the
+      category the LLM mapped it to; the decision is taken per category (one
+      item plus one category is one decision), by the engagement: there is no
+      default. Overlaps
+      serilog-file-sink by design: a Serilog sink path is also a path literal.
+      Conversion ordering (depends_on) resolves the overlap, detection does not.
 
       Conversion ordering (docs/28 Part E): runs AFTER serilog-file-sink, whose
       removal takes the sink's path with it; its occurrences here are then gone
@@ -95,13 +99,93 @@ items:
       appsettings.{Environment}.json the host conversion moved it to.
     detection:
       match:
-        all:
+        # A drive path (C:\) or a network share path (\\server\share): both are absent in a Linux container.
+        any:
           - id: windows-path-literal
             signal:
               name: WINDOWS_PATH_LITERAL
+          - id: unc-path-literal
+            signal:
+              name: UNC_PATH_LITERAL
       occurrence_source:
         signal: WINDOWS_PATH_LITERAL
-        group_by: source_path
+        also:
+          - UNC_PATH_LITERAL
+        # One occurrence per path of the hardcoded path analysis (path-classification), not per signal.
+        paths: hardcoded-paths
+        group_by: source_path_and_value
+    # The categories of a hardcoded path (38-PATH-CLASSIFICATION.md Parts B and I): what the application does
+    # with the path. One item plus one category is one decision; the LLM maps each path to one of them.
+    # resolutions: the options a decision for the category may choose (empty: all the live ones);
+    # decision_needed: false where there is no choice to make (the path stays as it is);
+    # default_resolution: the decision that applies until a person chooses another (the lowest-impact, best option).
+    categories:
+      - id: CERTIFICATE
+        name: "Certificate"
+        description: "Where the application loads a certificate or private key from (X509Certificate2, a .pfx / .pem / .key file)."
+        recommendation: "Load the certificate or key from the secret store (HashiCorp Vault, or an OpenShift Secret mounted as files), its location from configuration; never from the image or a host folder."
+        resolutions: [path-secret-store]
+        default_resolution: path-secret-store
+      - id: SECRET_LOCATION
+        name: "Secret"
+        description: "A folder or file the application reads secrets from (passwords, keys, tokens): a vault agent's or secret loader's secret directory. Not a certificate."
+        recommendation: "Read the secrets from the secret store (HashiCorp Vault, or an OpenShift Secret mounted as files), its location from configuration; never from a host folder."
+        resolutions: [path-secret-store]
+        default_resolution: path-secret-store
+      - id: CONFIGURATION
+        name: "Configuration"
+        description: "A settings file the application reads as its own configuration (for example an extra .json, .xml or .ini it loads at start-up)."
+        recommendation: "Load configuration from the application's own configuration sources (environment-specific settings, a ConfigMap or environment variables), not from a fixed file path."
+        resolutions: [externalize-path-setting, path-package-with-application]
+        default_resolution: externalize-path-setting
+      - id: LOGGING
+        name: "Log"
+        description: "Where the application or its host writes logs (a file logger's folder, a .log file, the IIS stdout log)."
+        recommendation: "Write logs to the container's console (standard output), where the platform collects them; mount storage only where log files must be kept."
+        resolutions: [path-container-logging, path-mount-network-storage]
+        default_resolution: path-container-logging
+      - id: FILE_READ
+        name: "File Read"
+        description: "Files the application only reads: documents, content, templates or input it opens and never changes."
+        recommendation: "Read the files from storage outside the container: a mounted network volume (the default: the code keeps its file calls) or object storage. When the application runs in more than one container, every one of them reads the same files."
+        resolutions: [path-mount-network-storage, path-object-storage]
+        default_resolution: path-mount-network-storage
+      - id: FILE_WRITE
+        name: "File Write"
+        description: "Where the application writes, creates, copies, moves or deletes its own data files (exports, uploads, archives, generated output)."
+        recommendation: "Write to storage outside the container: a mounted network volume (the default) or object storage, its location from configuration. The container's own disk is lost on restart and is not shared between containers."
+        resolutions: [path-mount-network-storage, path-object-storage]
+        default_resolution: path-mount-network-storage
+      - id: FILE_EXCHANGE
+        name: "File Exchange"
+        description: "Where the application exchanges files with another system: a drop folder another system writes to or reads from, or a remote endpoint it sends files to or fetches them from."
+        recommendation: "Exchange the files through storage both systems reach: a mounted network volume (the default), object storage, or FTP / SFTP; the location or endpoint from configuration."
+        resolutions: [path-mount-network-storage, path-object-storage, path-file-transfer]
+        default_resolution: path-mount-network-storage
+      - id: TEMPORARY
+        name: "Temporary"
+        description: "Where the application keeps temporary files it creates and discards."
+        recommendation: "No decision needed: use Path.GetTempPath() (/tmp in the container), never a fixed temporary path. Where the container's root filesystem is read-only, the deployment mounts a writable emptyDir at /tmp."
+        resolutions: [path-retain-runtime]
+        decision_needed: false
+      - id: LIBRARY
+        name: "Library / Assembly"
+        description: "A library or assembly the application loads at run time (Assembly.LoadFrom, NativeLibrary.Load, DllImport). Not documentation or content files."
+        recommendation: "The library is part of the project's publish output and is loaded relative to the application (AppContext.BaseDirectory), or referenced as a package."
+        resolutions: [path-package-with-application]
+        default_resolution: path-package-with-application
+      - id: EXECUTABLE
+        name: "Executable"
+        description: "A program the application starts (Process.Start), or the executable a host starts for it (IIS processPath)."
+        recommendation: "The program ships in the container image and starts from there (the container's entry point replaces the IIS processPath)."
+        resolutions: [path-package-with-application]
+        default_resolution: path-package-with-application
+      - id: APP_RUNTIME
+        name: "Application Run-time"
+        description: "The application's own folders resolved at run time (ContentRootPath, WebRootPath, AppContext.BaseDirectory) and the files it reads from them."
+        recommendation: "No decision needed: ContentRootPath, WebRootPath and AppContext.BaseDirectory resolve correctly in the container; make sure the files are in the publish output."
+        resolutions: [path-retain-runtime]
+        decision_needed: false
     resolutions:
       - id: externalize-path-setting
         name: "Externalize to configuration"
@@ -116,7 +200,50 @@ items:
         target_description: "Literal /mnt/<volume>/... backed by a PVC"
         consumer_impact: low
         effort: low
-        notes: "Faster, but leaves a literal behind; the path is now fixed to the deployment manifest."
+        notes: "Deprecated: it replaces one fixed path with another. Use Externalize to configuration or Mount network or object storage."
+        status: deprecated
+      - id: path-secret-store
+        name: "Load from a secret store"
+        description: "A certificate, key or secret file is read from a secret mounted into the container or from a secret store, never from a host folder."
+        target_description: "Kubernetes / OpenShift Secret mounted as files, or the organisation's secret store; location from configuration"
+        consumer_impact: low
+        effort: medium
+      - id: path-container-logging
+        name: "Log to the container's console"
+        description: "Logs go to standard output, where the platform collects them, instead of files in a host folder."
+        target_description: "Console logging provider; stdout / stderr collected by the platform"
+        consumer_impact: low
+        effort: low
+      - id: path-package-with-application
+        name: "Package with the application"
+        description: "A file the application only reads (content, a library) ships in the container image and is read from an application-relative path."
+        target_description: "File in the image, path relative to the content root or AppContext.BaseDirectory"
+        consumer_impact: none
+        effort: low
+      - id: path-mount-network-storage
+        name: "Mount network storage"
+        description: "A network share is mounted into the container as a persistent volume; the code keeps its file calls and reads the mount path from configuration. Every container of the application sees the same files."
+        target_description: "Persistent volume backed by network storage (NFS / SMB), path from configuration"
+        consumer_impact: low
+        effort: low
+      - id: path-object-storage
+        name: "Use object / blob storage"
+        description: "The code reads and writes the files through an object storage client (S3-compatible or Azure Blob) instead of the file system; the bucket and its credentials come from configuration and the secret store."
+        target_description: "Object / blob storage (S3-compatible or Azure Blob) through its client library"
+        consumer_impact: medium
+        effort: high
+      - id: path-file-transfer
+        name: "Transfer over FTP / SFTP"
+        description: "Files are exchanged with the other system over FTP or SFTP instead of a shared Windows folder; the endpoint comes from configuration and its credentials from the secret store."
+        target_description: "FTP / SFTP endpoint from configuration, credentials from the secret store"
+        consumer_impact: medium
+        effort: medium
+      - id: path-retain-runtime
+        name: "Retain: resolved at run time"
+        description: "The path is already resolved at run time (temp folder, application base directory) or used only by tests: no change, the location must exist in the container."
+        target_description: "No change"
+        consumer_impact: none
+        effort: low
 
   - id: encoding-default
     name: "Encoding.Default, which differs on Linux"
@@ -1092,7 +1219,7 @@ items:
       connection string per file (environment variants included). Only the
       connection string's name is ever recorded (docs/21 Part G).
 
-      Conversion ordering (docs/28 Part E): runs BEFORE sensitive-config-key.
+      Conversion ordering (docs/28 Part E): runs BEFORE secret-in-repository.
       Fix the authentication in the config file first, then move the connection
       string to an OCP4 Secret; reversed, this fix would have to edit a Secret
       instead of a file, needing different allowed_paths and a different
@@ -1303,51 +1430,6 @@ items:
         - {id: asmx, from: code-behind, traverse: convention_files, kind: asmx, action: delete, reason: .asmx activation goes with ASP.NET Web Services}
         - {id: project, from: seed, traverse: project_file, action: update, reason: Becomes an ASP.NET Core project}
         - {id: tests, from: code-behind, traverse: referencing_tests, action: update, reason: Tests of the web service move to the controllers}
-
-  - id: sensitive-config-key
-    name: "Secret in a configuration file"
-    scope: occurrence
-    category: security
-    description: >-
-      A configuration key whose name marks it as secret (password, token,
-      apikey, connectionString and similar), in web.config, app.config or
-      appsettings*.json. Only the key's presence is recorded, never its
-      value (docs/21 Part G). On OCP4 secrets come from Secrets, not files.
-      High-volume, low-judgement: it fires on nearly every project and the
-      resolution is nearly always the same, so it is a strong candidate for
-      fully deterministic conversion. One occurrence per key per file. An
-      XML connection string also fires here (its connectionString
-      attribute), at the same location as windows-auth-connection-string
-      when that applies; conversion ordering resolves the overlap.
-
-      Conversion ordering (docs/28 Part E): runs AFTER
-      windows-auth-connection-string, so a connection string's authentication
-      is fixed in the file before the string moves to a Secret. Becomes a
-      depends_on entry.
-    excluded_roles: [TEST]
-    detection:
-      match:
-        all:
-          - id: sensitive-key
-            signal:
-              name: SENSITIVE_CONFIG_KEY
-      occurrence_source:
-        signal: SENSITIVE_CONFIG_KEY
-        group_by: source_path_and_value
-    resolutions:
-      - id: ocp4-secret-injection
-        name: "OCP4 Secret, injected at runtime"
-        description: "Remove the value from the file; supply it from an OCP4 Secret as an environment variable or mounted file, bound through IConfiguration under the same key."
-        target_description: "Kubernetes Secret -> environment variable / volume -> IConfiguration"
-        consumer_impact: none
-        effort: low
-        is_default: true
-      - id: external-secret-store
-        name: "External secret store"
-        description: "Resolve the value from the engagement's secret store (Vault, via Agent injection or the External Secrets operator) instead of a platform Secret."
-        target_description: "Vault-sourced secret, delivered to the pod"
-        consumer_impact: none
-        effort: medium
 
   - id: unqualified-hostname
     name: "Endpoint URL on an unqualified hostname"
@@ -1677,57 +1759,6 @@ items:
 
   # ---- Gaps the first Copilot pilot run exposed (registry 1.12.0) ----
 
-  - id: enterprise-vault-secret-reference
-    name: "Secret read from Enterprise Vault"
-    scope: occurrence
-    category: security
-    description: >-
-      A configuration value that is an Enterprise.Vault reference, vault:<name>: a connection
-      string, a signing key, a client secret, a certificate or its key. At start-up
-      AddEnterpriseVaultSecrets replaces each reference with the contents of the file <name> in the
-      secrets directory: ENTERPRISE_VAULT_SECRETS_DIR, else a Windows default, else /vault/secrets.
-      The file holds a reference, not the secret, so a key holding one is this item and never
-      sensitive-config-key. On OpenShift the directory must be filled at deployment, one file per
-      referenced name. One occurrence per key per file.
-    excluded_roles: [TEST]
-    detection:
-      match:
-        all:
-          - id: vault-reference
-            signal:
-              name: VAULT_SECRET_REFERENCE
-      occurrence_source:
-        signal: VAULT_SECRET_REFERENCE
-        group_by: source_path_and_value
-    resolutions:
-      - id: vault-agent-files
-        name: "Vault Agent writes the secrets as files"
-        description: "Keep the vault: references and Enterprise.Vault. The Vault Agent injector writes each referenced secret as a file named after it into /vault/secrets, and ENTERPRISE_VAULT_SECRETS_DIR points there."
-        target_description: "Vault Agent injector annotations on the Deployment; ENTERPRISE_VAULT_SECRETS_DIR=/vault/secrets"
-        consumer_impact: none
-        effort: low
-        is_default: true
-      - id: openshift-secret-files
-        name: "OpenShift Secret mounted as the secrets directory"
-        description: "Keep the vault: references and Enterprise.Vault. An OpenShift Secret (synced from Vault by the External Secrets operator, or created by the platform team) holds one key per referenced name and is mounted as the secrets directory."
-        target_description: "Secret volume at /vault/secrets; ENTERPRISE_VAULT_SECRETS_DIR=/vault/secrets"
-        consumer_impact: none
-        effort: low
-      - id: environment-secrets
-        name: "Replace the references with Secret environment variables"
-        description: "Remove each vault: reference and Enterprise.Vault; each value comes from an OpenShift Secret as an environment variable under its configuration key."
-        target_description: "Kubernetes Secret -> environment variable -> IConfiguration"
-        consumer_impact: none
-        effort: medium
-      # Chosen, without a decision, when the repository's deployment files already deliver the secrets
-      # (app.engine.deployment_assets): a working mechanism is kept, never replaced (Part N).
-      - id: keep-existing-vault-delivery
-        name: "Keep the repository's existing vault delivery"
-        description: "The deployment files already deliver the vault secrets on OpenShift: an init container, the Vault Agent injector, a CSI secrets store or an external-secrets sync. Keep it as it is, and make sure every reference is delivered by it."
-        target_description: "The repository's own vault delivery, unchanged"
-        consumer_impact: none
-        effort: low
-
   - id: unparseable-config-file
     name: "Configuration file that cannot be parsed"
     scope: occurrence
@@ -1848,6 +1879,52 @@ items:
   # group_by source_path_and_value makes two packages in one project file
   # two occurrences. The signals come from step 6, not step 3, and reach
   # item-detection through fingerprint_signals like any other signal.
+
+  - id: netstandard-class-library
+    name: ".NET Standard class library"
+    scope: application
+    category: framework
+    description: >-
+      A class library that targets .NET Standard. Without this item it matched
+      none: a .NET Framework library is fx47-class-library, and modern .NET
+      below the target is target-framework-retarget. .NET Standard 2.0 and 2.1
+      run on .NET 10 unchanged, so the decision is not whether it works but
+      which framework it should target, and that depends on who uses it: a
+      library a .NET Framework project or another team's application still
+      references must keep a .NET Standard build. Shared libraries, on the
+      Projects & fingerprint tab, lists who references each one in the
+      repository. A .NET Standard 1.x library moves to 2.0 at least: 1.x pulls
+      in many small, outdated System.* packages.
+    excluded_roles: [TEST, DATABASE, DEPLOYMENT]
+    detection:
+      match:
+        metadata:
+          - id: standard-framework
+            field: frameworkFamily
+            equals: net-standard
+          - id: not-an-executable
+            field: outputType
+            notIn: [WinExe, Exe]
+    resolutions:
+      - id: netstandard-keep
+        name: "Keep .NET Standard 2.0"
+        description: "Keep the library on .NET Standard 2.0 (or 2.1): it runs on .NET 10 unchanged, and a .NET Framework project can still use it. Move a 1.x library to 2.0."
+        target_description: ".NET Standard 2.0 class library"
+        consumer_impact: none
+        effort: low
+        is_default: true
+      - id: netstandard-multi-target
+        name: "Multi-target .NET Standard 2.0 and .NET 10"
+        description: "Set TargetFrameworks to netstandard2.0;net10.0: .NET Framework projects keep using the .NET Standard build, and .NET 10 projects get the .NET 10 build and its newer APIs."
+        target_description: "Class library targeting netstandard2.0 and net10.0"
+        consumer_impact: none
+        effort: low
+      - id: netstandard-retarget-net10
+        name: "Retarget to .NET 10"
+        description: "When every project that uses the library is on .NET 10: target net10.0 only. A .NET Framework project can no longer reference it."
+        target_description: "Class library on net10.0"
+        consumer_impact: low
+        effort: low
 
   - id: target-framework-retarget
     name: "Modern .NET below the target framework"
@@ -2647,3 +2724,113 @@ items:
         effort: low
         linux_compatible: false
         container_ready: false
+  # ---- Registry 1.18.0: secrets and X509 certificates not in a safe place (CredentialExtractor) ----
+  # Only what anyone reading the repository can see. A vault: reference is safe and raises nothing.
+  # secret-in-repository replaces sensitive-config-key, retired. Both items take over the Vault delivery of
+  # enterprise-vault-secret-reference, retired: a value moved to Vault goes through the repository's existing
+  # vault delivery, or the Vault Agent injector.
+
+  - id: secret-in-repository
+    name: "Secret in the repository"
+    scope: occurrence
+    category: security
+    description: >-
+      A secret written where anyone reading the repository can see it: a
+      password (including the password inside a connection string), API key,
+      token, client secret, storage account key, signing or encryption key, or
+      an ASP.NET machineKey — in C# code, in appsettings*.json, web.config,
+      app.config or a Web Deploy SetParameters file, or in a .env file, a
+      docker-compose file, a publish profile (.pubxml) or nuget.config. Not
+      reported, because they are safe: a vault: reference, a value read from an
+      environment variable, a ${VARIABLE} placeholder, an empty value, a
+      connection string using Windows authentication. A certificate's password
+      is certificate-in-repository. The secret's value is never recorded: each
+      occurrence names the kind of secret, or the key holding it, at its line.
+      One occurrence per key or kind per file. Replaces sensitive-config-key,
+      which saw configuration files only.
+
+      Conversion ordering (docs/28 Part E): runs AFTER
+      windows-auth-connection-string, so a connection string's authentication
+      is fixed in the file before the string moves to the secret store.
+      Becomes a depends_on entry.
+    excluded_roles: [TEST]
+    detection:
+      match:
+        any:
+          - id: secret-in-code
+            signal:
+              name: HARDCODED_SECRET
+          - id: secret-in-configuration
+            signal:
+              name: SECRET_IN_CONFIG
+          - id: secret-in-other-file
+            signal:
+              name: SECRET_FILE_ENTRY
+      occurrence_source:
+        signal: HARDCODED_SECRET
+        also: [SECRET_IN_CONFIG, SECRET_FILE_ENTRY]
+        group_by: source_path_and_value
+    resolutions:
+      - id: secret-in-repository-hashicorp-vault
+        name: "Move the secret to HashiCorp Vault"
+        description: "Remove the value from the repository; store it in HashiCorp Vault and read it at run time through IConfiguration under the same key. Rotate it: it has been exposed."
+        target_description: "HashiCorp Vault -> IConfiguration; nothing in the repository"
+        consumer_impact: none
+        effort: medium
+        is_default: true
+      - id: secret-in-repository-openshift-secret
+        name: "Supply the secret from an OpenShift Secret"
+        description: "Remove the value from the repository; supply it at deployment from an OpenShift Secret (synced from Vault), as an environment variable bound through IConfiguration under the same key. Rotate it."
+        target_description: "OpenShift Secret -> environment variable -> IConfiguration"
+        consumer_impact: none
+        effort: low
+
+  - id: certificate-in-repository
+    name: "Certificate in the repository"
+    scope: occurrence
+    category: security
+    description: >-
+      An X509 certificate kept where anyone reading the repository can see it,
+      or loaded from a fixed place outside the vault: a private-key certificate
+      file in the repository (.pfx, .p12, .key, .jks, a .pem holding a private
+      key, an SSH private key); certificate content (PEM or base64) or the
+      certificate's password written in C# code, in appsettings*.json /
+      web.config, in a SetParameters file, a .env file or docker-compose; or a
+      fixed path to a private-key certificate file in code or configuration
+      (C:\certs\api.pfx, Kestrel:Certificates:Default:Path), shown so the code
+      can be changed to load the certificate from HashiCorp Vault. Not
+      reported, because they are safe or not secret: a vault: reference, a
+      public certificate (.cer, .crt, .der), a thumbprint or the Windows
+      certificate store. Content and passwords are never recorded; a path is.
+      One occurrence per finding per file.
+    excluded_roles: [TEST]
+    detection:
+      match:
+        any:
+          - id: certificate-in-code
+            signal:
+              name: HARDCODED_CERTIFICATE
+          - id: certificate-in-configuration
+            signal:
+              name: CERT_IN_CONFIG
+          - id: certificate-file
+            signal:
+              name: CERTIFICATE_FILE
+      occurrence_source:
+        signal: HARDCODED_CERTIFICATE
+        also: [CERT_IN_CONFIG, CERTIFICATE_FILE]
+        group_by: source_path_and_value
+    resolutions:
+      - id: certificate-in-repository-hashicorp-vault
+        name: "Load the certificate from HashiCorp Vault"
+        description: "Remove the certificate file, content, password or fixed path from the repository; store the certificate and its key in HashiCorp Vault (KV or the PKI secrets engine) and load it at run time. Rotate it: it has been exposed."
+        target_description: "Certificate and key from HashiCorp Vault; nothing in the repository"
+        consumer_impact: none
+        effort: medium
+        is_default: true
+      - id: certificate-in-repository-openshift-secret
+        name: "Mount the certificate from an OpenShift Secret"
+        description: "Remove it from the repository; supply the certificate as a TLS Secret (synced from Vault) mounted into the pod, and read the mounted path from configuration."
+        target_description: "kubernetes.io/tls Secret mounted as files; path from configuration"
+        consumer_impact: none
+        effort: low

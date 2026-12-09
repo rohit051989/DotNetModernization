@@ -148,6 +148,32 @@ class HierarchyReadTests(unittest.TestCase):
         self.assertEqual(detail.parents_total, 2)
         self.assertEqual([(p.node.name, p.edge.declared_line) for p in detail.parents], [("Web", 7), ("Worker", 9)])
 
+    def test_shared_libraries_list_the_libraries_two_or_more_projects_use(self):
+        """Shared is used by Web and Worker; a library only one project uses, and an application two projects use,
+        are not listed."""
+        from app.results.paging import PageParams
+
+        single, tool = "src/Single/Single.csproj", "src/Tool/Tool.csproj"
+        for n in (project(single), project(tool, "application")):
+            self.db.execute(text("""INSERT INTO hierarchy_nodes (repository_id, node_id, node_type, name, status, is_root, detail)
+                                    VALUES (:rid, :node_id, :node_type, :name, 'checked', :is_root, CAST(:detail AS jsonb))"""),
+                            {"rid": self.rid, **n, "detail": json.dumps(n["detail"])})
+        for e in (edge("project:src/Web/Web.csproj", f"project:{single}", "project_reference"),
+                  edge("project:src/Web/Web.csproj", f"project:{tool}", "project_reference"),
+                  edge("project:src/Worker/Worker.csproj", f"project:{tool}", "project_reference")):
+            self.db.execute(text("""INSERT INTO hierarchy_edges (repository_id, from_node, to_node, kind, resolution, detail)
+                                    VALUES (:rid, :from_node, :to_node, :kind, :resolution, CAST(:detail AS jsonb))"""),
+                            {"rid": self.rid, **e, "detail": json.dumps(e["detail"])})
+        self.db.commit()
+
+        out = service.shared_libraries(self.db, self.rid, PageParams(q="", offset=0, limit=20))
+        self.assertEqual((out.total, out.matching), (1, 1))
+        shared = out.items[0]
+        self.assertEqual((shared["name"], shared["path"], shared["usedByCount"]), ("Shared", "src/Shared/Shared.csproj", 2))
+        self.assertEqual([u["name"] for u in shared["usedBy"]], ["Web", "Worker"])
+        self.assertEqual(shared["targetFrameworks"], ["net8.0"])
+        self.assertEqual(service.shared_libraries(self.db, self.rid, PageParams(q="nothing", offset=0, limit=20)).matching, 0)
+
     def test_an_unknown_node_and_an_unscanned_repository_are_refused(self):
         with self.assertRaises(service.NodeNotFound):
             service.children(self.db, self.rid, "project:nowhere", service.View())
@@ -156,6 +182,10 @@ class HierarchyReadTests(unittest.TestCase):
         self.db.commit()
         with self.assertRaises(service.NotScanned):
             service.overview(self.db, self.rid, service.View())
+        from app.results.paging import PageParams
+
+        with self.assertRaises(service.NotScanned):
+            service.shared_libraries(self.db, self.rid, PageParams(q="", offset=0, limit=20))
 
 
 if __name__ == "__main__":

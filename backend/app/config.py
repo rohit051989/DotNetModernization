@@ -53,6 +53,11 @@ class Settings(BaseSettings):
     # per-repository overrides live in the database (python -m app.workflow.time_limits).
     step_timeout_seconds: int = 3600
     step_stall_seconds: int = 900
+    # A step that waits for something outside the platform (the LLM category mapping's answers): how often this
+    # backend checks whether it is resolved (app.workflow.waiting), and how many days the LLM step waits before the
+    # execution continues without its answers. Optional, with these defaults.
+    waiting_poll_seconds: int = 60
+    llm_mapping_wait_days: float = 3
     # Inside a step: how long loading one project, and analysing one file, may take before it is recorded as "not
     # checked" with the reason and the step carries on.
     step_project_seconds: int = 300

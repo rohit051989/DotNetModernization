@@ -8,6 +8,7 @@ import type { EntryPointSummary, KindCount } from '../../types/results'
 import { RepositoryBackendReachPanel } from './RepositoryBackendReachPanel'
 import { RepositoryOutboundPanel } from './RepositoryOutboundPanel'
 import { SourceLink } from './SourceLink'
+import { HardcodedPathsSection } from './structure/HardcodedPaths'
 import { counted } from './repositoryTabs'
 import { SURFACE_SECTIONS, surfaceSectionId } from './surfaceSections'
 import type { EntryClass, EntryPoint, EntryPointKind, HttpDetail, HttpParameter, ProjectEntryPoints, WcfEndpoint } from '../../types/surface'
@@ -537,7 +538,7 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: 'am
 
 /** Surface — 29-ENTRY-POINT-AND-OUTBOUND-INVENTORIES.md Part D: inbound (the entry-point inventory) and outbound
  * (the outbound-invocation inventory), side by side where the page is wide enough, then SOAP compatibility and the
- * backend calls each inbound operation reaches. A bar at the top links to each section and expands or collapses
+ * backend calls each inbound operation reaches, then the hardcoded paths the code uses. A bar at the top links to each section and expands or collapses
  * them all. */
 export function RepositorySurfaceSection({ repositoryId, localPath, refreshToken }: RepositorySurfaceSectionProps) {
   return (
@@ -552,6 +553,9 @@ export function RepositorySurfaceSection({ repositoryId, localPath, refreshToken
         <RepositoryOutboundPanel repositoryId={repositoryId} localPath={localPath} refreshToken={refreshToken} />
         <div className="min-w-0">
           <RepositoryBackendReachPanel repositoryId={repositoryId} localPath={localPath} refreshToken={refreshToken} />
+        </div>
+        <div className="min-w-0">
+          <HardcodedPathsSection repositoryId={repositoryId} refreshToken={refreshToken} />
         </div>
       </div>
     </SectionGroup>

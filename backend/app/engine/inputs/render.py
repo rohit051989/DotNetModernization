@@ -37,6 +37,10 @@ TEMPLATES = Path(__file__).resolve().parent / "templates"
 ADDENDUM_START = "<!-- platform-assessment-addendum:start -->"
 ADDENDUM_END = "<!-- platform-assessment-addendum:end -->"
 MAX_LIST = 200
+# The approaches that move a secret or certificate into HashiCorp Vault (registry 1.18.0). When the repository already
+# delivers vault secrets (app.engine.deployment_assets), the instruction names that mechanism: the moved value goes
+# through it, never through a second one (Part N).
+VAULT_RESOLUTIONS = ("secret-in-repository-hashicorp-vault", "certificate-in-repository-hashicorp-vault")
 # A change, or a default answer, with no instruction yet. Never "leave unchanged": that would be an instruction, and a
 # wrong one for a change a person decided to make. The engine does not change it; a person supplies the instruction.
 NO_GUIDANCE = "no instruction is written for this change yet: do not change it; a person supplies the instruction"
@@ -141,6 +145,47 @@ def _split_lines(item: dict) -> tuple[list[dict], list[dict]]:
         elif rest or not lines:
             apply.append({**occ, "lines": rest})
     return apply, keep
+
+
+def _place_lines(places: list[dict]) -> list[str]:
+    """One line per place: where, the project, the value and, for a hardcoded path, its category."""
+    out, listed = [], set()
+    for occ in places:
+        for line in occ.get("lines") or [None]:
+            site = _site(occ, line)
+            if site in listed:
+                continue
+            listed.add(site)
+            value = (line or {}).get("value") or occ.get("value")
+            what = f": `{_md(value)}`" if value else ""
+            category = f" (category: {_md(occ['category'])})" if occ.get("category") else ""
+            out.append(f"- {site} ({occ['project']}){what}{category}")
+    return out[:MAX_LIST] + ([f"- ... and {len(out) - MAX_LIST} more."] if len(out) > MAX_LIST else [])
+
+
+def _other_decisions(item: dict) -> list[str]:
+    """The hardcoded path item (38-PATH-CLASSIFICATION.md Part I): places whose path takes another resolution (its own
+    decision or its category's) than this instruction's, each with that resolution's guidance; and the places whose
+    category needs no change."""
+    out = []
+    for group in item.get("other_decisions") or []:
+        res = group["resolution"]
+        categories = ", ".join(group["categories"]) or "not categorised"
+        if res is None or not res.get("guidance"):
+            out += ["", f"## Places not decided yet ({_md(categories)})", "",
+                    "No resolution is decided for these places yet: leave them unchanged and record them in the task's "
+                    "notes.", ""] + _place_lines(group["occurrences"])
+            continue
+        out += ["", f"## Places with another decision: {_md(res['name'])} ({_md(categories)})", "",
+                f"{'Decided for these places' if group['decided'] else 'The default for these places'}: apply this "
+                "instead of the approach above, at these places only.", "", res["guidance"].strip()]
+        if res.get("engagement_note"):
+            out += ["", "**For this engagement:**", "", res["engagement_note"].strip()]
+        out += [""] + _place_lines(group["occurrences"])
+    if item.get("no_change"):
+        out += ["", "## Places that need no change", "",
+                "Their category needs no change on the target: leave them as they are.", ""] + _place_lines(item["no_change"])
+    return out
 
 
 def plan_item(item: dict) -> dict:
@@ -676,7 +721,8 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
                 what.append(f"in `{_md(line.get('type') or '')}.{_md(line['member'])}`".replace("`.", "`"))
             found = f": {' '.join(what)}" if what else ""
             ambiguous = (line or {}).get("certainty") == "ambiguous" or occ["certainty"] == "possible"
-            out.append(f"- {_site(occ, line)} ({occ['project']}){found}"
+            category = f" (category: {_md(occ['category'])})" if occ.get("category") else ""
+            out.append(f"- {_site(occ, line)} ({occ['project']}){found}{category}"
                        f"{' (this call site is ambiguous: confirm before changing)' if ambiguous else ''}"
                        f"{' (added by this conversion' + chr(39) + 's review)' if occ.get('amended') else ''}")
     total = len({_site(o, ln) for o in plan["apply"] for ln in o["lines"] or [None]})
@@ -686,6 +732,7 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
             "If a listed place no longer contains it (an earlier task already changed it), change nothing there and "
             "record it as not applicable. If you find the same pattern somewhere not listed, apply the same change "
             "there and record it in the task's notes."]
+    out += _other_decisions(item)
 
     if plan["parameters"]:
         out += ["", "## Values this needs (deployment parameters)", "",
@@ -708,9 +755,10 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
                 what = (line or {}).get("value") or occ.get("value")
                 out.append(f"- {_site(occ, line)}{f' `{_md(what)}`' if what else ''}: {occ['why']}")
 
-    if res["id"] == "keep-existing-vault-delivery" and model.get("vault_delivery"):
+    if res["id"] in VAULT_RESOLUTIONS and model.get("vault_delivery"):
         out += ["", "## The existing vault delivery", "",
-                "These deployment files already deliver the vault secrets. Keep them as they are:", ""]
+                "These deployment files already deliver the vault secrets. Deliver this one through them too, in the "
+                "same form as the others; never replace them or add a second delivery mechanism:", ""]
         out += [f"- `{v['file']}`: {v['description']}" for v in model["vault_delivery"]]
 
     tests = tests_of(model, item)

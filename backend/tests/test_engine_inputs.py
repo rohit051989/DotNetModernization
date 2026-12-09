@@ -523,6 +523,36 @@ class ParameterNames(unittest.TestCase):
         self.assertFalse(any(n.startswith("PATH_C__") for n in names))
 
 
+class PathDecisionsInTheInstruction(unittest.TestCase):
+    """38-PATH-CLASSIFICATION.md Part I: each hardcoded path is converted by its own decision, else its category's."""
+
+    def test_places_with_another_decision_get_that_resolution_s_guidance_and_no_change_places_are_left(self):
+        item = _item("hardcoded-windows-path", "externalize-path-setting", file="src/A/appsettings.json")
+        item["occurrences"][0]["category"] = "File Read"
+        mount = _item("hardcoded-windows-path", "path-mount-network-storage", file="src/A/Exporter.cs", line=9)
+        mount["occurrences"][0]["category"] = "File Write"
+        item["other_decisions"] = [{"resolution": {**mount["resolution"], "guidance": "Mount the share."},
+                                    "decided": True, "categories": ["File Write"],
+                                    "occurrences": mount["occurrences"]},
+                                   {"resolution": None, "decided": False, "categories": ["Review"],
+                                    "occurrences": [{**mount["occurrences"][0], "file": "src/A/Other.cs"}]}]
+        item["no_change"] = [{**mount["occurrences"][0], "file": "src/A/Temp.cs", "category": "Temporary"}]
+        text = render._instruction(model([item]), item, {item["id"]}, {item["id"]: item})
+        places, rest = text.split("## Places with another decision", 1)
+        self.assertIn("`src/A/appsettings.json:10`", places)
+        self.assertIn("(category: File Read)", places)
+        self.assertNotIn("Exporter.cs", places)
+        self.assertIn(": Path mount network storage (File Write)", rest)
+        self.assertIn("Decided for these places", rest)
+        self.assertIn("Mount the share.", rest)
+        self.assertIn("`src/A/Exporter.cs:9` (src/A/A.csproj)", rest)
+        self.assertIn("(category: File Write)", rest)
+        self.assertIn("## Places not decided yet (Review)", rest)
+        self.assertIn("`src/A/Other.cs:9`", rest)
+        self.assertIn("## Places that need no change", rest)
+        self.assertIn("`src/A/Temp.cs:9` (src/A/A.csproj): `System.DateTime.Now` (category: Temporary)", rest)
+
+
 class RunRecords(unittest.TestCase):
     """Part M: protocol actions are counted apart from interventions; the pilot is marked and excluded."""
 

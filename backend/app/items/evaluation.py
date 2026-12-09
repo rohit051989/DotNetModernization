@@ -203,6 +203,8 @@ def project_occurrences(detection: dict, signals_by_name: dict[str, list[dict]])
     for index, name in enumerate([source["signal"], *(source.get("also") or [])]):
         for occurrence in _project_signal(name, detection["match"], signals_by_name, by_value):
             lines = {e["line_start"] for e in occurrence["evidence"] if e["line_start"] is not None}
+            # Joins on the same location: the same line, or the same file and value (the occurrence's key, so a
+            # second row there would duplicate it — a drive path and a network path in one appsettings.json).
             same = index > 0 and next(
                 (o for o in occurrences
                  if o["file_path"] == occurrence["file_path"]

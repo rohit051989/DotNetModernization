@@ -5,6 +5,7 @@ import { getRepositoryStructure } from '../../api/structure'
 import type { ParseWarning, ProjectSummary, RepositoryArtifact, RepositoryStructure, Solution, SolutionProjectMember } from '../../types/structure'
 import { LimitedList } from '../../components/LimitedList'
 import { PagedList } from '../../components/PagedList'
+import { SharedLibraries } from './structure/SharedLibraries'
 
 interface RepositoryStructureSectionProps {
   repositoryId: string
@@ -198,6 +199,14 @@ export function RepositoryStructureSection({ repositoryId, refreshToken }: Repos
       <div>
         <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-neutral-400">Framework distribution</h4>
         <FrameworkBars families={structure.framework_families} />
+      </div>
+
+      <div>
+        <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-neutral-400">Shared libraries</h4>
+        <p className="mb-1.5 text-xs text-neutral-500">
+          Libraries two or more projects in this repository use. Make them compatible first: every project listed depends on them.
+        </p>
+        <SharedLibraries repositoryId={repositoryId} refreshToken={refreshToken} />
       </div>
 
       <div>

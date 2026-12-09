@@ -170,6 +170,9 @@ public sealed class FileIndicatorExtractor : IFingerprintExtractor
             }
 
             signals.AddRange(WindowsBuild.Signals(filePath, FileSystemWalk.ToRepositoryRelativePath(repositoryRoot, filePath), ExtractorName));
+
+            // Registry 1.15.0: certificate, key and secret files outside every project (a root certs/ folder, .env).
+            signals.AddRange(CredentialExtractor.RepositoryLevelFileSignals(filePath, FileSystemWalk.ToRepositoryRelativePath(repositoryRoot, filePath)));
         }
 
         return signals;

@@ -1,6 +1,6 @@
 import { api, apiUrl } from './client'
 import type { ConversionEngine } from '../types/catalog'
-import type { ConversionStage, Conversions, RepositoryConversion, StageName } from '../types/conversion'
+import type { ConversionInstruction, ConversionStage, Conversions, RepositoryConversion, StageName } from '../types/conversion'
 
 /** The repository's conversion plan (the newest, or `planId`), its units in
  * order, and the test results before and after. 409 until a plan exists. */
@@ -17,6 +17,14 @@ export function evidenceHref(url: string) {
 /** Every conversion of the repository, newest first, and where the next one would start. */
 export function listConversions(repositoryId: string) {
   return api.get<Conversions>(`/api/repositories/${encodeURIComponent(repositoryId)}/conversions`)
+}
+
+/** The conversion's instruction files for one engine, with their text: GitHub Copilot's in .github/upgrades/skills,
+ * Claude Code's in .claude/skills. */
+export function listConversionInstructions(repositoryId: string, number: number, engine: ConversionEngine) {
+  return api.get<ConversionInstruction[]>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/instructions?engine=${encodeURIComponent(engine)}`,
+  )
 }
 
 /** Starts the next conversion: discovery runs, then prepares a new conversion. */

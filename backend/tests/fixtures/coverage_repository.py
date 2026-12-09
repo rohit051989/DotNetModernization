@@ -14,7 +14,8 @@ Writes, into an empty folder:
                 old-style libraries using APIs only .NET Framework has (tests/fixtures/framework_only_repository.py):
                 LINQ to SQL, System.Web, WIF and directory services, Windows Workflow
     Nightly/    old-style console batch job: its App.config holds a Windows-authentication connection string, a
-                sensitive key, a vault reference and WCF client endpoints over NetTcp and a named pipe
+                written secret, a written certificate password, a vault reference (a safe place, not reported) and WCF
+                client endpoints over NetTcp and a named pipe
     Prompt/     old-style interactive console tool, with an App.config that does not parse
     Poller/     old-style Windows Service (ServiceBase)
     Desk/       old-style WinForms application; Board/: old-style WPF application
@@ -27,6 +28,7 @@ Writes, into an empty folder:
                     package items need
     Modern/Worker/  SDK-style worker service (BackgroundService), with a Windows batch build script
     Modern/WinSvc/  SDK-style service hosted as a Windows Service (UseWindowsService)
+    Modern/Contracts/  SDK-style class library on .NET Standard 2.0
 
 The repository's NuGet.config names one client feed, FEED; LOOKUPS is what that feed says, and PUBLIC what nuget.org
 says, for the scan's offline lookups (the test puts both in the lookup cache).
@@ -251,6 +253,7 @@ JOB_FILES = {
   </connectionStrings>
   <appSettings>
     <add key="ApiPassword" value="placeholder" />
+    <add key="SigningCertificatePassword" value="placeholder" />
     <add key="ReportingConnection" value="vault:reporting-db" />
   </appSettings>
   <system.serviceModel>
@@ -460,6 +463,21 @@ Host.CreateDefaultBuilder(args)
     .Build()
     .Run();
 """,
+    "Modern/Contracts/Contracts.csproj": """<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+""",
+    "Modern/Contracts/OrderPlaced.cs": """namespace Contracts
+{
+    public sealed class OrderPlaced
+    {
+        public string OrderId { get; set; }
+        public decimal Total { get; set; }
+    }
+}
+""",
 }
 
 
@@ -508,8 +526,8 @@ EXPECTED: dict[str, set[tuple[str, str | None]]] = {
     "directory-services-usage": {("Identity/Identity.csproj", "Identity/People.cs")},
     "windows-workflow-usage": {("Flow/Flow.csproj", "Flow/ApproveOrder.cs")},
     "windows-auth-connection-string": {("Nightly/Nightly.csproj", "Nightly/App.config")},
-    "sensitive-config-key": {("Nightly/Nightly.csproj", "Nightly/App.config")},
-    "enterprise-vault-secret-reference": {("Nightly/Nightly.csproj", "Nightly/App.config")},
+    "secret-in-repository": {("Nightly/Nightly.csproj", "Nightly/App.config")},
+    "certificate-in-repository": {("Nightly/Nightly.csproj", "Nightly/App.config")},
     "unparseable-config-file": {("Prompt/Prompt.csproj", "Prompt/App.config")},
     "package-upgrade-safe": {("Modern/Api/Api.csproj", "Modern/Api/Api.csproj")},
     "package-upgrade-breaking": {("Modern/Api/Api.csproj", "Modern/Api/Api.csproj")},
@@ -549,6 +567,7 @@ EXPECTED: dict[str, set[tuple[str, str | None]]] = {
     "missing-ocp4-manifests": {("Modern/Api/Api.csproj", None), ("Orders/Orders.csproj", None)},
     "modern-worker-service": {("Modern/Worker/Worker.csproj", None)},
     "windows-service-hosting": {("Modern/WinSvc/WinSvc.csproj", None)},
+    "netstandard-class-library": {("Modern/Contracts/Contracts.csproj", None)},
 }
 
 

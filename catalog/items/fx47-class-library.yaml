@@ -64,6 +64,15 @@ detection:
     - id: no-web-builder
       signal:
         name: WEB_APPLICATION_CREATE_BUILDER_ENTRY_POINT
+    - id: not-asmx-file
+      signal:
+        name: ASMX_FILE
+    - id: not-web-method
+      signal:
+        name: WEB_METHOD_ATTRIBUTE
+    - id: not-exposes-asmx-service
+      signal:
+        name: EXPOSES_ASMX_SERVICE
 engine_guidance: |-
   A class library on .NET Framework, often referenced by several applications in this repository.
   A .NET Framework project cannot reference a library built only for the target framework, and a
@@ -72,7 +81,7 @@ engine_guidance: |-
   whose `ProjectReference` names it.
 excluded_roles: []
 id: fx47-class-library
-name: .NET Framework 4.7 class library
+name: .NET Framework class library
 owner_team: null
 resolutions:
 - consumer_impact: low

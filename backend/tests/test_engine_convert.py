@@ -578,15 +578,25 @@ class FromConversionTwo(unittest.TestCase):
         self.assertIn("## Tests that use this code", text)
         self.assertIn("- `tests/Api.Tests/HostTests.cs`, `HostComponentTests`: `FileLogger_UnwritablePath_DoesNotThrow`, "
                       "`FileLogger_WritesDailyFileUnderConfiguredPath` (uses `FileLoggerProvider`)", text)
-        vault = {"id": "enterprise-vault-secret-reference", "name": "Vault reference", "guidance": "g", "decided": False,
-                 "ordering": [],
-                 "resolution": {"id": "keep-existing-vault-delivery", "name": "Keep", "guidance": "Keep it."},
-                 "occurrences": [{"project": "src/Api/Api.csproj", "file": "src/Api/appsettings.json", "value": "SigningKey",
-                                  "certainty": "confirmed", "lines": [{"line": 2}]}], "impact": []}
-        text = render._instruction(model, vault, {"enterprise-vault-secret-reference"}, {"enterprise-vault-secret-reference": vault})
+        # A secret moved to Vault goes through the repository's existing vault delivery, never a second one.
+        secret = {"id": "secret-in-repository", "name": "Secret in the repository", "guidance": "g", "decided": False,
+                  "ordering": [],
+                  "resolution": {"id": "secret-in-repository-hashicorp-vault", "name": "Vault", "guidance": "Move it."},
+                  "occurrences": [{"project": "src/Api/Api.csproj", "file": "src/Api/appsettings.json", "value": "SigningKey",
+                                   "certainty": "confirmed", "lines": [{"line": 2}]}], "impact": []}
+        text = render._instruction(model, secret, {"secret-in-repository"}, {"secret-in-repository": secret})
         self.assertIn("## The existing vault delivery", text)
+        self.assertIn("Deliver this one through them too", text)
         self.assertIn("- `deploy/openshift/deployment-template.yaml`: an init container", text)
         self.assertIn("never replace, remove or rewrite a mechanism they hold", text)
+        certificate = {**secret, "id": "certificate-in-repository", "name": "Certificate in the repository",
+                       "resolution": {"id": "certificate-in-repository-hashicorp-vault", "name": "Vault", "guidance": "Move it."}}
+        self.assertIn("## The existing vault delivery", render._instruction(
+            model, certificate, {"certificate-in-repository"}, {"certificate-in-repository": certificate}))
+        # Supplied from an OpenShift Secret instead: not through Vault, so no vault delivery is named.
+        openshift = {**secret, "resolution": {"id": "secret-in-repository-openshift-secret", "name": "Secret", "guidance": "Move it."}}
+        self.assertNotIn("## The existing vault delivery", render._instruction(
+            model, openshift, {"secret-in-repository"}, {"secret-in-repository": openshift}))
 
     def test_the_catalog_keeps_the_logger_class_and_its_tests_by_default(self):
         import yaml
@@ -595,9 +605,18 @@ class FromConversionTwo(unittest.TestCase):
         by_id = {i["id"]: i for i in items}
         defaults = lambda i: [r["id"] for r in by_id[i]["resolutions"] if r.get("is_default")]   # noqa: E731
         self.assertEqual(defaults("custom-file-logger-provider"), ["unregister-file-logger-provider"])
-        self.assertIn("keep-existing-vault-delivery", [r["id"] for r in by_id["enterprise-vault-secret-reference"]["resolutions"]])
+        # enterprise-vault-secret-reference is retired: moving a secret or certificate to Vault, the default, takes over
+        # its delivery (the existing mechanism, else the Vault Agent injector).
+        self.assertNotIn("enterprise-vault-secret-reference", by_id)
+        self.assertEqual(defaults("secret-in-repository"), ["secret-in-repository-hashicorp-vault"])
+        self.assertEqual(defaults("certificate-in-repository"), ["certificate-in-repository-hashicorp-vault"])
         guidance = yaml.safe_load((Path(render.__file__).resolve().parents[2] / "seed" / "data" / "engine_guidance.yaml")
                                   .read_text(encoding="utf-8"))
+        for item_id in ("secret-in-repository", "certificate-in-repository"):
+            steps = " ".join(guidance["items"][item_id]["resolutions"][f"{item_id}-hashicorp-vault"].split())
+            self.assertIn("If this repository already delivers its vault secrets", steps)
+            self.assertIn("`ENTERPRISE_VAULT_SECRETS_DIR=/vault/secrets`", steps)
+            self.assertIn("agent-inject-secret-<name>", steps)
         linux = guidance["items"]["windows-build-pipeline"]["resolutions"]["linux-build-pipeline"]
         self.assertIn("Never delete,\n   rename or empty one", linux)
         self.assertIn("`*.sh text eol=lf`", linux)

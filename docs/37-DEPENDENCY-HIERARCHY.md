@@ -183,6 +183,7 @@ fingerprint**.
 | `GET …/hierarchy/children?node=&offset=&limit=` | one page (20 by default) of a node's children under the view, projects first, with each edge |
 | `GET …/hierarchy/search?q=` | up to 20 nodes whose name contains the query, each with a shortest path from a root under the view. When there is none, the reason: only reachable through transitive packages, hidden by the filter, or no root reaches it |
 | `GET …/hierarchy/node?node=` | a node's details: its first 20 parents with their edges (and how many there are), and its work items |
+| `GET …/hierarchy/shared-libraries?q=&offset=&limit=` | a page of the repository's shared libraries: each library project two or more of its projects reference (ProjectReference edges), with the projects that use it, most used first. Takes no view. The **Projects & fingerprint** tab lists them under **Shared libraries** |
 
 Each node comes with what its badges need: kind, origin or location, version, frameworks, legacy, transitive,
 findings, work items (a project's found occurrences; a package's package-item occurrences that name its id and

@@ -35,6 +35,13 @@ class ResultOut(BaseModel):
     head: dict = Field(description="The artifact's top-level fields other than lists: its summary, counts, versions.")
 
 
+class WaitingScanOut(BaseModel):
+    job_execution_id: uuid.UUID
+    step: str | None = Field(description="The step it is paused at, by slug (path-category-llm).")
+    message: str | None = Field(description="The step's message: what it waits for, and until when.")
+    since: datetime.datetime
+
+
 class FailedScanOut(BaseModel):
     job_execution_id: uuid.UUID
     status: str = Field(description="How the run ended: FAILED, STOPPED or ABANDONED (or still running with a failed step).")
@@ -62,6 +69,9 @@ class RepositoryResultsOut(BaseModel):
     failed_scan: FailedScanOut | None = Field(
         default=None, description="The latest discovery run, when it failed: the views of the steps it did not complete "
                                   "show older results (app.results.last_scan).")
+    waiting_scan: WaitingScanOut | None = Field(
+        default=None, description="The latest discovery run, when it is paused at a step that waits (the LLM category "
+                                  "mapping): not completed, not failed (app.results.last_scan.waiting_scan).")
 
 
 def _repository(db: Session, repository_id: uuid.UUID) -> models.Repository:
@@ -108,7 +118,8 @@ def get_repository_results(repository_id: uuid.UUID, db: Session = Depends(get_d
                                 held_on=where if held.elsewhere(repo.registered_host) else None,
                                 not_copied=len(missing), not_copied_note=note,
                                 failed_scan=last_scan.failed_scan(db, repository_id)
-                                or last_scan.failed_preparation(db, repository_id))
+                                or last_scan.failed_preparation(db, repository_id),
+                                waiting_scan=last_scan.waiting_scan(db, repository_id))
 
 
 def _stored(db: Session, artifact_id: uuid.UUID, artifact_type: str) -> models.ResultArtifact:
@@ -487,8 +498,67 @@ def _sorted_files(item: dict) -> list[dict]:
 def _by_file(files: list[dict]) -> list[dict]:
     grouped: dict[str, list[dict]] = {}
     for f in files:
-        grouped.setdefault(f["filePath"], []).append({"value": f["value"], "line": f["line"], "certainty": f["certainty"]})
+        grouped.setdefault(f["filePath"], []).append({k: v for k, v in f.items() if k != "filePath"})
     return [{"filePath": path, "values": values} for path, values in grouped.items()]
+
+
+def elements(row) -> list[str]:
+    """The code elements using a hardcoded path, `Class.Method()` (or `Class` at class level), each once."""
+    out: list[str] = []
+    for u in row.uses or []:
+        name = u.get("inClass") or ""
+        if u.get("inMethod"):
+            name = f"{name}.{u['inMethod']}()" if name else f"{u['inMethod']}()"
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def code_locations(row) -> list[dict]:
+    """Where the code uses a hardcoded path: file, line and the element (`Class.Method()`) at each place, each place
+    once, so the work list links them like Discovery does (a config value used in code is one entry, with both).
+    The path's own place is kept only for the element it is in (a C# line's method); a config line's is the path."""
+    seen, out = set(), []
+    for u in row.uses or []:
+        place = (u.get("file"), u.get("line"))
+        if not u.get("file") or place in seen:
+            continue
+        seen.add(place)
+        name = u.get("inClass") or ""
+        if u.get("inMethod"):
+            name = f"{name}.{u['inMethod']}()" if name else f"{u['inMethod']}()"
+        if place == (row.file_path, row.line) and not name:
+            continue
+        out.append({"file": u["file"], "line": u.get("line"), "element": name or None})
+    return out
+
+
+def _path_categories(db: Session, repository_id, item_id: str):
+    """For the hardcoded path item (docs/38-PATH-CLASSIFICATION.md Part I): a function adding to an occurrence its
+    path's category (the LLM's, live from hardcoded_paths) and that category's decision for the repository's
+    engagement; None for every other item."""
+    from app.paths import decisions, types
+
+    if not repository_id or item_id != types.decision_item():
+        return None
+    types.refresh(db)
+    repo = db.get(models.Repository, repository_id)
+    by_category, by_path = decisions.for_engagement(db, repo.engagement_id if repo else None)
+    option_names = {o.id: o.name for o in decisions.options(db)}
+    names = types.display_names()
+    by_place = {(r.file_path, r.original_value): r
+                for r in db.query(models.HardcodedPath).filter(models.HardcodedPath.repository_id == repository_id)}
+
+    def add(f: dict) -> dict:
+        row = by_place.get((f["filePath"], f["value"]))
+        if row is None:
+            return f
+        d = decisions.target(by_category, by_path, row.file_path, row.original_value, row.category)
+        return {**f, "category": row.category, "categoryName": names.get(row.category, row.category),
+                "decision": d.resolution_name, "decisionSource": d.source, "decisionStatus": d.status,
+                "recommendedDecision": option_names.get(row.llm_target_decision, row.llm_target_decision),
+                "elements": elements(row), "codeLocations": code_locations(row)}
+    return add
 
 
 def _first_page(entries: list[dict]) -> dict:
@@ -544,6 +614,9 @@ def list_work_items(artifact_id: uuid.UUID, show_all: bool = Query(False), pagin
         item = row["item"]
         state = item.get("detectionState") or ""
         files = _sorted_files(item) if state == "found" else []
+        enrich = _path_categories(db, stored.repository_id, item.get("itemId") or "") if files else None
+        if enrich is not None:
+            files = [enrich(f) for f in files]
         occurrences = item.get("occurrences") or []
         evidence_paths = [] if files else sorted({e.get("source_path") for o in occurrences for e in (o.get("evidence") or [])
                                                   if isinstance(e, dict) and e.get("source_path")})
@@ -585,7 +658,7 @@ def list_work_item_files(artifact_id: uuid.UUID, project_id: str = Query(...), i
                          paging: PageParams = Depends(), db: Session = Depends(get_db)):
     """Occurrences (filePath, line, value, certainty), confirmed first, then by file and value; or, by_file, each
     file once with its values. The filter matches the file's path and the values."""
-    _stored(db, artifact_id, "item-occurrences")
+    stored = _stored(db, artifact_id, "item-occurrences")
     item = db.execute(text(f"""
         select i from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p,
              jsonb_array_elements(coalesce(p->'items', '[]')) i
@@ -594,6 +667,9 @@ def list_work_item_files(artifact_id: uuid.UUID, project_id: str = Query(...), i
     if item is None:
         raise error(404, f"No {item_id} on project {project_id} in this work list", code="NOT_FOUND")
     files = _sorted_files(item) if item.get("detectionState") == "found" else []
+    enrich = _path_categories(db, stored.repository_id, item_id) if files else None
+    if enrich is not None:
+        files = [enrich(f) for f in files]
     entries = _by_file(files) if by_file else files
     term = paging.q.lower()
     # The methods and types each file's occurrences were found in, so a method name finds its files.

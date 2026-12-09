@@ -389,7 +389,7 @@ limit naming it. Traversal paths are rendered seed-last, joined by ` ← `.
   with the element (`element <service> at system.serviceModel/services, line 31`) in the
   entry's `details`. The rule validator refuses `delete` on `config_elements`; the engine
   also turns one into an update if it ever reaches it. Several work items editing one config
-  file (`wcf-service`, `sensitive-config-key`, `hardcoded-windows-path`) are therefore
+  file (`wcf-service`, `secret-in-repository`, `hardcoded-windows-path`) are therefore
   ordering, not a conflict.
 - A type-based `delete` (a contract interface) deletes the file only if every top-level type
   it declares is deleted by that rule; otherwise the file is updated, its details naming the

@@ -1,0 +1,89 @@
+category: security
+deleted: false
+description: 'An X509 certificate kept where anyone reading the repository can see it, or loaded from a fixed place outside the vault: a private-key certificate file in the repository (.pfx, .p12, .key, .jks, a .pem holding a private key, an SSH private key); certificate content (PEM or base64) or the certificate''s password written in C# code, in appsettings*.json / web.config, in a SetParameters file, a .env file or docker-compose; or a fixed path to a private-key certificate file in code or configuration (C:\certs\api.pfx, Kestrel:Certificates:Default:Path), shown so the code can be changed to load the certificate from HashiCorp Vault. Not reported, because they are safe or not secret: a vault: reference, a public certificate (.cer, .crt, .der), a thumbprint or the Windows certificate store. Content and passwords are never recorded; a path is. One occurrence per finding per file.'
+detection:
+  match:
+    all: []
+    any:
+    - id: certificate-in-code
+      signal:
+        name: HARDCODED_CERTIFICATE
+    - id: certificate-in-configuration
+      signal:
+        name: CERT_IN_CONFIG
+    - id: certificate-file
+      signal:
+        name: CERTIFICATE_FILE
+    atLeast: []
+    metadata: []
+    none: []
+  occurrence_source:
+    also:
+    - CERT_IN_CONFIG
+    - CERTIFICATE_FILE
+    group_by: source_path_and_value
+    signal: HARDCODED_CERTIFICATE
+engine_guidance: |-
+  An X509 certificate is kept where anyone reading the repository can see it, or loaded from a fixed
+  path outside the vault: a private-key certificate file, the certificate's content or password in
+  code or configuration, or a fixed path to the certificate file. On OpenShift a certificate and its
+  key come from HashiCorp Vault at run time.
+excluded_roles:
+- TEST
+id: certificate-in-repository
+name: Certificate in the repository
+owner_team: null
+resolutions:
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: 'Remove the certificate file, content, password or fixed path from the repository; store the certificate and its key in HashiCorp Vault (KV or the PKI secrets engine) and load it at run time. Rotate it: it has been exposed.'
+  effort: medium
+  engine_guidance: |-
+    1. Remove the certificate file, content or password from the repository, and the fixed path from
+       the code.
+    2. Load the certificate and its key at run time from HashiCorp Vault, through a configuration key
+       named after it. If the application reads Enterprise.Vault references (it calls
+       `AddEnterpriseVaultSecrets()`), set that key's value in the configuration file to
+       `vault:<name>`, with `<name>` named after the key, in the same form as its other `vault:`
+       settings. At start-up it is replaced with the contents of the file `<name>` in the secrets
+       directory, `ENTERPRISE_VAULT_SECRETS_DIR`.
+    3. Deliver the certificate from Vault at deployment. If this repository already delivers its vault
+       secrets (the files are named below), add the certificate to that mechanism in the same form as
+       the others; never replace that mechanism or add a second one. If it delivers none and step 2
+       wrote a `vault:` reference, have the Vault Agent injector write the file `<name>` into
+       `/vault/secrets` in the deployment manifest: the `vault.hashicorp.com/agent-inject`
+       annotations, with one `agent-inject-secret-<name>` per secret, using the Vault role and secret
+       path from the deployment parameters named below; and set
+       `ENTERPRISE_VAULT_SECRETS_DIR=/vault/secrets` in the container.
+    4. Never write certificate content or a password anywhere.
+  id: certificate-in-repository-hashicorp-vault
+  is_default: true
+  linux_compatible: true
+  name: Load the certificate from HashiCorp Vault
+  notes: null
+  phase: 5
+  status: active
+  target_description: Certificate and key from HashiCorp Vault; nothing in the repository
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: Remove it from the repository; supply the certificate as a TLS Secret (synced from Vault) mounted into the pod, and read the mounted path from configuration.
+  effort: low
+  engine_guidance: |-
+    1. Remove the certificate file, content or password from the repository.
+    2. Read the certificate's path from a configuration key instead of a fixed path. The certificate
+       is mounted at deployment from an OpenShift TLS Secret at that path.
+    3. Never write certificate content or a password anywhere.
+  id: certificate-in-repository-openshift-secret
+  is_default: false
+  linux_compatible: true
+  name: Mount the certificate from an OpenShift Secret
+  notes: null
+  phase: 5
+  status: active
+  target_description: kubernetes.io/tls Secret mounted as files; path from configuration
+scope: occurrence
+status: active

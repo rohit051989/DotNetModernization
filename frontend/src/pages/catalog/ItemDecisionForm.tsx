@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { upsertItemDecision } from '../../api/items'
+import { upsertItemDecision, type DecisionScope } from '../../api/items'
 import { ApiError } from '../../api/client'
 import { Drawer } from '../../components/Drawer'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
@@ -42,10 +42,11 @@ interface FormState {
   status: EditableDecisionStatus
 }
 
-function toFormState(decision: EngagementDecision | null, menu: ItemResolution[]): FormState {
+function toFormState(decision: EngagementDecision | null, menu: ItemResolution[], preselected?: string | null): FormState {
   return {
     outcome: decision?.outcome ?? 'resolve',
-    resolution_id: decision?.resolution_id ?? '',
+    // A category's default is pre-selected until a person records a decision (38-PATH-CLASSIFICATION Part I).
+    resolution_id: decision?.resolution_id ?? preselected ?? '',
     candidates_considered: decision?.candidates_considered ?? liveResolutions(menu).map((r) => r.id),
     rationale: decision?.rationale ?? '',
     forcing_perspective: decision?.forcing_perspective ?? '',
@@ -66,12 +67,19 @@ interface ItemDecisionFormProps {
   decision: EngagementDecision | null
   onClose: () => void
   onSaved: (saved: EngagementDecision) => void
+  /** A decision for one of the item's categories, or one path: 38-PATH-CLASSIFICATION.md Part I. */
+  scope?: DecisionScope
 }
 
-export function ItemDecisionForm({ item, engagement, resolutions, decision, onClose, onSaved }: ItemDecisionFormProps) {
+export function ItemDecisionForm({ item, engagement, resolutions, decision, onClose, onSaved, scope }: ItemDecisionFormProps) {
   const { showToast } = useToast()
-  const menu = resolutions.filter((r) => r.deleted_at === null)
-  const [form, setForm] = useState<FormState>(() => toFormState(decision, menu))
+  // For a category, only the options it offers (and the current choice), in its order (38-PATH-CLASSIFICATION Part I).
+  const allowed = scope?.allowed ?? []
+  const menu = resolutions
+    .filter((r) => r.deleted_at === null)
+    .filter((r) => allowed.length === 0 || allowed.includes(r.id) || r.id === decision?.resolution_id)
+    .sort((a, b) => (allowed.length === 0 ? 0 : allowed.indexOf(a.id) - allowed.indexOf(b.id)))
+  const [form, setForm] = useState<FormState>(() => toFormState(decision, menu, scope?.defaultResolution))
   const [dirty, setDirty] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
@@ -176,7 +184,7 @@ export function ItemDecisionForm({ item, engagement, resolutions, decision, onCl
     setSubmitting(true)
     setFieldErrors({})
     try {
-      const saved = await upsertItemDecision(engagement.id, item.id, buildPayload(), decision?.version ?? 0)
+      const saved = await upsertItemDecision(engagement.id, item.id, buildPayload(), decision?.version ?? 0, scope)
       showToast(
         saved.warnings.length > 0 ? 'error' : 'success',
         saved.warnings.length > 0 ? `Decision saved with a warning: ${saved.warnings[0]}` : `Decision ${decision ? 'updated' : 'recorded'}.`,
@@ -199,9 +207,30 @@ export function ItemDecisionForm({ item, engagement, resolutions, decision, onCl
 
   return (
     <>
-      <Drawer title={decision ? 'Edit decision' : 'Record a decision'} onRequestClose={requestClose} wide>
+      <Drawer
+        title={`${decision ? 'Edit decision' : 'Record a decision'}${scope ? ` · ${scope.categoryName}` : ''}`}
+        onRequestClose={requestClose}
+        wide
+      >
         <form onSubmit={handleSubmit} className="flex h-full flex-col">
           <div className="flex-1 space-y-4 overflow-y-auto pb-4">
+            {scope && (
+              <div className="rounded border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-900" data-testid="decision-scope">
+                <p>
+                  {scope.pathFile ? (
+                    <>
+                      Decision for one path, an exception to its category <strong>{scope.categoryName}</strong>:{' '}
+                      <span className="font-mono">{scope.pathFile}</span> · <span className="font-mono">{scope.pathValue}</span>
+                    </>
+                  ) : (
+                    <>
+                      Decision for every <strong>{scope.categoryName}</strong> path of {item.name}, in {engagement.client_name}.
+                    </>
+                  )}
+                </p>
+                {scope.recommended && <p className="mt-1">Recommended Target Decision (LLM): {scope.recommended}</p>}
+              </div>
+            )}
             {fieldErrors.__root__ && (
               <p className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{fieldErrors.__root__}</p>
             )}
@@ -220,6 +249,23 @@ export function ItemDecisionForm({ item, engagement, resolutions, decision, onCl
                   )}
                 </p>
               </div>
+              {scope && (
+                // One item plus one category is one decision: the category and the resolution shown together (reviewer, 27 Nov).
+                <div className="col-span-2" data-testid="decision-category-resolution">
+                  <p className="text-xs text-neutral-400">Category → resolution</p>
+                  <p className="text-neutral-700">
+                    <strong>{scope.categoryName}</strong>
+                    <span className="mx-1.5 text-neutral-400">→</span>
+                    {notApplicable ? (
+                      <span className="text-neutral-500">not applicable</span>
+                    ) : (
+                      (selectable.find((r) => r.id === form.resolution_id)?.name ?? (
+                        <span className="italic text-neutral-400">not chosen yet</span>
+                      ))
+                    )}
+                  </p>
+                </div>
+              )}
             </div>
 
             <Field label="Decision" error={fieldErrors.outcome}>
@@ -281,7 +327,7 @@ export function ItemDecisionForm({ item, engagement, resolutions, decision, onCl
                         <EffortBadge effort={r.effort} />
                         <FlagBadge label="Linux" value={r.linux_compatible} />
                         <FlagBadge label="container" value={r.container_ready} />
-                        {r.is_default && <DefaultBadge />}
+                        {(scope ? r.id === scope.defaultResolution : r.is_default) && <DefaultBadge />}
                         {lowest && r.status === 'active' && r.consumer_impact === lowest.consumer_impact && (
                           <span className="text-[11px] font-medium text-emerald-700">lowest impact</span>
                         )}

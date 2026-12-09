@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../../api/client'
-import { listConversions, startNextConversion, verifyConversion } from '../../api/conversion'
+import { listConversionInstructions, listConversions, startNextConversion, verifyConversion } from '../../api/conversion'
 import { CopyButton } from '../../components/CopyButton'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { LimitedList } from '../../components/LimitedList'
 import { ENGINE_NAMES, type ConversionEngine } from '../../types/catalog'
-import type { ConversionEntry, ConversionState, Conversions, JobRef, PlanRef } from '../../types/conversion'
+import type { ConversionEntry, ConversionInstruction, ConversionState, Conversions, JobRef, PlanRef } from '../../types/conversion'
 import type { Toolchain } from '../../types/toolchain'
 import { RepositoryConversionSection } from './RepositoryConversionSection'
 import { StagesSection } from './StagesSection'
@@ -88,6 +88,76 @@ function Pre({ text }: { text: string }) {
     <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-200 bg-neutral-50 p-2 font-mono text-[11px] leading-snug text-neutral-800">
       {text}
     </pre>
+  )
+}
+
+/** `vscode://file/D:/x/y.md`: opens the file in VS Code on this machine. */
+function vscodeHref(path: string) {
+  return `vscode://file/${path.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/').replace(/^([A-Za-z])%3A/, '$1:')}`
+}
+
+const INSTRUCTION_FOLDERS: Record<ConversionEngine, string> = {
+  'github-copilot': '.github/upgrades/skills',
+  'claude-code': '.claude/skills',
+}
+
+/** The instruction files the selected engine follows, one per change: GitHub Copilot's in .github/upgrades/skills,
+ * Claude Code's in .claude/skills (2 Dec review: they follow the Assistant dropdown). Loaded when opened, and again
+ * when the engine changes; each one's text on click, and Open in VS Code. */
+function Instructions({ repositoryId, number, engine }: { repositoryId: string; number: number; engine: ConversionEngine }) {
+  const [loaded, setLoaded] = useState<{ engine: ConversionEngine; files: ConversionInstruction[] } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState(false)
+  const files = loaded?.engine === engine ? loaded.files : null
+
+  useEffect(() => {
+    if (!open || files !== null) return
+    let live = true
+    setError(null)
+    listConversionInstructions(repositoryId, number, engine).then(
+      (found) => live && setLoaded({ engine, files: found }),
+      (e: Error) => live && setError(e.message),
+    )
+    return () => {
+      live = false
+    }
+  }, [open, files, repositoryId, number, engine])
+
+  return (
+    <details className="rounded border border-neutral-200" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} data-testid="instructions">
+      <summary className="cursor-pointer px-2 py-1 text-xs font-medium text-neutral-700">
+        Instructions for {ENGINE_NAMES[engine]}{files ? ` (${files.length})` : ''}{' '}
+        <span className="font-normal text-neutral-500">{INSTRUCTION_FOLDERS[engine]}: one file per change</span>
+      </summary>
+      <div className="space-y-1 p-2">
+        {error && <p className="text-xs text-red-600">{error}</p>}
+        {open && files === null && !error && <p className="text-xs text-neutral-400">Loading…</p>}
+        {files && files.length === 0 && <p className="text-xs text-neutral-500">No instruction file in this conversion.</p>}
+        {files?.map((file) => (
+          <details key={file.name} className="rounded border border-neutral-100" data-testid={`instruction-${file.name}`}>
+            <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-2 py-1 text-xs">
+              <span className="font-medium text-neutral-800">{file.title}</span>
+              <span className="font-mono text-neutral-500">{file.name}</span>
+              {file.path ? (
+                <a
+                  href={vscodeHref(file.path)}
+                  onClick={(e) => e.stopPropagation()}
+                  className="text-violet-600 hover:underline"
+                  title={file.path}
+                >
+                  Open in VS Code
+                </a>
+              ) : (
+                <span className="text-neutral-500">The file is on {file.held_on ?? 'another machine'}</span>
+              )}
+            </summary>
+            <div className="p-2">
+              <Pre text={file.text} />
+            </div>
+          </details>
+        ))}
+      </div>
+    </details>
   )
 }
 
@@ -301,6 +371,8 @@ function ConversionCard({
             </div>
           </details>
         )}
+
+        <Instructions repositoryId={repositoryId} number={entry.number} engine={viewed} />
 
         <div className="flex flex-wrap items-center gap-2">
           {verifiable && assistant === null ? (

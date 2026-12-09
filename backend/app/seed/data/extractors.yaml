@@ -78,6 +78,17 @@ extractors:
     description: "How an ASP.NET Core application is hosted in IIS through the ASP.NET Core Module: the project's AspNetCoreHostingModel and web.config's aspNetCore element or module handler (registry 1.11.0)."
     emits:
       - ASPNETCORE_HOSTING_MODEL
+  - name: CredentialExtractor
+    status: implemented
+    owner_team: platform
+    description: "Secrets and X509 certificates kept where anyone reading the repository can see them (registry 1.18.0): in code, in configuration, and in files. Vault references and other safe places are not reported; a secret's value is never kept."
+    emits:
+      - HARDCODED_SECRET
+      - HARDCODED_CERTIFICATE
+      - SECRET_IN_CONFIG
+      - CERT_IN_CONFIG
+      - CERTIFICATE_FILE
+      - SECRET_FILE_ENTRY
   - name: FileLoggerProviderExtractor
     status: implemented
     owner_team: platform

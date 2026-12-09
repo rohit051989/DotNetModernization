@@ -228,7 +228,7 @@ class GuidanceOnAScannedRepository(unittest.TestCase):
                           "before it.", cron)
             self.assertIn("Apply after `applying-csharp-worker-container` (C# worker with in-process pipeline (SSIS "
                           "package)): it changes the same project first.", cron)
-            self.assertIn("Apply after `applying-net10-class-library` (.NET 10 class library (.NET Framework 4.7 class "
+            self.assertIn("Apply after `applying-net10-class-library` (.NET 10 class library (.NET Framework class "
                           "library)): it changes a project this one references.", cron)
             self.assertIn("Apply after `applying-sdk-style-project-conversion`", cron)
             bridge = " ".join(skill("applying-net10-class-library").split())

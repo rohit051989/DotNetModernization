@@ -46,6 +46,14 @@ public sealed record JsonConfigNode
     /// at run time by <c>AddEnterpriseVaultSecrets</c>: the file holds a reference, not the secret.</summary>
     public bool IsVaultReference { get; init; }
 
+    /// <summary>Registry 1.15.0, a sensitive key's leaf only: a value is written (not empty, not a vault reference,
+    /// not a placeholder). The verdict of <see cref="Secrets.IsWrittenValue"/>; the value is not kept.</summary>
+    public bool HasWrittenValue { get; init; }
+
+    /// <summary>Registry 1.15.0, only meaningful when <see cref="IsConnectionString"/>: the connection string
+    /// carries a password (<see cref="Secrets.CarriesPassword"/>). The string is not kept.</summary>
+    public bool CarriesPassword { get; init; }
+
     /// <summary>A direct child of a <c>ConnectionStrings</c> section.</summary>
     public bool IsConnectionString { get; init; }
 
@@ -126,6 +134,7 @@ public static class JsonConfigWalker
             {
                 Path = [.. path], Line = line, Kind = reader.TokenType,
                 IsConnectionString = true, UsesWindowsAuthentication = windowsAuth,
+                CarriesPassword = connectionString is not null && Secrets.CarriesPassword(connectionString),
                 IsVaultReference = connectionString is not null && Secrets.IsVaultReference(connectionString),
                 ConnectionFacts = connectionString is null ? null : Secrets.ReadConnectionFacts(connectionString),
             });
@@ -244,8 +253,13 @@ public static class JsonConfigWalker
 
     private static JsonConfigNode SensitiveLeaf(ref Utf8JsonReader reader, List<string> path, int line)
     {
-        var vault = reader.TokenType == JsonTokenType.String && Secrets.IsVaultReference(reader.GetString() ?? "");
-        return new JsonConfigNode { Path = [.. path], Line = line, Kind = reader.TokenType, IsSensitiveKey = !vault, IsVaultReference = vault };
+        var text = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
+        var vault = text is not null && Secrets.IsVaultReference(text);
+        return new JsonConfigNode
+        {
+            Path = [.. path], Line = line, Kind = reader.TokenType, IsSensitiveKey = !vault, IsVaultReference = vault,
+            HasWrittenValue = Secrets.IsWrittenValue(text),
+        };
     }
 
     /// <summary>Byte offset to 1-based line number.</summary>

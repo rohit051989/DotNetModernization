@@ -41,10 +41,12 @@ public sealed class FingerprintPipeline(SignalRegistry registry, IReadOnlyList<I
     // 1.12.0 (registry 1.17.0): LINQ to SQL, WIF and Windows Workflow signals (namespaces, assemblies, DATACONTEXT_BASE_CLASS,
     // DBML_FILE, WIF_API_USAGE, WORKFLOW_XAML_FILE), CURRENT_USER_IDENTITY_CHECK, and no UNQUALIFIED_HOSTNAME_URL for an
     // identifier URI (a claim type, an XML namespace) in C#.
-    // 1.13.0: CURRENT_USER_IDENTITY_CHECK also for a directory lookup of one account's group membership (memberOf),
+    // 1.13.0 (ours): CURRENT_USER_IDENTITY_CHECK also for a directory lookup of one account's group membership (memberOf),
     // written directly or through the code's own directory helper. No new signal, value kind or field.
+    // 1.13.0 (the client's, registry 1.18.0): CredentialExtractor reports secrets and private certificates in the repository.
+    // 1.14.0: both 1.13.0 changes together; each side numbered its own 1.13.0 apart from the other.
     // Matches the application-fingerprinting step registration version.
-    public const string ScannerVersion = "1.13.0";
+    public const string ScannerVersion = "1.14.0";
 
     // The registry is the single source of truth for evidence_kind per
     // signal name (25-STANDARDS-AND-VIEWPOINTS.md Part A3 addendum) —

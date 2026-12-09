@@ -40,6 +40,7 @@ items:
   windows-workflow-usage: 2
 
   fx47-class-library: 3
+  netstandard-class-library: 3
   package-upgrade-safe: 3
   package-upgrade-breaking: 3
   package-vulnerable: 3
@@ -71,6 +72,8 @@ items:
   unparseable-config-file: 5
   sensitive-config-key: 5
   enterprise-vault-secret-reference: 5
+  secret-in-repository: 5
+  certificate-in-repository: 5
   windows-auth-connection-string: 5
   custom-file-logger-provider: 5
   serilog-file-sink: 5
