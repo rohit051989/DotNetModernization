@@ -1,7 +1,7 @@
 namespace Fingerprinting.Domain;
 
 /// <summary>
-/// The <c>application-fingerprint@1.2.0</c> artifact — see
+/// The <c>application-fingerprint@1.3.0</c> artifact — see
 /// 21-APPLICATION-FINGERPRINTING.md Part F. The artifact version is the schema
 /// version (Part A2); no <c>schemaVersion</c>, <c>scanId</c> or timestamp
 /// field belongs here (Part A3) — those are volatile and go in
@@ -12,12 +12,12 @@ namespace Fingerprinting.Domain;
 /// <c>LITERAL</c> signal types and <see cref="Evidence.MatchedValue"/>
 /// (Part D "Signal types") — also additive. <see cref="RepositorySignals"/>
 /// is populated from 1.2.0: deployment files outside every project
-/// directory (FileIndicatorExtractor's repository-level pass).
+/// directory (FileIndicatorExtractor's repository-level pass). 1.3.0 adds the credential signal names.
 /// </summary>
 public sealed record ApplicationFingerprintArtifact
 {
     public string ArtifactType { get; init; } = "application-fingerprint";
-    public string ArtifactVersion { get; init; } = "1.2.0";
+    public string ArtifactVersion { get; init; } = "1.3.0";
     public required string ScannerVersion { get; init; }
     public required string SignalRegistryVersion { get; init; }
     public required Guid RepositoryId { get; init; }

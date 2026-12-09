@@ -547,9 +547,12 @@ class AuthoredItemTests(unittest.TestCase):
     OCCURRENCE = {
         "serilog-file-sink", "hardcoded-windows-path", "encoding-default", "datetime-now-usage",
         "system-drawing-common", "windows-auth-connection-string", "registry-access",
-        "directory-services-usage", "sensitive-config-key", "unqualified-hostname",
+        "directory-services-usage", "unqualified-hostname",
         # Registry 1.12.0, from the first pilot run.
-        "enterprise-vault-secret-reference", "unparseable-config-file", "custom-file-logger-provider",
+        "unparseable-config-file", "custom-file-logger-provider",
+        # Registry 1.18.0: secrets and certificates not in a safe place (secret-in-repository replaces
+        # sensitive-config-key; both take over the Vault delivery of enterprise-vault-secret-reference, retired).
+        "secret-in-repository", "certificate-in-repository",
         # Registry 1.16.0, from a conversion review (2026-11-25).
         "event-log-usage", "backslash-path-building",
         # Registry 1.17.0: APIs only .NET Framework has, in class libraries (2026-11-26).
@@ -571,7 +574,9 @@ class AuthoredItemTests(unittest.TestCase):
     PROJECT_FILE = {"legacy-project-format", "packages-config"}
     # The engagement's target framework, from dependency-assessment; converted by
     # the retarget-tfm approach (34-CONVERSION-ARCHITECTURE "As built").
-    FRAMEWORK = {"target-framework-retarget"}
+    FRAMEWORK = {"target-framework-retarget",
+                 # A .NET Standard library: which framework it should target, by who uses it.
+                 "netstandard-class-library"}
     # Registry 1.11.0: hosting and container files that exist but are not
     # OpenShift-ready — presence is not readiness.
     READINESS = {"aspnetcore-iis-hosting", "container-runs-as-root", "container-privileged-port", "container-fixed-user-writable-path",
@@ -589,6 +594,8 @@ class AuthoredItemTests(unittest.TestCase):
         # step 4 says a project exposes are never console tools or batch jobs.
         ["windows-service", "interactive-console-tool", "console-batch-job"],
         ["wcf-service-host", "interactive-console-tool", "console-batch-job"],
+        # An ASMX web service project is not a .NET Framework class library.
+        ["asmx-service", "fx47-class-library"],
     ]
 
     def _items(self):
@@ -925,10 +932,62 @@ class AuthoredItemTests(unittest.TestCase):
                          [("SERILOG_CONSOLE_SINK_CONFIG", 5), ("SERILOG_FILE_SINK_CONFIG", 9)])
         self.assertEqual(appsettings["certainty"], "confirmed")
 
+    def test_secret_and_certificate_in_repository_show_each_unsafe_finding_at_its_line(self):
+        """Registry 1.15.0: one occurrence per finding (its kind, key or path) at its line, from code, configuration
+        and files alike; a certificate's password is a certificate finding. sensitive-config-key is retired, its
+        decisions moving to secret-in-repository with their resolutions."""
+        from app.items.architecture_items import REPLACED_BY, REPLACEMENTS
+        from app.items.detection import referenced_signal_names, validate_detection
+        from app.items.evaluation import project_occurrences
+
+        items = self._items()
+        self.assertNotIn("sensitive-config-key", items)
+        self.assertEqual(REPLACED_BY["sensitive-config-key"], "secret-in-repository")
+        mapped = next(r for r in REPLACEMENTS if r["old"] == "sensitive-config-key")["resolutions"]
+        self.assertLessEqual(set(mapped.values()), {r["id"] for r in items["secret-in-repository"]["resolutions"]})
+
+        secret, _ = validate_detection("occurrence", items["secret-in-repository"]["detection"], {})
+        certificate, _ = validate_detection("occurrence", items["certificate-in-repository"]["detection"], {})
+        self.assertEqual(referenced_signal_names(secret), {"HARDCODED_SECRET", "SECRET_IN_CONFIG", "SECRET_FILE_ENTRY"})
+        self.assertEqual(referenced_signal_names(certificate), {"HARDCODED_CERTIFICATE", "CERT_IN_CONFIG", "CERTIFICATE_FILE"})
+        for item_id in ("secret-in-repository", "certificate-in-repository"):
+            with self.subTest(item=item_id):
+                self.assertEqual(items[item_id]["category"], "security")
+                self.assertIn("TEST", items[item_id]["excluded_roles"])
+
+        def row(value, path, line):
+            return {"value": value, "source_path": path, "repository_level": False,
+                    "evidence": [{"lineStart": line, "lineEnd": line} if line else {}]}
+
+        signals = {
+            "HARDCODED_SECRET": [row("password", "Db.cs", 3), row("api key", "Db.cs", 4)],
+            "SECRET_IN_CONFIG": [row("Smtp:Password", "appsettings.json", 12)],
+            "SECRET_FILE_ENTRY": [row("env file: DB_PASSWORD", ".env", 2)],
+            "HARDCODED_CERTIFICATE": [row("certificate password", "Certs.cs", 6), row(r"certificate path: C:\certs\api.pfx", "Certs.cs", 6)],
+            "CERT_IN_CONFIG": [row("certificate path: certs/api.pfx (Kestrel:Certificates:Default:Path)", "appsettings.json", 30)],
+            "CERTIFICATE_FILE": [row(".pfx", "certs/api.pfx", None)],
+        }
+
+        def located(detection):
+            return [(o["file_path"], o["value"], [e["line_start"] for e in o["evidence"]]) for o in project_occurrences(detection, signals)]
+
+        self.assertEqual(located(secret), [
+            (".env", "env file: DB_PASSWORD", [2]),
+            ("Db.cs", "api key", [4]),
+            ("Db.cs", "password", [3]),
+            ("appsettings.json", "Smtp:Password", [12]),
+        ])
+        self.assertEqual(located(certificate), [
+            ("Certs.cs", "certificate password", [6]),
+            ("Certs.cs", r"certificate path: C:\certs\api.pfx", [6]),
+            ("appsettings.json", "certificate path: certs/api.pfx (Kestrel:Certificates:Default:Path)", [30]),
+            ("certs/api.pfx", ".pfx", [None]),
+        ])
+
     def test_conversion_ordering_is_recorded_on_both_sides(self):
         items = self._items()
         for first, then in (
-            ("windows-auth-connection-string", "sensitive-config-key"),
+            ("windows-auth-connection-string", "secret-in-repository"),
             ("serilog-file-sink", "hardcoded-windows-path"),
         ):
             with self.subTest(first=first, then=then):
@@ -965,6 +1024,79 @@ class AuthoredItemTests(unittest.TestCase):
         for name, (signals, expected) in cases.items():
             with self.subTest(case=name):
                 self.assertEqual((evaluate_match(tool, signals, console)[0], evaluate_match(batch, signals, console)[0]), expected)
+
+    def test_asmx_web_project_is_not_a_class_library(self):
+        """A .NET Framework ASMX web service project has OutputType Library,
+        so the absence-based class-library item matched it as well. It must
+        not; a plain .NET Framework library must still match."""
+        from app.items.evaluation import evaluate_match
+        from app.items.pattern_migration import NAME_AMENDMENTS
+        from tests.test_item_detection import row
+
+        library, asmx = self._detection("fx47-class-library")["match"], self._detection("asmx-service")["match"]
+        legacy_library = {"frameworkFamily": "net-framework", "outputType": "Library"}
+        cases = {
+            "plain library": ({}, (True, False)),
+            "ASMX web service": (
+                {"ASMX_FILE": [row()], "WEB_METHOD_ATTRIBUTE": [row()], "EXPOSES_ASMX_SERVICE": [row()]}, (False, True)),
+            "ASMX file only (code-behind elsewhere)": ({"ASMX_FILE": [row()]}, (False, True)),
+            "web methods only (.asmx in an unfingerprinted folder)": ({"WEB_METHOD_ATTRIBUTE": [row()]}, (False, True)),
+        }
+        for name, (signals, expected) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(
+                    (evaluate_match(library, signals, legacy_library)[0], evaluate_match(asmx, signals, legacy_library)[0]),
+                    expected)
+        self.assertEqual(NAME_AMENDMENTS["fx47-class-library"]["name"], ".NET Framework class library")
+
+    def test_a_net_standard_library_is_its_own_item(self):
+        """Before netstandard-class-library a .NET Standard library matched no item: fx47-class-library is
+        .NET Framework only and target-framework-retarget is modern .NET only."""
+        from app.items.evaluation import evaluate_match
+
+        standard, framework = self._detection("netstandard-class-library")["match"], self._detection("fx47-class-library")["match"]
+        cases = {
+            ".NET Standard library": ({"frameworkFamily": "net-standard", "outputType": "Library"}, (True, False)),
+            ".NET Framework library": ({"frameworkFamily": "net-framework", "outputType": "Library"}, (False, True)),
+            "modern .NET library": ({"frameworkFamily": "net", "outputType": "Library"}, (False, False)),
+            ".NET Standard executable": ({"frameworkFamily": "net-standard", "outputType": "Exe"}, (False, False)),
+        }
+        for name, (metadata, expected) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual((evaluate_match(standard, {}, metadata)[0], evaluate_match(framework, {}, metadata)[0]), expected)
+        defaults = [r["id"] for r in self._items()["netstandard-class-library"]["resolutions"] if r.get("is_default")]
+        self.assertEqual(defaults, ["netstandard-keep"], "keeping .NET Standard is the lowest-impact answer")
+
+    def test_network_share_path_is_a_hardcoded_windows_path(self):
+        """A UNC path (\\\\server\\share) was a signal but not a Work list row: the item matched drive paths only.
+        Both are absent in a Linux container, so either makes the item apply and each locates an occurrence."""
+        from app.items.evaluation import evaluate_match, project_occurrences
+        from tests.test_item_detection import row
+
+        detection = self._detection("hardcoded-windows-path")
+        drive = row(r"C:\Accounts\Content", source_path="src/Api/appsettings.json", category="HOSTING_INDICATOR")
+        share = row(r"\\fileserver01\archive", source_path="src/Infra/Platform.cs", category="HOSTING_INDICATOR")
+        cases = {
+            "drive path only": ({"WINDOWS_PATH_LITERAL": [drive]}, True),
+            "network share path only": ({"UNC_PATH_LITERAL": [share]}, True),
+            "neither": ({}, False),
+        }
+        for name, (signals, expected) in cases.items():
+            with self.subTest(case=name):
+                self.assertEqual(evaluate_match(detection["match"], signals, {})[0], expected)
+        located = project_occurrences(detection, {"WINDOWS_PATH_LITERAL": [drive], "UNC_PATH_LITERAL": [share]})
+        self.assertEqual([o["file_path"] for o in located], ["src/Api/appsettings.json", "src/Infra/Platform.cs"])
+
+        # Both kinds in one file, on different lines: one occurrence per path (the item is grouped by file and
+        # value, one occurrence per hardcoded path: 38-PATH-CLASSIFICATION.md Part I), each with its own evidence.
+        share_in_settings = row(r"\\fileserver01\archive", source_path="src/Api/appsettings.json",
+                                category="HOSTING_INDICATOR", evidence=[{"lineStart": 9, "lineEnd": 9}])
+        located = project_occurrences(detection, {"WINDOWS_PATH_LITERAL": [drive], "UNC_PATH_LITERAL": [share_in_settings]})
+        self.assertEqual(sorted((o["file_path"], o["value"]) for o in located),
+                         [("src/Api/appsettings.json", r"C:\Accounts\Content"),
+                          ("src/Api/appsettings.json", r"\\fileserver01\archive")])
+        self.assertEqual(sorted(e["signal_name"] for o in located for e in o["evidence"]),
+                         ["UNC_PATH_LITERAL", "WINDOWS_PATH_LITERAL"])
 
     def test_precedence_chains_are_mutually_exclusive(self):
         from app.items.detection import positive_signal_names

@@ -285,6 +285,8 @@ class Refresh(unittest.TestCase):
         self.assertEqual(entry["one_engine"]["engine"], engines.COPILOT)
         self.assertIn("rescan the repository", entry["one_engine"]["how"])
         self.assertIn("Claude Code's inputs", entry["one_engine"]["how"])
+        # Each engine's instruction files are in what is published, for every machine (app.results.conversions)
+        self.assertEqual(set(entry["instructions"]), {engines.COPILOT, engines.CLAUDE})
         _git(wt, "commit", "--allow-empty", "-qm", "a person's change")
         entry = shared.local_snapshot(self.repo)["entries"][0]
         self.assertIn("start the next conversion", entry["one_engine"]["how"])

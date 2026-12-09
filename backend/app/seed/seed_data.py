@@ -11,6 +11,7 @@ from app.items import baseline, impact_rules, pattern_migration
 from app.items import readiness as item_readiness
 from app.items import registry as item_registry
 from app.items.detection import validate_detection
+from app.items.schemas import checked_categories
 from app.schemas import SignalRuleSet
 from app.workflow import registration
 from app.workflow.schemas import StepDeclaration
@@ -370,6 +371,8 @@ def authored_item_content(data: dict, registered: dict[str, str]) -> dict:
         "name": data["name"], "description": data.get("description"), "scope": data["scope"], "category": data["category"],
         "detection": detection, "excluded_roles": sorted(set(data.get("excluded_roles", []))),
         "owner_team": data.get("owner_team"), "status": data.get("status", "active"), "deleted": False,
+        "categories": checked_categories(data.get("categories") or [],
+                                         {r["id"] for r in data.get("resolutions", []) if r.get("status", "active") == "active"}),
     }
 
 

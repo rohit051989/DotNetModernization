@@ -195,6 +195,44 @@ def update_item(
     return item_schemas.CatalogItemWriteResult(item=item, warnings=warnings)
 
 
+@router.put(
+    "/{item_id}/categories",
+    response_model=item_schemas.CatalogItemWriteResult,
+    summary="Replace a catalog item's categories",
+    operation_id="update_catalog_item_categories",
+    responses={404: _ITEM_NOT_FOUND},
+)
+def update_item_categories(
+    item_id: str, payload: item_schemas.ItemCategoriesWrite, db: Session = Depends(get_db),
+    if_match: Annotated[str | None, Header(description="The item's edit_version the edit was made on; a stale copy is refused (409 STALE_COPY).")] = None,
+):
+    """The item's categories (38-PATH-CLASSIFICATION.md Part I), as a full list in display order. One item plus one
+    category is one decision. A category an engagement has a live decision for cannot be removed. Admins only."""
+    item = _get_item(db, item_id)
+    db.refresh(item, with_for_update=True)
+    versions.check(db, item.edit_version, if_match, "catalog_item", item_id, "this catalog item")
+    try:
+        live = {r.id for r in db.query(models.ItemResolution).filter(models.ItemResolution.item_id == item_id,
+                                                                    models.ItemResolution.status == "active",
+                                                                    models.ItemResolution.deleted_at.is_(None))}
+        categories = item_schemas.checked_categories([c.model_dump() for c in payload.categories], live)
+    except ValueError as exc:
+        raise error(422, str(exc), field="categories", code="INVALID_CATEGORIES") from None
+    kept = {c["id"] for c in categories}
+    decided = sorted({c for (c,) in db.query(models.EngagementDecision.category).filter(
+        models.EngagementDecision.item_id == item_id, models.EngagementDecision.status != "superseded",
+        models.EngagementDecision.category.isnot(None))} - kept)
+    if decided:
+        raise error(409, f"Not saved: engagement decisions exist for {', '.join(decided)}; supersede them first.",
+                    code="CATEGORY_IN_USE")
+    item.categories = categories or None
+    item.edit_version += 1
+    item.updated_at = _now()
+    db.commit()
+    db.refresh(item)
+    return item_schemas.CatalogItemWriteResult(item=item, warnings=[])
+
+
 @router.delete(
     "/{item_id}",
     response_model=item_schemas.SoftDeleteResponse,

@@ -28,6 +28,28 @@ def _verification(rec: dict, s: dict) -> dict | None:
             "markdown": md.read_text(encoding="utf-8") if md.exists() else "", "current": s["verificationIsCurrent"]}
 
 
+# Where each engine's instruction files are in a conversion's worktree (app.engine.inputs.render and .claude).
+INSTRUCTION_FILES = {"github-copilot": (".github/upgrades/skills", "applying-*.md"),
+                     "claude-code": (".claude/skills", "applying-*/SKILL.md")}
+
+
+def instructions(worktree: str) -> dict:
+    """Each engine's instruction files in the conversion's worktree, one per change: {engine: [{name, title, text}]},
+    `name` its path in the worktree and `title` its first heading. Published with the conversion, so every machine
+    shows them from the database; a worktree that is not on this machine (removed) has none."""
+    root = Path(worktree)
+    out = {}
+    for engine, (where, pattern) in INSTRUCTION_FILES.items():
+        folder = root / where
+        files = []
+        for f in sorted(folder.glob(pattern)) if folder.is_dir() else []:
+            text = f.read_text(encoding="utf-8", errors="replace")
+            title = next((line[2:].strip() for line in text.splitlines() if line.startswith("# ")), f.parent.name)
+            files.append({"name": f.relative_to(root).as_posix(), "title": title, "text": text})
+        out[engine] = files
+    return out
+
+
 def _engines(rec: dict) -> dict:
     from app.engine import convert
 
@@ -83,6 +105,9 @@ def local_snapshot(repo: models.Repository) -> dict:
             # Both engines (36-COPILOT-ENHANCED-CONVERSION Part Q): whether each was prepared and is usable here, its
             # own first message and its runbook (the shared header and its section), for the tab's engine view.
             "engines": _engines(rec),
+            # Each engine's instruction files, with their text (the tab's "Instructions for ..."): published, so a
+            # person on another machine reads them too. Only the instructions route sends them.
+            "instructions": instructions(rec["worktree"]),
             "assistant": engines.ran_with(rec), "assistant_name": convert.assistant_name(rec),
             # The stages before the conversion (app.engine.stages): which this machine gives the conversion, and their
             # runbook sections. Their status is in the database, the same on every machine.

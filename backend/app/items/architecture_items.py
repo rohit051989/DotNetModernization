@@ -38,6 +38,11 @@ the seed only to rows not edited since they were seeded.
     is in catalog_items.yaml; AMENDMENTS holds only migrated items'.
   - aspnetcore-rest-api-legacy: Startup and the host builder live in the
     host project by construction; no split, unchanged.
+  - fx47-class-library: absence-based (no positive signal of its own), and
+    its exclusions named every .NET Framework web shape but ASMX, so an ASMX
+    web service project (OutputType Library) matched it alongside
+    asmx-service. Excluded on ASMX_FILE, WEB_METHOD_ATTRIBUTE and
+    EXPOSES_ASMX_SERVICE.
   - console-batch-job: a service host is not a batch job — it fired on the
     WCF sample's Catalog.Host. Excluded on HOSTS_WCF_SERVICE and every
     EXPOSES_* signal.
@@ -84,6 +89,18 @@ REPLACEMENTS = [
         "reason": "Detection required the contract and the hosting in one project; a WCF service assembled across "
                   "projects never matched. wcf-service detects on step 4's EXPOSES_WCF_SERVICE, whatever the hosting.",
     },
+    # Registry 1.18.0: not an architecture item, but the same replacement — its decisions follow it.
+    {
+        "old": "sensitive-config-key",
+        "new": "secret-in-repository",
+        "resolutions": {
+            "ocp4-secret-injection": "secret-in-repository-openshift-secret",
+            "external-secret-store": "secret-in-repository-hashicorp-vault",
+        },
+        "reason": "sensitive-config-key saw configuration files only, and also flagged empty values. "
+                  "secret-in-repository finds a secret written anywhere in the repository: code, configuration, "
+                  ".env, docker-compose, publish profiles, nuget.config.",
+    },
 ]
 
 _EXPOSES = ("EXPOSES_WCF_SERVICE", "EXPOSES_HTTP_API", "EXPOSES_ASMX_SERVICE", "EXPOSES_GRPC_SERVICE", "EXPOSES_WEBFORMS_UI")
@@ -95,6 +112,12 @@ AMENDMENTS: dict[str, dict] = {
     },
     "aspnet-webforms": {"any": [{"id": "exposes-webforms-ui", "signal": {"name": "EXPOSES_WEBFORMS_UI"}}]},
     "fx-aspnet-mvc": {"any": [{"id": "exposes-http-api", "signal": {"name": "EXPOSES_HTTP_API"}}]},
+    # An ASMX web service project is not a class library (asmx-service takes precedence).
+    "fx47-class-library": {"none": [
+        {"id": "not-asmx-file", "signal": {"name": "ASMX_FILE"}},
+        {"id": "not-web-method", "signal": {"name": "WEB_METHOD_ATTRIBUTE"}},
+        {"id": "not-exposes-asmx-service", "signal": {"name": "EXPOSES_ASMX_SERVICE"}},
+    ]},
 }
 
 REPLACED_BY = {replacement["old"]: replacement["new"] for replacement in REPLACEMENTS}

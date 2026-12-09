@@ -286,12 +286,13 @@ public static class EntryPoint
         new PathLiteralExtractor(),
         new IisHostingExtractor(),
         new FileLoggerProviderExtractor(),
+        new CredentialExtractor(),
     ];
 
     private static string SchemasDir() => Path.Combine(AppContext.BaseDirectory, "schemas");
 
     private static string SchemaPath() =>
-        Path.Combine(AppContext.BaseDirectory, "schemas", "application-fingerprint-1.2.0.schema.json");
+        Path.Combine(AppContext.BaseDirectory, "schemas", "application-fingerprint-1.3.0.schema.json");
 
     // The canonical file (Microsoft's Sarif.Sdk NuGet package ships the
     // exact OASIS-published copy) declares itself "$schema": draft-04 and

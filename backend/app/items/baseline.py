@@ -41,7 +41,7 @@ from app import models
 # seed writes. "deleted" is whether the row is soft-deleted (deleted_at set).
 CONTENT_FIELDS: dict[type, tuple[str, ...]] = {
     models.CatalogItem: ("name", "description", "scope", "category", "detection", "excluded_roles", "owner_team", "status",
-                         "deleted", "engine_guidance"),
+                         "deleted", "engine_guidance", "categories"),
     models.ItemResolution: ("item_id", "name", "description", "target_description", "consumer_impact", "effort", "is_default",
                             "linux_compatible", "container_ready", "notes", "status", "deleted", "impact_rules",
                             "engine_guidance", "confirm_design", "phase"),
@@ -53,7 +53,7 @@ CONTENT_FIELDS: dict[type, tuple[str, ...]] = {
 # so every row without it keeps its baseline and exports unchanged. A seed or
 # import may omit it; omitted means empty.
 OPTIONAL_FIELDS: dict[type, dict[str, object]] = {
-    models.CatalogItem: {"engine_guidance": None},                            # 36-COPILOT-ENHANCED-CONVERSION Part K
+    models.CatalogItem: {"engine_guidance": None, "categories": []},          # 36 Part K; 38-PATH-CLASSIFICATION Part I
     # 33-IMPACT-ANALYSIS Part D; 36 Part K; 36 "Design questions before converting" (unset is false).
     # 36 "Phases" (unset is null).
     models.ItemResolution: {"impact_rules": [], "engine_guidance": None, "confirm_design": False, "phase": None},

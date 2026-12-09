@@ -9,15 +9,65 @@ namespace Fingerprinting.Analysis;
 ///
 /// The invariant is <b>nothing derived from a connection string is ever
 /// persisted beyond what these methods return</b>. A connection string may
-/// be read into memory for exactly two purposes: <see cref="UsesWindowsAuthentication"/>
-/// (step 3), which returns a bool, and <see cref="ReadConnectionFacts"/>
-/// (step 5), which returns the server host and port, the provider and the
-/// kind of authentication — never the database name, user, password or any
-/// other keyword. Nothing else reads a connection string or a sensitive
-/// key's value, and no value, evidence field or hash is computed from one.
+/// be read into memory for exactly three purposes: <see cref="UsesWindowsAuthentication"/>
+/// (step 3), which returns a bool, <see cref="CarriesPassword"/> (step 3,
+/// registry 1.18.0, a C# literal only), which returns a bool, and
+/// <see cref="ReadConnectionFacts"/> (step 5), which returns the server host
+/// and port, the provider and the kind of authentication — never the database
+/// name, user, password or any other keyword. Nothing else reads a connection
+/// string or a sensitive key's value, and no value, evidence field or hash is
+/// computed from one.
 /// </summary>
 public static class Secrets
 {
+    /// <summary>
+    /// Registry 1.18.0: does a connection string written in code carry a password (a non-empty
+    /// <c>Password</c> / <c>Pwd</c> keyword)? That makes it a hardcoded secret. Parsed with
+    /// <see cref="DbConnectionStringBuilder"/>, inspected for those keywords only, and discarded — the caller
+    /// receives a bool and nothing else.
+    /// </summary>
+    public static bool CarriesPassword(string connectionString)
+    {
+        var builder = new DbConnectionStringBuilder();
+        try
+        {
+            builder.ConnectionString = connectionString;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        foreach (string keyword in builder.Keys)
+        {
+            if (keyword.ToLowerInvariant() is "password" or "pwd" && builder[keyword]?.ToString()?.Trim() is { Length: > 0 })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Registry 1.18.0: is a secret-bearing value actually written here, rather than left empty or pointing
+    /// elsewhere — a vault reference (<c>vault:name</c>) or a substitution placeholder (<c>${VAR}</c>,
+    /// <c>#{Token}#</c>, <c>$(Var)</c>, <c>{{var}}</c>, <c>__TOKEN__</c>, <c>%VAR%</c>)? Returns a bool; the
+    /// value is not kept.
+    /// </summary>
+    public static bool IsWrittenValue(string? value)
+    {
+        var text = value?.Trim() ?? string.Empty;
+        return text.Length > 0
+               && !IsVaultReference(text)
+               && !text.StartsWith("${", StringComparison.Ordinal)
+               && !text.StartsWith("#{", StringComparison.Ordinal)
+               && !text.StartsWith("$(", StringComparison.Ordinal)
+               && !text.StartsWith("{{", StringComparison.Ordinal)
+               && !(text.StartsWith("__", StringComparison.Ordinal) && text.EndsWith("__", StringComparison.Ordinal))
+               && !(text.Length > 1 && text.StartsWith('%') && text.EndsWith('%'));
+    }
+
     private static readonly string[] SensitiveKeyPatterns =
         ["password", "pwd", "secret", "token", "apikey", "api_key", "connectionstring", "accountkey", "sharedaccesskey", "credential"];
 

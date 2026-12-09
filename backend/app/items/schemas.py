@@ -210,6 +210,48 @@ class RegistrySyncResult(BaseModel):
 # ---------- catalog items ----------
 
 
+class ItemCategoryIn(BaseModel):
+    """One of an item's categories (38-PATH-CLASSIFICATION.md Part I): one item plus one category is one decision."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(pattern=r"^[A-Z][A-Z0-9_]*$", description="Upper-case id, e.g. LOGGING.")
+    name: str = Field(min_length=1)
+    description: str = Field(min_length=1, description="What the category is: an LLM reads it to choose the category.")
+    recommendation: str = Field(min_length=1, description="What to do with a finding of this category.")
+    resolutions: list[str] = Field(default_factory=list, description="The item's resolutions a decision for this "
+                                   "category may choose, in display order; empty: all its live resolutions.")
+    decision_needed: bool = Field(True, description="False where there is no choice to make: the finding stays as "
+                                  "it is, and no decision is recorded for the category.")
+    default_resolution: str | None = Field(None, description="The decision taken by default for the category, with no "
+                                                             "one to choose: the one right answer (one of its resolutions).")
+
+
+def checked_categories(categories: list, resolution_ids: set[str] | None = None) -> list[dict]:
+    """Validated categories as stored: ids unique; with `resolution_ids` (the item's live resolutions), each
+    category's resolutions among them."""
+    rows = [ItemCategoryIn.model_validate(c).model_dump() for c in categories or []]
+    ids = [c["id"] for c in rows]
+    duplicates = sorted({i for i in ids if ids.count(i) > 1})
+    if duplicates:
+        raise ValueError(f"category ids must be unique: {', '.join(duplicates)}")
+    wrong = [c["id"] for c in rows if c["default_resolution"] and c["resolutions"]
+             and c["default_resolution"] not in c["resolutions"]]
+    if wrong:
+        raise ValueError(f"a category's default_resolution must be one of its resolutions: {', '.join(wrong)}")
+    if resolution_ids is not None:
+        unknown = sorted({r for c in rows for r in [*c["resolutions"], c["default_resolution"]] if r and r not in resolution_ids})
+        if unknown:
+            raise ValueError(f"category resolutions must be the item's live resolutions: {', '.join(unknown)}")
+    return rows
+
+
+class ItemCategoriesWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    categories: list[ItemCategoryIn] = Field(description="The full list, in display order; empty removes them.")
+
+
 class CatalogItemWrite(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -276,6 +318,8 @@ class CatalogItemOut(BaseModel):
     owner_team: str | None
     status: ItemStatus
     engine_guidance: str | None = None
+    categories: list[dict] | None = Field(None, description="The item's categories (one item plus one category is one "
+                                                           "decision), or null.")
     deleted_at: datetime.datetime | None
     deleted_by: str | None
     created_at: datetime.datetime
@@ -422,6 +466,11 @@ class EngagementDecisionOut(BaseModel):
     engagement_id: str
     item_id: str
     item_name: str
+    category: str | None = Field(None, description="The item's category this decision is for (one item plus one "
+                                                   "category is one decision); null for the item's own decision.")
+    path_file: str | None = Field(None, description="With path_value: the decision for one path, an exception to its "
+                                                    "category's decision.")
+    path_value: str | None = None
     resolution_id: str | None
     resolution_name: str | None
     candidates_considered: list[str] | None

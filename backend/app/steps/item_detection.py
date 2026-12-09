@@ -191,6 +191,8 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
         target = repository_signals if signal.project_id is None else project_signals.setdefault(signal.project_id, {})
         target.setdefault(signal.signal_name, []).append(_signal_row(signal))
 
+    paths = hardcoded_paths_by_project(db, repository.id)
+
     db.query(models.ItemOccurrence).filter(models.ItemOccurrence.repository_id == repository.id).delete(
         synchronize_session=False
     )
@@ -238,7 +240,8 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
             if referenced and skipped_by_step3:
                 counts["skipped"] += 1
                 continue
-            state, reason, rows = _detect(item, referenced, fingerprinted, scan_version, introduced, visible, metadata)
+            state, reason, rows = _detect(item, referenced, fingerprinted, scan_version, introduced, visible, metadata,
+                                          None if paths is None else paths.get(project.id, []))
             counts[state] += 1
             if state == "found" and all(r.get("certainty") == "possible" for r in rows):
                 # Found only on ambiguous evidence: still found, but not work
@@ -299,9 +302,30 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
     }
 
 
-def _detect(item, referenced, fingerprinted, scan_version, introduced, visible, metadata) -> tuple[str, str | None, list[dict]]:
+def hardcoded_paths_by_project(db: Session, repository_id) -> dict | None:
+    """The repository's hardcoded paths (path-classification, docs/38-PATH-CLASSIFICATION.md) as occurrences, one per
+    file and path, by project; None when the repository has not been scanned for them (an item whose occurrences
+    come from them then falls back to its signals). A path in no project is not a project's occurrence."""
+    if db.get(models.HardcodedPathScan, repository_id) is None:
+        return None
+    groups: dict = {}
+    for r in (db.query(models.HardcodedPath).filter(models.HardcodedPath.repository_id == repository_id,
+                                                    models.HardcodedPath.project_id.isnot(None))
+              .order_by(models.HardcodedPath.file_path, models.HardcodedPath.line, models.HardcodedPath.original_value)):
+        groups.setdefault(r.project_id, {}).setdefault((r.file_path, r.original_value), []).append(r)
+    return {project_id: [{
+        "file_path": file_path, "value": value, "certainty": "confirmed",
+        "evidence": [{"signal_name": "HARDCODED_PATH", "value": value, "line_start": r.line, "line_end": r.line,
+                      "path_type": r.path_type, "detected_by": r.detected_by} for r in rows],
+    } for (file_path, value), rows in by_place.items()] for project_id, by_place in groups.items()}
+
+
+def _detect(item, referenced, fingerprinted, scan_version, introduced, visible, metadata,
+            paths: list[dict] | None = None) -> tuple[str, str | None, list[dict]]:
     """(detection_state, reason, rows to write). Every state writes at least
-    one row, so each (item, project) pair has a recorded answer."""
+    one row, so each (item, project) pair has a recorded answer. `paths`: the
+    project's hardcoded paths as occurrences, for an item whose occurrences
+    come from them (occurrence_source.paths); None when not scanned."""
     project_row = [{"file_path": None, "value": None, "evidence": None}]
 
     if referenced and not fingerprinted:
@@ -324,6 +348,10 @@ def _detect(item, referenced, fingerprinted, scan_version, introduced, visible, 
             f"fingerprint registry {scan_version} predates: " + ", ".join(f"{n} ({introduced[n]})" for n in unseen),
             project_row,
         )
+
+    if (item.detection.get("occurrence_source") or {}).get("paths") == "hardcoded-paths" and paths is not None:
+        # The hardcoded path analysis decides: the item applies exactly where it found a path.
+        return ("found", None, paths) if paths else ("checked_absent", None, project_row)
 
     holds, held = evaluation.evaluate_match(item.detection["match"], visible, metadata)
     if not holds:

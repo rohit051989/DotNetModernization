@@ -465,7 +465,8 @@ dress rehearsal, and excluded from the comparison (`python -m app.engine.runs ma
 
 **Inputs.** A sensitive key is named by its leaf (`EnterpriseAuthentication:Token:SigningKey`, not the section), and a
 key holding an Enterprise.Vault reference is a vault reference, handled by `enterprise-vault-secret-reference`, not a
-secret in the file (21-APPLICATION-FINGERPRINTING, registry 1.12.0). A deployment parameter for a path is named after
+secret in the file (21-APPLICATION-FINGERPRINTING, registry 1.12.0; from registry 1.18.0 both are replaced by
+`secret-in-repository`, and a vault reference is not reported). A deployment parameter for a path is named after
 the configuration key the code reads (`FileContent__FilePath`, `resolution_parameters.yaml` `{KEY}`), one per key at
 every place it is set; a literal in code, which has no key yet, takes the old value-based name.
 
@@ -632,7 +633,12 @@ refuses and says to run discovery again. The versions checked are recorded in `c
   detected in the repository's YAML: an init container, Vault Agent annotations, a CSI secrets store or an
   external-secrets sync. When one exists, the vault item's resolution is `keep-existing-vault-delivery`, unless a
   decision chose another, and the instruction names the mechanism. The verifier counts a vault reference as carried
-  when any such mechanism on the branch names its secret. The global instructions, the opening message and every
+  when any such mechanism on the branch names its secret. From registry 1.18.0 (2026-12-03) the vault item is
+  retired: a `vault:` reference is a safe place, never reported. A secret or certificate written in the repository is
+  `secret-in-repository` or `certificate-in-repository`, and when a mechanism exists the instruction of its HashiCorp
+  Vault approach names it: the moved value is delivered through it in the same form as the others, never through a
+  second one (`render.VAULT_RESOLUTIONS`). Both engines get the same instruction: GitHub Copilot's upgrade skill and
+  Claude Code's skill are rendered from the one model. The global instructions, the opening message and every
   instruction that lists deployment or build files say: change existing mechanisms in place or add beside them;
   never replace or remove one unless a decision says so.
 - *Windows build files stay.* `linux-build-pipeline` adds a shell script beside each batch script, and Linux jobs
@@ -1669,7 +1675,7 @@ Rule 20, for each engine:
   a service operation takes an account ID as a parameter, and a service reads that account's groups (`memberof`, with a
   filter on `samaccountname`) through the code's own directory helper, which searches with any filter as the process
   account. Nothing marked it a current-user check, so `identity-provider-claims` had no place and no work item (finding 1
-  of the first review). Fingerprinting 1.13.0 marks a method that asks for `memberof` with a filter on one account
+  of the first review). Fingerprinting 1.14.0 (1.13.0 in our source) marks a method that asks for `memberof` with a filter on one account
   (`samaccountname` or `userprincipalname`, with a value, never a literal: `filters.Add("samaccountname", login)`,
   `filters["samaccountname"] = login`, or an LDAP filter built around a value) as `CURRENT_USER_IDENTITY_CHECK`, at its
   `memberof`, with the value "directory group membership of one account (memberOf)". The helper itself, a group's

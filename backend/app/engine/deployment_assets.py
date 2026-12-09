@@ -2,8 +2,9 @@
 
 A working mechanism is kept, never replaced, unless a decision says so. Conversion 2 of AccountsApi.Net10 replaced
 the vault-init container in deploy/openshift/deployment-template.yaml with Vault Agent annotations, because nothing
-told it the secrets were already delivered. The input generator reads this to choose `keep-existing-vault-delivery`
-and to name the mechanism; the verifier reads it to count a vault reference the mechanism delivers as carried.
+told it the secrets were already delivered. The input generator reads this to name the mechanism in the instruction
+of a secret or certificate moved to Vault (secret-in-repository, certificate-in-repository: the value goes through it,
+never through a second one); the verifier reads it to count a vault reference the mechanism delivers as carried.
 
 Vault delivery is recognised in any YAML file of the repository (manifests, templates, charts). Configuration
 files (appsettings*.json) are never read here: they hold the references, not the delivery.

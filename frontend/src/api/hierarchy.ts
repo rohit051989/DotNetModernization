@@ -1,5 +1,6 @@
 import { api } from './client'
-import type { HierarchyChildren, HierarchyNodeDetail, HierarchyOverview, HierarchySearch, HierarchyView } from '../types/hierarchy'
+import { pages } from './results'
+import type { HierarchyChildren, HierarchyNodeDetail, HierarchyOverview, HierarchySearch, HierarchyView, SharedLibrary } from '../types/hierarchy'
 
 function base(repositoryId: string) {
   return `/api/repositories/${encodeURIComponent(repositoryId)}/hierarchy`
@@ -30,3 +31,7 @@ export function searchHierarchy(repositoryId: string, query: string, view: Hiera
 export function getHierarchyNode(repositoryId: string, nodeId: string, view: HierarchyView) {
   return api.get<HierarchyNodeDetail>(`${base(repositoryId)}/node?node=${encodeURIComponent(nodeId)}&${viewQuery(view)}`)
 }
+
+/** The repository's shared libraries, a page at a time: library projects two or more of its projects reference, most
+ * used first. 409 until dependency-hierarchy has run. */
+export const sharedLibrariesPage = (repositoryId: string) => pages<SharedLibrary>(`${base(repositoryId)}/shared-libraries`)

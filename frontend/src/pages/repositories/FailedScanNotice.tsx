@@ -1,4 +1,5 @@
-import type { FailedScan } from '../../types/results'
+import { openExecution } from '../../navigation'
+import type { FailedScan, WaitingScan } from '../../types/results'
 import { TAB_STEPS, type TabSlug } from './repositoryTabs'
 
 function when(at: string): string {
@@ -44,6 +45,28 @@ export function FailedScanBanner({ failed, onOpenActivity }: { failed: FailedSca
       <p className="mt-0.5 text-xs text-red-700">
         Tabs fed by the steps it did not complete show an earlier scan's results, and say so. No conversion is prepared
         until a scan completes.
+      </p>
+    </div>
+  )
+}
+
+/** The page header's notice while the latest discovery run is paused at a step that waits (the LLM category mapping):
+ * amber, neither completed (green) nor failed (red), with a link to the execution, where the runbook is (2 Dec review). */
+export function WaitingScanBanner({ waiting }: { waiting: WaitingScan }) {
+  return (
+    <div className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="waiting-scan">
+      <p>
+        <span className="mr-2 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-medium">WAITING</span>
+        The latest scan, started {when(waiting.since)}, is paused at{' '}
+        <span className="font-mono text-xs">{waiting.step ?? 'a waiting step'}</span>
+        {waiting.message ? `: ${waiting.message}` : '.'}{' '}
+        <button type="button" onClick={() => openExecution(waiting.job_execution_id)} className="font-medium underline hover:no-underline">
+          Open the execution
+        </button>
+      </p>
+      <p className="mt-0.5 text-xs text-amber-800">
+        It continues by itself once the answers are written. Until then, the steps after it (impact analysis, conversion
+        preparation) show an earlier scan's results.
       </p>
     </div>
   )

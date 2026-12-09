@@ -105,7 +105,7 @@ class PlanOrderOnSharedLibraryServices(unittest.TestCase):
                 self.assertLess(ordering.index(BRIDGE), ordering.index(move), (engine, ordering))
                 skill = (text[f".github/upgrades/skills/{move}.md"] if engine == engines.COPILOT
                          else text[claude.skill_path(move)])
-                self.assertIn(f"Apply after `{BRIDGE}` (.NET Standard 2.0 bridge (.NET Framework 4.7 class library)): it "
+                self.assertIn(f"Apply after `{BRIDGE}` (.NET Standard 2.0 bridge (.NET Framework class library)): it "
                               "changes a project this one references.", " ".join(skill.split()), (engine, move))
                 self.assertIn("Phase 4 of 6, retarget and host applications", skill)
 

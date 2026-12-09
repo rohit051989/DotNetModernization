@@ -38,7 +38,7 @@ import { RepositoryOwner } from './RepositoryOwner'
 import { ADMIN_ONLY, useIsAdmin } from '../../auth/AuthContext'
 import { StructureSection } from './structure/StructureSection'
 import { useLatestArtifacts, type LatestArtifact } from './useLatestArtifacts'
-import { FailedScanBanner, OlderResultsNotice } from './FailedScanNotice'
+import { FailedScanBanner, OlderResultsNotice, WaitingScanBanner } from './FailedScanNotice'
 import { RepositoryOverview } from './RepositoryOverview'
 import { useRepositorySummary } from './useRepositorySummary'
 import { workItemFigures, workItemsLine } from './workItemFigures'
@@ -730,6 +730,7 @@ export function RepositoryDetailPage({
       )}
 
       {results?.failed_scan && <FailedScanBanner failed={results.failed_scan} onOpenActivity={() => show('executions', true)} />}
+      {results?.waiting_scan && <WaitingScanBanner waiting={results.waiting_scan} />}
       {results?.not_copied_note && (
         <p className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" data-testid="not-copied-note">
           {results.not_copied_note}

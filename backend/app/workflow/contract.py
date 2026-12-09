@@ -20,6 +20,9 @@ CORE_EXIT_STATUSES = (
     "NOOP",
     "AWAITING_APPROVAL",
     "NOT_IMPLEMENTED",
+    # The step waits for something outside the platform; the execution pauses there and app.workflow.waiting
+    # continues it, in the same execution, once the step's poll says it is resolved.
+    "WAITING",
 )
 
 

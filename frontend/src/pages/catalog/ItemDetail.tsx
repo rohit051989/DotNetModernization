@@ -11,6 +11,8 @@ import {
   restoreResolution,
 } from '../../api/items'
 import { ApiError } from '../../api/client'
+import { CategoryResolutionBoxes } from './CategoryResolutionBoxes'
+import { ItemCategories } from './ItemCategories'
 import type { Engagement } from '../../types/catalog'
 import {
   CONSUMER_IMPACT_RANK,
@@ -172,6 +174,8 @@ export function ItemDetail({
   const deletedResolutions = sortedResolutions.filter((r) => r.deleted_at !== null)
   const lowest = lowestImpactResolution(resolutions)
   const currentDefault = liveResolutions.find((r) => r.is_default) ?? null
+  // An item decided per category (the hardcoded path): its resolutions grouped by category (reviewer, 27 Nov).
+  const grouped = (item?.categories?.length ?? 0) > 0
 
   async function runAction(action: () => Promise<unknown>, success: string, failure: string) {
     setBusy(true)
@@ -323,49 +327,6 @@ export function ItemDetail({
       <ReadinessReason item={item} onSelectSignal={onSelectSignal} />
 
       <section className="rounded border border-neutral-200 bg-white p-5">
-        <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-neutral-500">Definition</h3>
-        {item.description ? (
-          <Markdown text={item.description} />
-        ) : (
-          <p className="text-sm text-neutral-400">No description.</p>
-        )}
-        <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
-          <div>
-            <dt className="text-xs text-neutral-400">Scope</dt>
-            <dd className="text-neutral-700">
-              {item.scope === 'application' ? 'application — once per project' : 'occurrence — per file'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-neutral-400">Category</dt>
-            <dd className="text-neutral-700">{item.category}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-neutral-400">Version</dt>
-            <dd className="text-neutral-700">{item.version}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-neutral-400">Owner team</dt>
-            <dd className="text-neutral-700">{item.owner_team ?? '—'}</dd>
-          </div>
-          <div className="col-span-2 sm:col-span-4">
-            <dt className="text-xs text-neutral-400">Excluded project roles</dt>
-            <dd className="mt-0.5 flex flex-wrap gap-1.5">
-              {item.excluded_roles.length === 0 ? (
-                <span className="text-neutral-400">none — applies to every role</span>
-              ) : (
-                item.excluded_roles.map((role) => (
-                  <span key={role} className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-xs text-neutral-700">
-                    {role}
-                  </span>
-                ))
-              )}
-            </dd>
-          </div>
-        </dl>
-      </section>
-
-      <section className="rounded border border-neutral-200 bg-white p-5">
         <div className="mb-3 flex items-center justify-between">
           <h3 className="text-sm font-semibold uppercase tracking-wide text-neutral-500">Detection</h3>
           <button
@@ -468,7 +429,7 @@ export function ItemDetail({
           <h3 className="text-sm font-semibold uppercase tracking-wide text-neutral-500">
             Resolutions <span className="font-normal normal-case text-neutral-400">· {liveResolutions.length}</span>
           </h3>
-          {isMaster && deletedResolutions.length > 0 && (
+          {isMaster && !grouped && deletedResolutions.length > 0 && (
             <button
               type="button"
               onClick={() => setShowDeletedResolutions((v) => !v)}
@@ -483,6 +444,15 @@ export function ItemDetail({
             No resolutions yet{isMaster ? ' — add the options an engagement can choose from.' : '.'}
           </p>
         )}
+        {grouped && (
+          // Resolutions only inside their category's box: no separate list (reviewer, 27 Nov).
+          <CategoryResolutionBoxes
+            categories={item.categories ?? []}
+            resolutions={liveResolutions}
+            onEdit={isMaster && isAdmin && !deleted ? (resolution) => setResolutionForm({ kind: 'edit', resolution }) : undefined}
+          />
+        )}
+        {!grouped && (
         <LimitedList
           items={[...liveResolutions, ...(showDeletedResolutions ? deletedResolutions : [])]}
           name={(r) => r.name}
@@ -541,6 +511,7 @@ export function ItemDetail({
             </div>
           )}
         </LimitedList>
+        )}
         {isMaster && isAdmin && !deleted && (
           <button
             type="button"
@@ -561,6 +532,51 @@ export function ItemDetail({
           onDecisionChanged={onCatalogChanged}
         />
       )}
+
+      <ItemCategories item={item} resolutions={resolutions} editable={isMaster && isAdmin && !item.deleted_at} onSaved={onCatalogChanged} />
+
+      <section className="rounded border border-neutral-200 bg-white p-5">
+        <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-neutral-500">Definition</h3>
+        {item.description ? (
+          <Markdown text={item.description} />
+        ) : (
+          <p className="text-sm text-neutral-400">No description.</p>
+        )}
+        <dl className="mt-4 grid grid-cols-2 gap-x-6 gap-y-3 text-sm sm:grid-cols-4">
+          <div>
+            <dt className="text-xs text-neutral-400">Scope</dt>
+            <dd className="text-neutral-700">
+              {item.scope === 'application' ? 'application — once per project' : 'occurrence — per file'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-neutral-400">Category</dt>
+            <dd className="text-neutral-700">{item.category}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-neutral-400">Version</dt>
+            <dd className="text-neutral-700">{item.version}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-neutral-400">Owner team</dt>
+            <dd className="text-neutral-700">{item.owner_team ?? '—'}</dd>
+          </div>
+          <div className="col-span-2 sm:col-span-4">
+            <dt className="text-xs text-neutral-400">Excluded project roles</dt>
+            <dd className="mt-0.5 flex flex-wrap gap-1.5">
+              {item.excluded_roles.length === 0 ? (
+                <span className="text-neutral-400">none — applies to every role</span>
+              ) : (
+                item.excluded_roles.map((role) => (
+                  <span key={role} className="rounded bg-neutral-100 px-2 py-0.5 font-mono text-xs text-neutral-700">
+                    {role}
+                  </span>
+                ))
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
 
       {showEditForm && (
         <ItemForm

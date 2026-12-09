@@ -1,6 +1,6 @@
 {
   "step_name": "item-detection",
-  "lifecycle_step_no": 8,
+  "lifecycle_step_no": 9,
   "display_name": "Catalog item detection & occurrence mapping",
   "owner_code": "P",
   "version": "1.1.0",

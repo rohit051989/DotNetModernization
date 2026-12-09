@@ -1,5 +1,6 @@
 category: security
-deleted: false
+deleted: true
+deleted_by: replaced by secret-in-repository
 description: |-
   A configuration key whose name marks it as secret (password, token, apikey, connectionString and similar), in web.config, app.config or appsettings*.json. Only the key's presence is recorded, never its value (docs/21 Part G). On OCP4 secrets come from Secrets, not files. High-volume, low-judgement: it fires on nearly every project and the resolution is nearly always the same, so it is a strong candidate for fully deterministic conversion. One occurrence per key per file. An XML connection string also fires here (its connectionString attribute), at the same location as windows-auth-connection-string when that applies; conversion ordering resolves the overlap.
   Conversion ordering (docs/28 Part E): runs AFTER windows-auth-connection-string, so a connection string's authentication is fixed in the file before the string moves to a Secret. Becomes a depends_on entry.
@@ -28,7 +29,8 @@ owner_team: null
 resolutions:
 - consumer_impact: none
   container_ready: true
-  deleted: false
+  deleted: true
+  deleted_by: replaced by secret-in-repository
   derivations: []
   description: Resolve the value from the engagement's secret store (Vault, via Agent injection or the External Secrets operator) instead of a platform Secret.
   effort: medium
@@ -46,7 +48,8 @@ resolutions:
   target_description: Vault-sourced secret, delivered to the pod
 - consumer_impact: none
   container_ready: true
-  deleted: false
+  deleted: true
+  deleted_by: replaced by secret-in-repository
   derivations: []
   description: Remove the value from the file; supply it from an OCP4 Secret as an environment variable or mounted file, bound through IConfiguration under the same key.
   effort: low

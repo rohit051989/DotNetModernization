@@ -9,8 +9,8 @@ export interface Phase {
 }
 
 export const PHASES: Phase[] = [
-  { name: 'Phase 0 — Estate discovery & inventory', min: 1, max: 12 },
-  { name: 'Phase 1 — Target state governance', min: 13, max: 16 },
+  { name: 'Phase 0 — Estate discovery & inventory', min: 1, max: 14 },
+  { name: 'Phase 1 — Target state governance', min: 15, max: 16 },
   { name: 'Track A — Dev track (per application)', min: 17, max: 40 },
   { name: 'Track B — DevOps track (per wave)', min: 41, max: 51 },
 ]

@@ -35,7 +35,7 @@ from typing import Annotated
 import datetime
 import uuid
 
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy.orm import Session
 
 from app import models
@@ -142,6 +142,9 @@ def _response(db: Session, decision: models.EngagementDecision) -> item_schemas.
         engagement_id=decision.engagement_id,
         item_id=decision.item_id,
         item_name=item.name if item else decision.item_id,
+        category=decision.category,
+        path_file=decision.path_file,
+        path_value=decision.path_value,
         resolution_id=decision.resolution_id,
         resolution_name=resolution.name if resolution else None,
         candidates_considered=decision.candidates_considered,
@@ -212,6 +215,12 @@ def validate_decision(db: Session, item_id: str, decision: models.EngagementDeci
                 problems.append({"field": field, "message": f"An approved decision requires {what}.", "code": code})
 
         menu = _live_resolutions(db, item_id)
+        if decision.category is not None:
+            # A decision for a category: "lowest" among the options that category offers (38-PATH-CLASSIFICATION
+            # Part I), not the whole item's, which holds options for other categories.
+            item = db.get(models.CatalogItem, item_id)
+            offered = next((c.get("resolutions") or [] for c in (item.categories or []) if c.get("id") == decision.category), [])
+            menu = [r for r in menu if not offered or r.id in offered]
         if resolution is not None and menu:
             lowest = min(menu, key=lambda r: CONSUMER_IMPACT_RANK[r.consumer_impact])
             if CONSUMER_IMPACT_RANK[resolution.consumer_impact] > CONSUMER_IMPACT_RANK[lowest.consumer_impact]:
@@ -230,13 +239,20 @@ def validate_decision(db: Session, item_id: str, decision: models.EngagementDeci
         raise errors(422, problems)
 
 
-def _live_decision(db: Session, engagement_id: str, item_id: str, lock: bool = False) -> models.EngagementDecision | None:
+def _live_decision(db: Session, engagement_id: str, item_id: str, lock: bool = False, category: str | None = None,
+                   path_file: str | None = None, path_value: str | None = None) -> models.EngagementDecision | None:
+    """The live decision for the item, or for one of its categories, or for one path (38-PATH-CLASSIFICATION.md
+    Part I). Without a category or path: the item's own decision."""
+    column = models.EngagementDecision
     query = (
-        db.query(models.EngagementDecision)
+        db.query(column)
         .filter(
-            models.EngagementDecision.engagement_id == engagement_id,
-            models.EngagementDecision.item_id == item_id,
-            models.EngagementDecision.status != "superseded",
+            column.engagement_id == engagement_id,
+            column.item_id == item_id,
+            column.status != "superseded",
+            column.category.is_(None) if category is None else column.category == category,
+            column.path_file.is_(None) if path_file is None else column.path_file == path_file,
+            column.path_value.is_(None) if path_value is None else column.path_value == path_value,
         )
     )
     return (query.with_for_update() if lock else query).first()
@@ -249,12 +265,16 @@ def _live_decision(db: Session, engagement_id: str, item_id: str, lock: bool = F
     operation_id="list_engagement_item_decisions",
     responses={404: {"model": ErrorResponse, "description": "No engagement exists with this id."}},
 )
-def list_item_decisions(engagement_id: str, db: Session = Depends(get_db)):
+def list_item_decisions(engagement_id: str, db: Session = Depends(get_db),
+                        per_category: Annotated[bool, Query(description="Also the decisions per category and per path "
+                                                                        "(38-PATH-CLASSIFICATION.md Part I).")] = False):
     if db.get(models.Engagement, engagement_id) is None:
         raise error(404, f"Engagement '{engagement_id}' not found", code="NOT_FOUND")
+    query = db.query(models.EngagementDecision).filter(models.EngagementDecision.engagement_id == engagement_id)
+    if not per_category:
+        query = query.filter(models.EngagementDecision.category.is_(None), models.EngagementDecision.path_file.is_(None))
     decisions = (
-        db.query(models.EngagementDecision)
-        .filter(models.EngagementDecision.engagement_id == engagement_id)
+        query
         .order_by(models.EngagementDecision.item_id, models.EngagementDecision.created_at)
         .all()
     )
@@ -291,6 +311,11 @@ def upsert_item_decision(
     payload: item_schemas.EngagementDecisionUpsert,
     response: Response,
     db: Session = Depends(get_db),
+    category: Annotated[str | None, Query(description="The decision for this category of the item (one item plus one "
+                                                       "category is one decision, 38-PATH-CLASSIFICATION.md Part I).")] = None,
+    path_file: Annotated[str | None, Query(description="With path_value and category: the decision for one path, an "
+                                                        "exception to its category's decision.")] = None,
+    path_value: Annotated[str | None, Query()] = None,
     if_match: Annotated[str | None, Header(description="The version of the decision the edit was made on; 0 when "
                                                             "there was none. A stale copy is refused (409 STALE_COPY).")] = None,
 ):
@@ -308,13 +333,31 @@ def upsert_item_decision(
     if item is None or item.deleted_at is not None:
         raise error(404, f"Catalog item '{item_id}' not found", code="NOT_FOUND")
 
-    decision = _live_decision(db, engagement_id, item_id, lock=True)
+    if (path_file is None) != (path_value is None) or (path_file is not None and category is None):
+        raise error(422, "A decision for one path needs path_file, path_value and its category.",
+                    field="path_value", code="INVALID_PATH_DECISION")
+    if category is not None and category not in {c.get("id") for c in item.categories or []}:
+        raise error(422, f"'{category}' is not a category of {item_id}.", field="category", code="UNKNOWN_CATEGORY")
+    if category is not None:
+        # One item plus one category is one decision, among the options the category offers (Part I).
+        chosen = next(c for c in item.categories if c.get("id") == category)
+        if not chosen.get("decision_needed", True):
+            raise error(422, f"No decision is needed for '{chosen.get('name', category)}': the path stays as it is.",
+                        field="category", code="NO_DECISION_NEEDED")
+        allowed = chosen.get("resolutions") or []
+        if allowed and payload.resolution_id is not None and payload.resolution_id not in allowed:
+            raise error(422, f"'{payload.resolution_id}' is not an option for '{chosen.get('name', category)}': "
+                             f"{', '.join(allowed)}.", field="resolution_id", code="RESOLUTION_NOT_FOR_CATEGORY")
+
+    decision = _live_decision(db, engagement_id, item_id, lock=True, category=category, path_file=path_file,
+                              path_value=path_value)
     versions.check(db, decision.version if decision else None, if_match, "item_decision",
                    decision.id if decision else None, "this decision")
     created = decision is None
     if created:
         decision = models.EngagementDecision(
-            id=uuid.uuid4(), engagement_id=engagement_id, item_id=item_id, status="pending"
+            id=uuid.uuid4(), engagement_id=engagement_id, item_id=item_id, status="pending", category=category,
+            path_file=path_file, path_value=path_value
         )
     # exclude_unset: only fields present in the body. A present null clears
     # the field; an absent field is left alone.

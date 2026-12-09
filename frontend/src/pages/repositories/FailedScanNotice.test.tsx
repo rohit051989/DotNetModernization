@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { FailedScan } from '../../types/results'
-import { FailedScanBanner, OlderResultsNotice } from './FailedScanNotice'
+import { FailedScanBanner, OlderResultsNotice, WaitingScanBanner } from './FailedScanNotice'
 import { TAB_STEPS, TABS } from './repositoryTabs'
 
 const FAILED: FailedScan = {
@@ -21,6 +21,23 @@ const FAILED: FailedScan = {
 }
 
 afterEach(cleanup)
+
+describe('a scan paused at the LLM step', () => {
+  it('the header says WAITING in amber, where it is paused and why, and opens the execution', () => {
+    const opened = vi.fn()
+    window.addEventListener('platform:open-execution', opened)
+    render(<WaitingScanBanner waiting={{ job_execution_id: 'x1', step: 'path-category-llm', since: '2026-12-02T11:00:00Z',
+      message: 'Waiting for the LLM category mapping of 15 path(s) until 05 Dec 2026 11:00 UTC' }} />)
+    const banner = screen.getByTestId('waiting-scan')
+    expect(banner.textContent).toContain('WAITING')
+    expect(banner.textContent).toContain('path-category-llm')
+    expect(banner.textContent).toContain('15 path(s)')
+    expect(banner.className).toContain('bg-amber-50')                      // neither green (done) nor red (failed)
+    fireEvent.click(screen.getByText('Open the execution'))
+    expect((opened.mock.calls[0][0] as CustomEvent).detail).toBe('x1')
+    window.removeEventListener('platform:open-execution', opened)
+  })
+})
 
 describe('a failed scan', () => {
   it('the header says when, at which step and why, and opens the Activity tab', () => {

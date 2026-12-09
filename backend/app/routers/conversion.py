@@ -374,6 +374,16 @@ class ConversionEntryOut(BaseModel):
     external_conversion: dict | None = None   # {name, runbook}: the external tool's conversion section, when current
 
 
+class InstructionOut(BaseModel):
+    name: str                           # its path in the worktree, e.g. .github/upgrades/skills/applying-x.md
+    # Its full path in the conversion's worktree, on this machine; None for a conversion on another machine, whose
+    # files are there (held_on): its text is still sent, as that machine last published it.
+    path: str | None = None
+    title: str                          # its first heading: "<resolution> — <change>"
+    text: str
+    held_on: str | None = None          # whose machine has the file, when it is another machine
+
+
 class NextConversionOut(BaseModel):
     """What "Start the next conversion" would do: discovery scans the repository's current commit, and the new
     conversion starts from that commit."""
@@ -481,6 +491,41 @@ def get_current_conversion(repository_id: uuid.UUID, db: Session = Depends(get_d
     out.verify_refusal = e["verify_refusal"]
     out.verification = VerificationOut(**e["verification"]) if e["verification"] else None
     return out
+
+
+@router.get(
+    "/repositories/{repository_id}/conversions/{number}/instructions",
+    response_model=list[InstructionOut],
+    summary="The conversion's instruction files for the engine (.github/upgrades/skills/applying-*.md), with their text",
+    operation_id="list_conversion_instructions",
+    responses={404: {"model": ErrorResponse, "description": "Repository or conversion not found."},
+               409: {"model": ErrorResponse, "description": "The conversion is on another machine, which has not "
+                                                                     "published its instruction files yet."}},
+)
+def list_conversion_instructions(repository_id: uuid.UUID, number: int,
+                                 engine: str = Query("github-copilot", description="github-copilot or claude-code"),
+                                 db: Session = Depends(get_db)):
+    """One per change the engine applies, as the conversion's worktree holds them for `engine`: GitHub Copilot's in
+    .github/upgrades/skills, Claude Code's in .claude/skills (e.g. the hardcoded paths' instruction, each path under its
+    category's decision). From the conversions as published (app.results.conversions.instructions): read and published
+    on the repository's machine, and on every other machine as that machine last published them."""
+    if engine not in shared.INSTRUCTION_FILES:
+        raise error(422, f"engine must be one of {', '.join(shared.INSTRUCTION_FILES)}", field="engine", code="ENGINE")
+    repo = _repository(db, repository_id)
+    snapshot, held_out = _snapshot(db, repo)
+    entry = next((e for e in snapshot["entries"] if e["number"] == number), None)
+    if entry is None:
+        raise error(404, f"Conversion {number} not found", code="NOT_FOUND")
+    if "instructions" not in entry:
+        # Published by a platform from before the instruction files were published; its owner's next look at the
+        # Conversion tab publishes them.
+        raise error(409, f"This conversion is on {held_out.held_on if held_out else 'another machine'}, which has not "
+                         "published its instruction files yet: they appear once its owner opens the Conversion tab.",
+                    code="HELD")
+    held_on = held_out.held_on if held_out else None
+    return [InstructionOut(name=f["name"], title=f["title"], text=f["text"], held_on=held_on,
+                           path=None if held_on else str(Path(entry["worktree"]) / f["name"]))
+            for f in entry["instructions"].get(engine) or []]
 
 
 @router.get(

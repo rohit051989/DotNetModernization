@@ -207,6 +207,17 @@ DEFAULT_AMENDMENTS: dict[str, str] = {
     "ssis-package": "csharp-sql-pushdown",
 }
 
+# Names for migrated items whose pattern name is narrower than what the item
+# detects. Applied like the other amendments: part of the factory default, so a
+# name edited in the UI is kept. The pattern tables are not touched.
+NAME_AMENDMENTS: dict[str, dict] = {
+    "fx47-class-library": {
+        "name": ".NET Framework class library",
+        "reason": "Detection matches every net-framework class library (4.0 to 4.8.1), not only 4.7; "
+                  "the old name mislabelled a 4.8 library.",
+    },
+}
+
 _DECISION_STATUS = {"parked": "pending", "in_review": "in_review", "approved": "approved", "superseded": "superseded"}
 
 
@@ -300,7 +311,8 @@ def migrated_item_content(pattern: models.Pattern, category: str, registered: di
     detection, _warnings = validate_detection("application", detection, registered)
     replaced_by = architecture_items.REPLACED_BY.get(pattern.id)
     return {
-        "name": pattern.name, "description": item_description(pattern), "scope": "application", "category": category,
+        "name": NAME_AMENDMENTS.get(pattern.id, {}).get("name", pattern.name),
+        "description": item_description(pattern), "scope": "application", "category": category,
         "detection": detection, "excluded_roles": [], "owner_team": None,
         "status": "deprecated" if pattern.status == "deprecated" else "active",
         "deleted": replaced_by is not None,

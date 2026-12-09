@@ -2,7 +2,7 @@ category: data-access
 deleted: false
 description: |-
   A connection string authenticating with the process's Windows identity (Integrated Security / SSPI / Trusted_Connection). A container has no domain identity, so the connection fails on OCP4. One occurrence per connection string per file (environment variants included). Only the connection string's name is ever recorded (docs/21 Part G).
-  Conversion ordering (docs/28 Part E): runs BEFORE sensitive-config-key. Fix the authentication in the config file first, then move the connection string to an OCP4 Secret; reversed, this fix would have to edit a Secret instead of a file, needing different allowed_paths and a different approach. Becomes a depends_on entry.
+  Conversion ordering (docs/28 Part E): runs BEFORE secret-in-repository. Fix the authentication in the config file first, then move the connection string to an OCP4 Secret; reversed, this fix would have to edit a Secret instead of a file, needing different allowed_paths and a different approach. Becomes a depends_on entry.
 detection:
   match:
     all:

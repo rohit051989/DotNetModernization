@@ -750,8 +750,10 @@ public sealed class ExtractorBatch2Tests
         // + 1.16.0 EVENT_LOG_USAGE, SSIS_PACKAGE_EXECUTION and BACKSLASH_PATH_BUILDING.
         // + 1.17.0 the LINQ to SQL, WIF and Windows Workflow namespaces and assemblies, DATACONTEXT_BASE_CLASS, DBML_FILE,
         //   WIF_API_USAGE, WORKFLOW_XAML_FILE and CURRENT_USER_IDENTITY_CHECK.
-        Assert.Equal("1.17.0", registry.RegistryVersion);
-        Assert.Equal(168, registry.Entries.Count);
+        // + 1.18.0 the six CredentialExtractor signals (secrets and certificates not in a safe place).
+        Assert.Equal("1.18.0", registry.RegistryVersion);
+        Assert.Equal(174, registry.Entries.Count);
+        Assert.Equal(6, registry.Entries.Count(e => e.Extractor == CredentialExtractor.ExtractorName));
         Assert.Contains(registry.Entries, e => e.Name == ApiUsageExtractor.SerilogFileSinkUsage && e.Extractor == ApiUsageExtractor.ExtractorName);
         Assert.Contains(registry.Entries, e => e.Name == ApiUsageExtractor.SerilogConsoleSinkUsage && e.Extractor == ApiUsageExtractor.ExtractorName);
         Assert.Contains(registry.Entries, e => e.Name == "SERILOG_CONSOLE_SINK_CONFIG" && e.Extractor == ConfigurationExtractor.ExtractorName);

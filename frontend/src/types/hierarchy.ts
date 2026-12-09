@@ -120,3 +120,20 @@ export interface HierarchyNodeDetail {
   parents: HierarchyChild[]
   work_items: HierarchyWorkItem[]
 }
+
+/** A project that references a shared library. */
+export interface SharedLibraryUser {
+  name: string
+  path: string | null
+}
+
+/** A library project two or more of the repository's projects reference (GET …/hierarchy/shared-libraries). */
+export interface SharedLibrary {
+  id: string
+  name: string
+  path: string | null
+  targetFrameworks: string[]
+  legacy: boolean
+  usedByCount: number
+  usedBy: SharedLibraryUser[]
+}

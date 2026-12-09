@@ -6,6 +6,7 @@ import { PagedList } from '../../components/PagedList'
 import type { TestsSummary } from '../../types/results'
 import type { ProjectCoverage, SourceFileRow, TestBucket, TestClassRow, TestProject, TestType } from '../../types/tests'
 import { SourceLink } from './SourceLink'
+import { TestCoverageOverview } from './TestCoverageOverview'
 
 const TYPE_STYLE: Record<TestType, string> = {
   unit: 'border-emerald-200 bg-emerald-50 text-emerald-800',
@@ -88,6 +89,7 @@ export function RepositoryTestsSection({ repositoryId, localPath, refreshToken }
 
   return (
     <div className="space-y-4 text-sm">
+      <TestCoverageOverview repositoryId={repositoryId} refreshToken={refreshToken} />
       <p className="text-xs text-neutral-500">
         {data.scan.commit_sha ? <>commit <span className="font-mono">{data.scan.commit_sha.slice(0, 12)}</span> · </> : null}
         {CACHE_LABEL[data.scan.cache_state] ?? data.scan.cache_state}

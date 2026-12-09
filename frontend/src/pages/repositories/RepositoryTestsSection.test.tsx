@@ -40,6 +40,8 @@ vi.mock('../../api/results', () => ({
   testClasses: () => localPages([], () => ''),
   testCoverageProjects: () => localPages(data.projects, (p) => p.project_path),
   testSourceFiles: () => localPages(data.source_files, (f) => f.file_path),
+  solutionsPage: () => localPages([{ id: 's', name: 'A.sln' }], (s) => s.name),
+  solutionMembers: () => localPages([{ relative_path: 'src/A/A.csproj' }], (m) => m.relative_path),
 }))
 
 afterEach(cleanup)
@@ -60,5 +62,13 @@ describe('RepositoryTestsSection', () => {
     })
     const last = (await screen.findByText('src/A/F25.cs')).closest('tr')!
     expect(last.querySelector('sup')?.textContent).toBe('3')
+  })
+
+  it('leads with the overall coverage, a pie per solution and per project, and test presence by project', async () => {
+    render(<RepositoryTestsSection repositoryId="r" localPath={null} refreshToken={0} />)
+    expect(await screen.findByText('Overall repository coverage')).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'A.sln 0%' })).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'A 0%' })).toBeTruthy()
+    expect(screen.getByText('Test presence by project')).toBeTruthy()
   })
 })

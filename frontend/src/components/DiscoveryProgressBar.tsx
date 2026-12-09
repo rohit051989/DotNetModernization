@@ -34,6 +34,9 @@ function segmentFor(step: DashboardStepBrief): Segment {
   if (step.batch_status === 'FAILED') {
     return { tone: 'bg-red-500', title: `${step.display_name} — failed` }
   }
+  if (step.batch_status === 'WAITING') {
+    return { tone: 'bg-amber-400', title: `${step.display_name} — waiting (paused until its answers are written)` }
+  }
   if (step.batch_status === 'STARTED' || step.batch_status === 'STARTING') {
     return { tone: 'animate-pulse bg-amber-400', title: `${step.display_name} — running` }
   }
@@ -50,7 +53,7 @@ function segmentFor(step: DashboardStepBrief): Segment {
 }
 
 /** One segment per lifecycle step, in flow order — completed green,
- * not-implemented grey hatched, failed red, running amber pulsing, pending
+ * not-implemented grey hatched, failed red, running amber pulsing, waiting (paused) amber, pending
  * (not yet reached, no row at all) empty. At a glance it shows which steps
  * are real and which are stubs — see 16-DASHBOARD-SPEC.md Band 2. */
 export function DiscoveryProgressBar({ steps, stepsTotal, onClick }: DiscoveryProgressBarProps) {

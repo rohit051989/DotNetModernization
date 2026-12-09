@@ -10,6 +10,7 @@ import type {
   EngagementDecisionUpsertInput,
   ExtractorBacklog,
   ItemCoverage,
+  PathCategoryOfItem,
   ItemResolution,
   ItemScope,
   ItemSignal,
@@ -128,14 +129,52 @@ export function getSignalCoverage() {
 
 // ---------- engagement decisions (client catalog) ----------
 
-export function listItemDecisions(engagementId: string) {
-  return api.get<EngagementDecision[]>(`/api/engagements/${enc(engagementId)}/item-decisions`)
+export function listItemDecisions(engagementId: string, perCategory = false) {
+  return api.get<EngagementDecision[]>(
+    `/api/engagements/${enc(engagementId)}/item-decisions${perCategory ? '?per_category=true' : ''}`,
+  )
+}
+
+/** A decision for one of an item's categories, or for one path (an exception to its category's decision):
+ * 38-PATH-CLASSIFICATION.md Part I. */
+export interface DecisionScope {
+  category: string
+  categoryName: string
+  pathFile?: string
+  pathValue?: string
+  /** The LLM's recommended target decision, shown beside the form. */
+  recommended?: string | null
+  /** The options this category offers (resolution ids, in order); absent or empty: all of them. */
+  allowed?: string[]
+  /** The category's default: applies until a person chooses; pre-selected in the form. */
+  defaultResolution?: string | null
+}
+
+function scopeQuery(scope?: DecisionScope) {
+  if (!scope) return ''
+  const params = new URLSearchParams({ category: scope.category })
+  if (scope.pathFile !== undefined && scope.pathValue !== undefined) {
+    params.set('path_file', scope.pathFile)
+    params.set('path_value', scope.pathValue)
+  }
+  return `?${params.toString()}`
+}
+
+/** Replaces an item's categories (admins). */
+export function updateItemCategories(itemId: string, categories: PathCategoryOfItem[], version: number) {
+  return api.put<CatalogItemWriteResult>(`${itemPath(itemId)}/categories`, { categories }, { version })
 }
 
 /** `version`: the decision's version in the copy edited, 0 when there was none; a stale copy is refused. */
-export function upsertItemDecision(engagementId: string, itemId: string, payload: EngagementDecisionUpsertInput, version?: number) {
+export function upsertItemDecision(
+  engagementId: string,
+  itemId: string,
+  payload: EngagementDecisionUpsertInput,
+  version?: number,
+  scope?: DecisionScope,
+) {
   return api.put<EngagementDecision>(
-    `/api/engagements/${enc(engagementId)}/items/${enc(itemId)}/decision`,
+    `/api/engagements/${enc(engagementId)}/items/${enc(itemId)}/decision${scopeQuery(scope)}`,
     payload,
     { version },
   )

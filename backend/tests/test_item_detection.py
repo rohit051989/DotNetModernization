@@ -251,7 +251,7 @@ class DetectionTests(DetectionTestCase):
         project = self.add_project("src/Legacy/Legacy.csproj", output_type="Exe", fingerprinted=False)
         states = self.states()
         # Items matched on solution-discovery's metadata alone are checked without fingerprinting.
-        metadata_only = {"ssis-package", "legacy-project-format", "packages-config"}
+        metadata_only = {"ssis-package", "netstandard-class-library", "legacy-project-format", "packages-config"}
         signal_based = {s for (p, i), s in states.items() if p == project.id and i not in metadata_only}
         self.assertEqual(signal_based, {"not_checked"})
 

@@ -1,5 +1,5 @@
 job_name: phase0-repository-discovery
-version: 19
+version: 22
 description: "Per-repository discovery and analysis, repository-ingest through risk-scoring-tier-assignment, then conversion-preparation (17-LIFECYCLE-STEPS.md)."
 
 parameters:
@@ -61,7 +61,10 @@ flow:
   # v10: outbound-invocation-inventory 1.3.0 also reads entry-point-inventory's
   # entry points, to record which backend calls each inbound operation
   # reaches (29-ENTRY-POINT-AND-OUTBOUND-INVENTORIES Part C9).
-  # v19: how many calls deep the backend reach follows, from configuration (BACKEND_REACH_MAX_DEPTH, 12).
+  # v19 (the platform update's): how many calls deep the backend reach follows, from configuration
+  # (BACKEND_REACH_MAX_DEPTH, 12).
+  # v22: the platform update's v19 and the path steps' v19 to v21 together; each side numbered its own versions
+  # apart from the other.
   - step: outbound-invocation-inventory
     inputs:
       solution-project-inventory: "${artifacts.solution-project-inventory}"
@@ -102,6 +105,11 @@ flow:
       max_package_depth: 12
       max_packages: 5000
       lookup_concurrency: 8
+  # v19: path-classification (38-PATH-CLASSIFICATION.md): every hardcoded path in the repository's code and
+  # configuration, its path type by Regex rules and where the code uses it. Deterministic (no LLM): the category
+  # is the LLM's, from the step a person runs (python -m app.paths.llm). v20: before item-detection, whose
+  # hardcoded-windows-path occurrences are these paths, one per path.
+  - step: path-classification
   # item-detection replaces pattern-classification: it matches catalog items
   # against the fingerprint's signals (application-fingerprinting's and
   # dependency-assessment's) and emits occurrences, not a classification.
@@ -121,6 +129,14 @@ flow:
       application-fingerprint: "${artifacts.application-fingerprint}"
     config:
       coverage_report_locations: []
+  # v21: path-category-llm (38-PATH-CLASSIFICATION.md Part F): the LLM category mapping of the hardcoded paths. It
+  # prepares the runbook and the execution waits here (WAITING) until the answers file is imported, or wait_days
+  # runs out (then it continues without the categories).
+  - step: path-category-llm
+    inputs:
+      path-classification: "${artifacts.path-classification}"
+    config:
+      wait_days: 3
   # v12: impact-analysis inserted before risk-scoring-tier-assignment
   # (17-LIFECYCLE-STEPS.md v2.3; 33-IMPACT-ANALYSIS.md).
   # v13: impact-analysis is implemented. All four inputs are required:

@@ -323,6 +323,17 @@ export interface ConversionStage {
   updatedAt: string | null
 }
 
+/** One instruction file the engine follows: one per change, e.g. the hardcoded paths under their categories' decisions. */
+export interface ConversionInstruction {
+  name: string
+  /** Its full path in the worktree on this machine; null for a conversion on another machine (held_on). */
+  path: string | null
+  title: string
+  text: string
+  /** Whose machine has the file, when it is another machine: the text is as that machine last published it. */
+  held_on: string | null
+}
+
 export interface EngineInputs {
   prepared: boolean
   usable: boolean

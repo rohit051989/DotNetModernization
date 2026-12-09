@@ -31,6 +31,7 @@ from app.hierarchy.schemas import (
     SearchOut,
     WorkItemOut,
 )
+from app.results.paging import PageOut, PageParams, page
 
 SHOWS = ("all", "internal", "external", "projects")
 PAGE = 20
@@ -300,6 +301,31 @@ def search(db: Session, repository_id: uuid.UUID, query: str, view: View) -> Sea
         steps += [PathStepOut(node=nodes[n], edge=_edge_out(came[n])) for n in chain[1:]]
         matches.append(SearchMatchOut(node=nodes[row.node_id], path=steps))
     return SearchOut(query=query, total=total, matches=matches)
+
+
+def shared_libraries(db: Session, repository_id: uuid.UUID, paging: PageParams) -> PageOut:
+    """The repository's shared libraries: each library project that two or more of its projects reference, with the
+    projects that use it, most used first. They are the graph's "referenced by N" badges as one list, so the libraries
+    to make compatible before the projects that use them are found without expanding the graph. Only ProjectReference
+    edges count; a package is not a library project here. The filter box matches the library's name and path."""
+    _require_scanned(db, repository_id)
+    source = """
+        SELECT jsonb_build_object(
+                   'id', n.node_id, 'name', n.name, 'path', n.detail->'project'->>'path',
+                   'targetFrameworks', coalesce(n.detail->'project'->'targetFrameworks', '[]'::jsonb),
+                   'legacy', coalesce(n.detail->'project'->>'projectFormat', '') = 'legacy_msbuild',
+                   'usedByCount', count(DISTINCT u.node_id),
+                   'usedBy', jsonb_agg(DISTINCT jsonb_build_object('name', u.name, 'path', u.detail->'project'->>'path')
+                                       ORDER BY jsonb_build_object('name', u.name, 'path', u.detail->'project'->>'path'))) AS item,
+               lower(concat_ws(' ', n.name, n.detail->'project'->>'path')) AS search,
+               count(DISTINCT u.node_id) AS k_count, lower(n.name) AS k_name, n.node_id AS k_id
+        FROM hierarchy_nodes n
+        JOIN hierarchy_edges e ON e.repository_id = n.repository_id AND e.to_node = n.node_id AND e.kind = 'project_reference'
+        JOIN hierarchy_nodes u ON u.repository_id = e.repository_id AND u.node_id = e.from_node AND u.node_type = 'project'
+        WHERE n.repository_id = :rid AND n.node_type = 'project' AND n.detail->'project'->>'kind' = 'library'
+        GROUP BY n.node_id, n.name, n.detail
+        HAVING count(DISTINCT u.node_id) >= 2"""
+    return page(db, source, {"rid": repository_id}, paging, order="k_count DESC, k_name, k_id")
 
 
 def node_detail(db: Session, repository_id: uuid.UUID, node_id: str, view: View) -> NodeDetailOut:

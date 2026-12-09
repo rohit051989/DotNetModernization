@@ -45,6 +45,15 @@ vi.mock('../../api/results', () => ({
   soapCalls: () => page('soap', []),
 }))
 
+vi.mock('../../api/paths', () => ({
+  getHardcodedPathSummary: () => Promise.resolve({ scanned: true, engagementId: 'e', scannedAt: null, total: 2, byCategory: {}, byStatus: {} }),
+  getPathCategories: () => Promise.resolve({ categories: [] }),
+  hardcodedPathsPage: () => page('paths', []),
+  getPathCategoryDecisions: () => Promise.resolve({ engagementId: 'e', itemId: 'hardcoded-windows-path', options: [], categories: [] }),
+  syncLlm: () => Promise.reject(new Error('not the owner')),
+  getLlmStatus: () => Promise.reject(new Error('none')),
+}))
+
 import { RepositorySurfaceSection } from './RepositorySurfaceSection'
 
 afterEach(cleanup)
@@ -81,6 +90,7 @@ describe('RepositorySurfaceSection', () => {
     const bar = within(screen.getByRole('navigation', { name: 'Surface sections' }))
     const links = bar.getAllByRole('button').map((b) => b.textContent).filter((t) => !/all$/.test(t ?? ''))
     // SOAP and Linux compatibility have a tab of their own (RepositoryCompatibilityPanel).
-    expect(links).toEqual(['Inbound · 1 request entry point', 'Outbound · 0 invocations', 'Backend calls · 0 operations'])
+    expect(links).toEqual(['Inbound · 1 request entry point', 'Outbound · 0 invocations', 'Backend calls · 0 operations',
+                           'Hardcoded paths · 2 hardcoded paths'])
   })
 })

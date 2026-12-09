@@ -22,6 +22,8 @@ def _live_choices(db: Session, engagement_id: str) -> dict[str, str]:
             models.EngagementDecision.engagement_id == engagement_id,
             models.EngagementDecision.status != "superseded",
             models.EngagementDecision.resolution_id.is_not(None),
+            # The item's own decision: decisions per category or path (38-PATH-CLASSIFICATION Part I) are not it.
+            models.EngagementDecision.category.is_(None), models.EngagementDecision.path_file.is_(None),
         )
     ).all()
     return {item_id: resolution_id for item_id, resolution_id in rows}

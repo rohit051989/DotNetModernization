@@ -79,7 +79,9 @@ export function ExecutionDetail({ executionId, onBack }: ExecutionDetailProps) {
   }, [repositoryId])
 
   const isRunning = execution ? !isExecutionTerminal(execution.batch_status) : false
-  usePolling(load, POLL_INTERVAL_MS, isRunning)
+  // Paused at a step that waits (the LLM step): refreshed less often, so the page shows it continue on its own.
+  const isWaiting = execution?.batch_status === 'WAITING'
+  usePolling(load, isWaiting ? 15000 : POLL_INTERVAL_MS, isRunning || isWaiting)
 
   async function handleResumeOrRestart() {
     setBusy(true)
@@ -193,6 +195,7 @@ export function ExecutionDetail({ executionId, onBack }: ExecutionDetailProps) {
           artifactsById={Object.fromEntries(artifacts.map((a) => [a.id, a]))}
           localPath={localPath}
           onViewArtifact={setViewingArtifactId}
+          repositoryId={repositoryId}
         />
       </section>
 

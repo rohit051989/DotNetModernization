@@ -11,6 +11,7 @@ from app.db import get_db
 from app.errors import ErrorResponse, error
 from app.hierarchy import service
 from app.hierarchy.schemas import ChildrenOut, HierarchyOut, NodeDetailOut, SearchOut
+from app.results.paging import PageOut, PageParams
 
 router = APIRouter(prefix="/api/repositories/{repository_id}/hierarchy", tags=["Dependency graph"])
 
@@ -66,3 +67,11 @@ def search(repository_id: uuid.UUID, q: str = Query(..., min_length=1, max_lengt
 def get_node(repository_id: uuid.UUID, node: str = Query(...), transitive: bool = TransitiveQuery, show: str = ShowQuery,
              db: Session = Depends(get_db)):
     return _run(db, repository_id, lambda: service.node_detail(db, repository_id, node, _view(transitive, show)))
+
+@router.get("/shared-libraries", response_model=PageOut,
+            summary="The repository's shared libraries: library projects two or more of its projects reference",
+            operation_id="list_repository_shared_libraries", responses=_RESPONSES)
+def list_shared_libraries(repository_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db)):
+    """Each item: id, name, path, targetFrameworks, legacy, usedByCount and usedBy (name and path of each project that
+    references it). Most used first. The Projects & fingerprint tab lists them."""
+    return _run(db, repository_id, lambda: service.shared_libraries(db, repository_id, paging))

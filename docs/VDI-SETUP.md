@@ -1858,6 +1858,19 @@ hand. Everything else an update brings, bootstrap applies by itself. Apply every
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
 
+#### 2026-12-04, (commit of "Activity 9: LLM category mapping as a workflow step, run on a copy in the run folder"): rescan
+
+Update, bootstrap and restart the backend. Bootstrap adds the execution and step status `WAITING` (migration
+`b7e4c2a9d1f6`, joined with the other heads by `d6f1a3c8e2b4` and
+`ce4617d849b6`), registers the step `path-category-llm` and the
+discovery job version 21 (22 where this platform also has the update of 2026-12-04 below, whose job version 19
+it carries too), and renumbers the lifecycle steps (17-LIFECYCLE-STEPS.md v2.7: path-classification 8, the
+LLM step 11, the steps after it one higher). Then **Rescan** each repository: discovery pauses at the LLM step
+(`WAITING`) and copies the repository's code to `RUNS_DIR\hardcoded-path-testing\<repository>\`; open only that
+folder, run the runbook shown on the step, and the same execution continues by itself within a minute. The repository's
+own folder is never changed. No new setting is required (`WAITING_POLL_SECONDS` and `LLM_MAPPING_WAIT_DAYS` are
+optional), and no package is needed in the mirror.
+
 #### 2026-12-04, (commit "Group checks through a directory helper, and each test's time limit"): rescan
 
 Update, bootstrap and restart the backend. No migration, no new setting for the platform and nothing new for the mirror.
@@ -1900,6 +1913,26 @@ amendments and the external preparation's redactions are kept in the stage's exi
   kept with **Redact and keep**, and one refused for a provider name or another ordinary configuration value is no
   longer refused: press **Check result** again.
 
+#### 2026-12-03, (commit of "Secret and certificate in repository"): rescan
+
+Update, bootstrap and restart the backend. Bootstrap republishes the application-fingerprinting step program and
+registers application-fingerprinting 1.13.0 (artifact 1.3.0, signal registry 1.18.0). Where this platform also has the update of 2026-12-04 (above), the two meet as
+application-fingerprinting 1.14.0, which carries both. Its migrations only join
+migration heads: no table or column changes. The seed adds the catalog items "Secret in the repository" and
+"Certificate in the repository", where they are missing, and retires `sensitive-config-key` and
+`enterprise-vault-secret-reference`, which they replace; an item an admin edited keeps the edit, and bootstrap reports
+the conflict. Decisions an engagement recorded on the two retired items stay readable, but no longer apply: decide
+again on the new items where the default is not wanted. Then **Rescan** each repository:
+
+- a secret or private-key certificate written where anyone reading the repository can see it (code, configuration,
+  `.env`, docker-compose, publish profiles, `nuget.config`, `.pfx` / `.key` / `.pem` files) raises the new items; a
+  `vault:` reference, an environment variable, a placeholder, an empty value and a public certificate do not.
+- the two retired items are no longer raised, and a conversion not yet run is prepared again: its secret and
+  certificate work items move the values to HashiCorp Vault, through the repository's own vault delivery when it has
+  one.
+No new setting, and no package is needed in the mirror.
+No new setting, and no package is needed in the mirror.
+
 #### 2026-12-01, (commit of "Added call method hiearchy", imported, and "Join the migration heads; WCF non-HTTP binding texts"): rescan
 
 Update, bootstrap and restart the backend. Bootstrap republishes the dependency-assessment and outbound inventory step
@@ -1936,6 +1969,13 @@ To add the external preparation stage, set the optional `EXTERNAL_PREPARATION_*`
 `backend\.env` ("backend\.env"; "Stages before the conversion") and restart; nothing is needed otherwise. Verify, which
 failed to start from the Conversion tab since 2026-11-23, starts again.
 
+#### 2026-11-26, hardcoded paths: a default for every category
+
+Every hardcoded path category now has a default decision that a person can change, network storage and object
+storage are two separate options, and approving a category decision judges "lowest impact" within the category
+(`38-PATH-CLASSIFICATION.md` Part I). Catalog data and code only, no migration: import the catalog export
+(`cd backend; .venv\Scripts\python.exe -m app.items.catalog_export import`) and restart the backend.
+
 #### 2026-11-26, (commit of "The health endpoint on .NET Framework web applications, and a catalog coverage test"): rescan; a conversion not yet run is refreshed
 
 Update, bootstrap and restart the backend. Bootstrap updates "No health endpoint" (it also matches a .NET Framework web
@@ -1964,6 +2004,16 @@ field your admin changed is kept and reported. A resolution still without a phas
 set it in the resolution's form. Engagement notes and conventions are new and empty: an admin adds them on the
 engagement's view of the catalog and its "Engagement settings" tab; the next conversion prepared carries them.
 
+#### 2026-11-25, hardcoded paths: only the relevant options per category
+
+Each hardcoded path category now offers only its relevant decision options, a new category Secret
+(`SECRET_LOCATION`) holds secret directories, Temporary and Application Run-time need no decision, and "Rewrite to a
+mounted Linux path" is deprecated (`38-PATH-CLASSIFICATION.md` Part I). Catalog data only, no migration: import the
+catalog export (`cd backend; .venv\Scripts\python.exe -m app.items.catalog_export import`) and restart the backend.
+Decisions are recorded in Catalog → Hardcoded path. Then (meeting of 25 November): File Read, File Write, Library /
+Assembly and Executable are decided by default, File Exchange also offers "Transfer over FTP / SFTP", and the User and
+Review categories are gone; the same import applies it. No setting and no `.env` change.
+
 #### 2026-11-25, (commit of "Phases in the plan, the SSIS work item's places, replaced assemblies, Event Log and backslash paths, Files"): rescan; a conversion not yet run is refreshed
 
 Update, bootstrap and restart the backend. Bootstrap adds a phase to every catalog resolution nobody has edited since it
@@ -1990,6 +2040,16 @@ SDK-style), the packages.config work item lists what to keep at its pinned versi
 the first task. A conversion prepared before this update but not yet run had the old order and text: rescan it before
 running it. The rescan also fills in the package dependencies of old-style projects in the Dependency graph tab, which
 earlier scans left unchecked ("the project's target framework is not known").
+
+#### 2026-11-24, hardcoded paths: categories in the catalog, decisions per category
+
+The categories of hardcoded paths are now catalog data (the `hardcoded-windows-path` item's `categories`), and an
+engagement records a decision per category, or for one path, through the usual item decision flow, from
+Modernization → Work list (`38-PATH-CLASSIFICATION.md` Part I). Run bootstrap: it applies the migrations (the
+categories column, decisions per category and path, the earlier per-category decisions moved in as pending) and
+rebuilds the impact-analysis step, which now reads only an item's own decision. Then import the catalog export
+(`cd backend; .venv\Scripts\python.exe -m app.items.catalog_export import`) and rescan. No setting and no `.env`
+change.
 
 #### 2026-11-24, (commit of "Engine guidance for the changes that had none, the project file items, and the reviewer's guide"): rescan, or start the next conversion, for the new instructions
 
@@ -2097,6 +2157,27 @@ exactly as before, and bootstrap republishes the two dependency step programs by
 accepts only a token, set `ARTIFACTORY_TOKEN` in `backend/.env` or the environment, then restart the backend.
 A token wins over a username and password; when an artifactory rejects it, a run warns once and uses the username and
 password instead (`39-ARTIFACTORY.md`). Preflight now names the login method and checks each listed artifactory with it.
+
+#### 2026-11-18, hardcoded paths: rescan to see them
+
+A new step, `path-classification`, lists every hardcoded path a repository holds with its category, actual usage,
+PASS / FAIL / REVIEW status and recommendation
+(`38-PATH-CLASSIFICATION.md`), and `hardcoded-windows-path` now also finds network share paths. Bootstrap applies the
+migrations (tables `hardcoded_paths`, `hardcoded_path_scans`; status, recommendation and LLM suggestion columns),
+the step and the job definition. Then:
+
+1. Import the catalog export, which carries the item's new detection:
+   `cd backend; .venv\Scripts\python.exe -m app.items.catalog_export import`.
+2. Rescan each repository. Until then its Projects & fingerprint tab says "Not scanned for hardcoded paths yet".
+
+The LLM decides each path's category: until it has run for a repository, its paths show "Not categorised yet". It
+needs `github-copilot` on the engagement's engine allowlist and GitHub Copilot Chat in VS Code
+(`python -m app.paths.llm export`, open the exported workspace, then `import`).
+
+The work list's `hardcoded-windows-path` item ("Hardcoded path") now lists one occurrence per hardcoded path, and
+the decision is taken per category: the catalog import above brings its new resolutions, bootstrap the table
+`engagement_path_decisions` and job definition v20 (path-classification before item-detection). Rescan each
+repository for the work list to change. No setting and no `.env` change.
 
 #### 2026-11-17, (commit of "Artifactory tab: engagement feeds"): an engagement can list artifactories, and a hierarchy rule
 

@@ -5,11 +5,12 @@ import type { Toolchain } from '../../types/toolchain'
 import { ConversionsPanel, preparationProblem } from './ConversionsPanel'
 import { resetEngineViewForTests } from './engineView'
 
-const api = vi.hoisted(() => ({ listConversions: vi.fn(), verifyConversion: vi.fn() }))
+const api = vi.hoisted(() => ({ listConversions: vi.fn(), verifyConversion: vi.fn(), listConversionInstructions: vi.fn() }))
 vi.mock('../../api/conversion', () => ({
   listConversions: api.listConversions,
   startNextConversion: vi.fn(),
   verifyConversion: api.verifyConversion,
+  listConversionInstructions: api.listConversionInstructions,
   getRepositoryConversion: vi.fn(),
   evidenceHref: (url: string) => url,
 }))
@@ -141,6 +142,56 @@ describe('both engines', () => {
     render(<ConversionsPanel repositoryId="r" refreshToken={0} />)
     await act(async () => {})
   }
+
+  it('lists the instruction files of the selected assistant when opened: Copilot from .github, Claude Code from .claude', async () => {
+    api.listConversionInstructions.mockImplementation(async (_r: string, _n: number, engine: string) => engine === 'claude-code'
+      ? [{ name: '.claude/skills/applying-path-mount-network-storage/SKILL.md',
+           path: 'D:\\runs\\wt\\.claude\\skills\\applying-path-mount-network-storage\\SKILL.md',
+           title: 'Mount network storage — Hardcoded path', text: '# Claude Code instruction', held_on: null }]
+      : [{ name: '.github/upgrades/skills/applying-path-mount-network-storage.md',
+           path: 'D:\\runs\\wt\\.github\\upgrades\\skills\\applying-path-mount-network-storage.md',
+           title: 'Mount network storage — Hardcoded path',
+           text: '# Mount network storage — Hardcoded path\n## Places with another decision: Log to the container\'s console (Log)', held_on: null }])
+    await shown()
+    expect(api.listConversionInstructions).not.toHaveBeenCalled()                // loaded only when opened
+    const list = screen.getByTestId('instructions') as HTMLDetailsElement
+    list.open = true
+    await act(async () => {
+      list.dispatchEvent(new Event('toggle'))
+    })
+    expect(api.listConversionInstructions).toHaveBeenCalledWith('r', 1, 'github-copilot')
+    expect(list.textContent).toContain('Instructions for GitHub Copilot (1) .github/upgrades/skills')
+    const file = screen.getByTestId('instruction-.github/upgrades/skills/applying-path-mount-network-storage.md')
+    expect(file.textContent).toContain('Places with another decision: Log to the container')
+    expect(screen.getByText('Open in VS Code').getAttribute('href')).toBe(
+      'vscode://file/D:/runs/wt/.github/upgrades/skills/applying-path-mount-network-storage.md')
+
+    // Claude Code selected: its own instructions, from .claude, not GitHub Copilot's (2 Dec review)
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("Which assistant's inputs and runbook to show"), { target: { value: 'claude-code' } })
+    })
+    expect(api.listConversionInstructions).toHaveBeenLastCalledWith('r', 1, 'claude-code')
+    expect(list.textContent).toContain('Instructions for Claude Code (1) .claude/skills')
+    expect(screen.getByTestId('instruction-.claude/skills/applying-path-mount-network-storage/SKILL.md').textContent)
+      .toContain('Claude Code instruction')
+    expect(screen.queryByTestId('instruction-.github/upgrades/skills/applying-path-mount-network-storage.md')).toBeNull()
+  })
+
+  it("a conversion on another machine shows its owner's published instructions, saying whose machine has the file", async () => {
+    api.listConversionInstructions.mockResolvedValue([
+      { name: '.github/upgrades/skills/applying-x.md', path: null, title: 'X — Y', text: '# X — Y\nthe instruction',
+        held_on: 'DEVBOX-A (owner)' }])
+    await shown()
+    const list = screen.getByTestId('instructions') as HTMLDetailsElement
+    list.open = true
+    await act(async () => {
+      list.dispatchEvent(new Event('toggle'))
+    })
+    const file = screen.getByTestId('instruction-.github/upgrades/skills/applying-x.md')
+    expect(file.textContent).toContain('the instruction')
+    expect(file.textContent).toContain('The file is on DEVBOX-A (owner)')
+    expect(screen.queryByText('Open in VS Code')).toBeNull()
+  })
 
   it('every conversion has both; the dropdown switches the first message and the runbook, remembered in this browser', async () => {
     await shown()

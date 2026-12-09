@@ -9,6 +9,7 @@ import { LimitedList } from '../../components/LimitedList'
 import { useToast } from '../../components/Toast'
 import { ItemDecisionForm } from './ItemDecisionForm'
 import { formatDate } from './itemHelpers'
+import { CategoryDecisionList } from '../repositories/structure/PathDecisions'
 
 interface ItemDecisionPanelProps {
   item: CatalogItem
@@ -103,6 +104,8 @@ function DecisionBody({ decision, resolutions }: { decision: EngagementDecision;
  * replaces the old lifecycle steps 13–15 — 28-ITEM-AND-CONVERSION-MODEL.md
  * Part F. */
 export function ItemDecisionPanel({ item, engagement, resolutions, refreshToken, onDecisionChanged }: ItemDecisionPanelProps) {
+  // An item with categories (the hardcoded path) is decided per category, not as a whole (38-PATH-CLASSIFICATION.md Part I).
+  const perCategory = (item.categories?.length ?? 0) > 0
   const { showToast } = useToast()
   const [decisions, setDecisions] = useState<EngagementDecision[]>([])
   const [loading, setLoading] = useState(true)
@@ -178,16 +181,33 @@ export function ItemDecisionPanel({ item, engagement, resolutions, refreshToken,
               Supersede
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => setShowForm(true)}
-            disabled={loading}
-            className="rounded bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-50"
-          >
-            {live ? 'Edit decision' : 'Record decision'}
-          </button>
+          {!perCategory && (
+            <button
+              type="button"
+              onClick={() => setShowForm(true)}
+              disabled={loading}
+              className="rounded bg-violet-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-50"
+            >
+              {live ? 'Edit decision' : 'Record decision'}
+            </button>
+          )}
         </div>
       </div>
+      {perCategory && (
+        <div data-testid="decision-per-category">
+          <p className="mb-2 text-xs text-neutral-500">
+            Decided per category: one item plus one category is one decision, for every path of that category.
+          </p>
+          <CategoryDecisionList
+            engagementId={engagement.id}
+            refreshToken={refreshToken}
+            editable
+            all
+            arrow
+            onChanged={onDecisionChanged}
+          />
+        </div>
+      )}
 
       {loading && <div className="h-20 animate-pulse rounded bg-neutral-100" />}
       {!loading && error && <p className="text-sm text-red-600">{error}</p>}
@@ -209,7 +229,7 @@ export function ItemDecisionPanel({ item, engagement, resolutions, refreshToken,
         </div>
       )}
 
-      {!loading && !error && !live && (
+      {!loading && !error && !live && !perCategory && (
         <p className="rounded bg-neutral-50 px-3 py-3 text-sm text-neutral-500">
           No decision recorded yet for this engagement.
           {history.length > 0 && ' Earlier decisions were superseded — see history below.'}

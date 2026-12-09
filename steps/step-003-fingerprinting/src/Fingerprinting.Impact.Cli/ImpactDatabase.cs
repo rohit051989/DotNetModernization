@@ -30,7 +30,8 @@ public sealed class ImpactDatabase(string connectionString)
     {
         await using var connection = await OpenAsync(ct);
         await using var command = new NpgsqlCommand(
-            "SELECT item_id, resolution_id FROM engagement_decisions WHERE engagement_id = @e AND status <> 'superseded' AND resolution_id IS NOT NULL", connection);
+            "SELECT item_id, resolution_id FROM engagement_decisions WHERE engagement_id = @e AND status <> 'superseded' AND resolution_id IS NOT NULL" +
+            " AND category IS NULL AND path_file IS NULL", connection);   // the item's own decision, not one per category or path
         command.Parameters.AddWithValue("e", engagementId);
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(ct);

@@ -8,6 +8,7 @@ const BATCH_STATUS_STYLES: Record<BatchStatus, string> = {
   STOPPING: 'bg-neutral-100 text-neutral-600 border-neutral-300',
   STOPPED: 'bg-neutral-100 text-neutral-600 border-neutral-300',
   ABANDONED: 'bg-red-50 text-red-400 border-red-100',
+  WAITING: 'bg-amber-50 text-amber-800 border-amber-200',
   UNKNOWN: 'bg-neutral-100 text-neutral-500 border-neutral-200',
 }
 
@@ -28,7 +29,7 @@ export function ExitStatusBadge({ status }: { status: string | null }) {
         ? 'bg-red-50 text-red-700 border-red-200'
         : status === 'NOT_IMPLEMENTED'
           ? 'bg-neutral-100 text-neutral-500 border-neutral-200'
-          : status === 'AWAITING_APPROVAL'
+          : status === 'AWAITING_APPROVAL' || status === 'WAITING'
             ? 'bg-amber-50 text-amber-700 border-amber-200'
             : 'bg-neutral-50 text-neutral-600 border-neutral-200'
   return <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${style}`}>{status}</span>

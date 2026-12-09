@@ -123,7 +123,7 @@ export function RepositoryList({
 
         if (pendingRepositoryId) {
           const pendingExecution = progressMap[pendingRepositoryId]?.latest_execution
-          const terminal = !pendingExecution || ['COMPLETED', 'FAILED', 'STOPPED', 'ABANDONED'].includes(pendingExecution.batch_status)
+          const terminal = !pendingExecution || ['COMPLETED', 'FAILED', 'STOPPED', 'ABANDONED', 'WAITING'].includes(pendingExecution.batch_status)
           if (terminal) {
             setPendingRepositoryId(null)
           } else {

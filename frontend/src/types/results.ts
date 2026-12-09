@@ -23,6 +23,17 @@ export interface RepositoryResults {
   not_copied_note: string | null
   /** The latest discovery run, when it failed (backend app.results.last_scan). */
   failed_scan?: FailedScan | null
+  /** The latest discovery run, when it is paused at a step that waits (the LLM category mapping). */
+  waiting_scan?: WaitingScan | null
+}
+
+export interface WaitingScan {
+  job_execution_id: string
+  /** The step it is paused at, by slug (path-category-llm). */
+  step: string | null
+  /** What it waits for, and until when. */
+  message: string | null
+  since: string
 }
 
 export interface FailedScan {

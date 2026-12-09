@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.conversion import planner
+from app.paths import decisions as path_decisions, types as path_types
 
 # "Conversion ordering (docs/28 Part E): ... runs BEFORE x / runs AFTER x / runs as ONE UNIT with x / runs FIRST".
 # FIRST (2026-11-25): before every other change of the repository, for a change that prepares the projects others
@@ -59,8 +60,6 @@ def _lines(evidence: list | None) -> list[dict]:
                     "type": e.get("declaring_type"), "certainty": e.get("certainty"), "signal": e.get("signal_name")})
     return sorted(out, key=lambda x: (x["line"], x["value"] or ""))
 
-
-KEEP_VAULT_DELIVERY = "keep-existing-vault-delivery"
 
 # solution-discovery's project_format, in the engine's words.
 PROJECT_FORMAT = {"legacy_msbuild": "old-style", "sdk_style": "SDK-style", "unknown": "unknown"}
@@ -745,7 +744,8 @@ def collect(db: Session, repository: models.Repository) -> dict:
 
     decisions = {item_id: resolution_id for item_id, resolution_id in db.execute(text("""
         SELECT item_id, resolution_id FROM engagement_decisions
-        WHERE engagement_id = :e AND status <> 'superseded' AND resolution_id IS NOT NULL"""), {"e": engagement.id})}
+        WHERE engagement_id = :e AND status <> 'superseded' AND resolution_id IS NOT NULL
+          AND category IS NULL AND path_file IS NULL"""), {"e": engagement.id})}
 
     impact: dict[str, list[dict]] = {}
     for item_id, project, resolution_id, action, file_path, proposed, certainty, reasons in db.execute(text("""
@@ -801,26 +801,32 @@ def collect(db: Session, repository: models.Repository) -> dict:
         default = next((x for x in resolutions if x.is_default), None)
         decided = decisions.get(item_id)
         chosen = next((x for x in resolutions if x.id == decided), None) if decided else default
-        if not decided and item_id == "enterprise-vault-secret-reference" and vault:
-            # A working vault delivery is kept, never replaced, unless a decision says so.
-            chosen = next((x for x in resolutions if x.id == KEEP_VAULT_DELIVERY), chosen)
+        resolution_of = lambda x: None if x is None else {                                         # noqa: E731
+            "id": x.id, "name": x.name, "guidance": x.engine_guidance,
+            "consumer_impact": x.consumer_impact, "container_ready": x.container_ready,
+            # Where its work item stands in the plan (render.PHASES, render.work_items); unset is said so.
+            "phase": x.phase,
+            # The engagement's note, after the master guidance; it adds to it and never stands in for it.
+            **({"engagement_note": notes[x.id]} if notes.get(x.id) else {}),
+            # Changes the design: the engine asks how to implement it before any code (render.design_section).
+            **({"confirm_design": True} if x.confirm_design else {})}
+        by_decision = None
+        if item_id == path_types.decision_item():
+            # Each hardcoded path takes its own decision, else its category's (38-PATH-CLASSIFICATION.md Part I),
+            # never only the item's: its places are split by the resolution each one takes.
+            chosen, decided, by_decision = _path_decisions(db, engagement, r, occurrences[item_id], resolutions,
+                                                           chosen, decided, resolution_of)
         items.append({
             "id": item_id, "name": item.name, "category": item.category, "scope": item.scope,
             "guidance": item.engine_guidance, "ordering": _ordering(item.description),
             "decided": decided is not None,
-            "resolution": None if chosen is None else {
-                "id": chosen.id, "name": chosen.name, "guidance": chosen.engine_guidance,
-                "consumer_impact": chosen.consumer_impact, "container_ready": chosen.container_ready,
-                # Where its work item stands in the plan (render.PHASES, render.work_items); unset is said so.
-                "phase": chosen.phase,
-                # The engagement's note, after the master guidance; it adds to it and never stands in for it.
-                **({"engagement_note": notes[chosen.id]} if notes.get(chosen.id) else {}),
-                # Changes the design: the engine asks how to implement it before any code (render.design_section).
-                **({"confirm_design": True} if chosen.confirm_design else {})},
+            "resolution": resolution_of(chosen),
             "alternatives": [{"id": x.id, "name": x.name, "default": x.is_default} for x in resolutions
                              if chosen is None or x.id != chosen.id],
-            "occurrences": occurrences[item_id],
+            "occurrences": occurrences[item_id] if by_decision is None else by_decision["main"],
             "impact": impact.get(item_id, []),
+            **({"other_decisions": by_decision["others"], "no_change": by_decision["no_change"]}
+               if by_decision else {}),
         })
 
     # Package moves and their couplings, as the conversion planner computes them (34-CONVERSION Part E).
@@ -929,3 +935,47 @@ def collect(db: Session, repository: models.Repository) -> dict:
                   "tests": _tests_in_scope(db, r, excluded), "testsLeftOut": scope.get("testsLeftOut") or [],
                   **({k: scope.get(k) for k in ("decidedBy", "decidedAt", "reason")} if scope["left"] else {})},
     }
+
+
+def _path_decisions(db: Session, engagement, repository_id, places: list[dict], resolutions: list, chosen, decided,
+                    resolution_of):
+    """The hardcoded path item's places, split by the resolution each path takes: its own decision, else its
+    category's (app.paths.decisions.target). A category with no decision yet keeps the item's (the engagement's item
+    decision, else the catalog default); a category that needs no change is left out (`no_change`). The resolution
+    taking the most places is the instruction's own; the others follow it, each with its own guidance and places.
+    Returns (chosen, decided, {main, others: [{resolution, decided, categories, occurrences}], no_change})."""
+    path_types.refresh(db)
+    by_category, by_path = path_decisions.for_engagement(db, engagement.id)
+    rows = {(r.file_path, r.original_value): r for r in
+            db.query(models.HardcodedPath).filter(models.HardcodedPath.repository_id == repository_id)}
+    names = path_types.display_names()
+    item_default = chosen.id if chosen is not None else None
+    groups: dict[str | None, dict] = {}
+    no_change = []
+    for occ in places:
+        row = rows.get((occ.get("file"), occ.get("value")))
+        category = row.category if row is not None else None
+        target = (path_decisions.target(by_category, by_path, row.file_path, row.original_value, row.category)
+                  if row is not None else path_decisions.NONE)
+        if target.resolution_id is None and category and not path_types.decision_needed(category):
+            no_change.append({**occ, "category": names.get(category, category)})
+            continue
+        resolution_id = target.resolution_id or item_default
+        group = groups.setdefault(resolution_id, {"decided": False, "categories": set(), "occurrences": []})
+        group["decided"] = group["decided"] or target.source in ("path", "category")
+        if category:
+            group["categories"].add(names.get(category, category))
+        group["occurrences"].append({**occ, **({"category": names.get(category, category)} if category else {})})
+    if not groups:
+        return chosen, decided, {"main": [], "others": [], "no_change": no_change}
+    by_id = {x.id: x for x in resolutions}
+    ordered = sorted(groups.items(), key=lambda kv: (-len(kv[1]["occurrences"]), kv[0] or ""))
+    main_id, main = ordered[0]
+    main_resolution = by_id.get(main_id) if main_id else None
+    others = [{"resolution": resolution_of(by_id.get(rid)), "decided": g["decided"],
+               "categories": sorted(g["categories"]), "occurrences": g["occurrences"]}
+              for rid, g in ordered[1:]]
+    return (main_resolution if main_id else chosen,
+            (decided or main_id) if main["decided"] else decided,
+            {"main": main["occurrences"], "others": others, "no_change": no_change,
+             "main_categories": sorted(main["categories"])})

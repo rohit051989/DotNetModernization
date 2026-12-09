@@ -32,6 +32,9 @@ import {
   type WorkFile,
 } from '../workflow/artifacts/renderers'
 import { SourceLink } from './SourceLink'
+import { getHardcodedPathSummary, getPathCategoryDecisions } from '../../api/paths'
+import { DecisionStatus } from './structure/PathDecisions'
+import type { CategoryDecision } from '../../types/paths'
 import { workItemFigures, workItemsLine } from './workItemFigures'
 import { feedOrigin } from '../workflow/artifacts/feedOrigin'
 import { FeedListing } from '../workflow/artifacts/FeedListing'
@@ -597,10 +600,26 @@ interface StoredWorkRow {
   notApplicable?: boolean
 }
 
-/** A value-grouped item's file, with its values. */
+/** A value-grouped item's file, with its values. A hardcoded path's value also carries its category (the LLM's) and
+ * that category's decision for the engagement (38-PATH-CLASSIFICATION.md Part I). */
 interface FileValues {
   filePath: string
-  values: { value: string | null; line: number | null; certainty: string }[]
+  values: {
+    value: string | null
+    line: number | null
+    certainty: string
+    category?: string
+    categoryName?: string
+    decision?: string | null
+    decisionSource?: string
+    decisionStatus?: string | null
+    /** The LLM's Recommended Target Decision for the path. */
+    recommendedDecision?: string | null
+    /** The code elements using the path: `Class.Method()`. */
+    elements?: string[]
+    /** Where the code uses the path, each place linked to the code (a config value used in code: both, one entry). */
+    codeLocations?: { file: string; line: number | null; element: string | null }[]
+  }[]
 }
 
 export function StoredWorkListView({ artifactId, head, localPath, withDecisions = true }: StoredViewProps & { withDecisions?: boolean }) {
@@ -662,7 +681,14 @@ export function StoredWorkListView({ artifactId, head, localPath, withDecisions 
         {(visibleRows) => (
           <Table head={['Item', 'Scope', 'Project', 'Files', 'Detection', ...(withDecisions ? ['Decision'] : [])]} minWidth={withDecisions ? 900 : 680}>
             {visibleRows.map((row) => (
-              <StoredWorkRowView key={`${row.itemId}|${row.project}`} artifactId={artifactId} row={row} localPath={localPath} withDecisions={withDecisions} />
+              <StoredWorkRowView
+                key={`${row.itemId}|${row.project}`}
+                artifactId={artifactId}
+                row={row}
+                localPath={localPath}
+                withDecisions={withDecisions}
+                repositoryId={str(head.repositoryId)}
+              />
             ))}
           </Table>
         )}
@@ -671,7 +697,33 @@ export function StoredWorkListView({ artifactId, head, localPath, withDecisions 
   )
 }
 
-function StoredWorkRowView({ artifactId, row: g, localPath, withDecisions }: { artifactId: string; row: StoredWorkRow; localPath: string | null; withDecisions: boolean }) {
+/** The engagement a repository belongs to, for a work-list row whose paths carry categories (hardcoded paths). */
+function useEngagementOf(repositoryId: string | null, wanted: boolean): string | null {
+  const [engagementId, setEngagementId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!wanted || !repositoryId) return
+    let live = true
+    getHardcodedPathSummary(repositoryId).then((s) => live && setEngagementId(s.engagementId), () => undefined)
+    return () => {
+      live = false
+    }
+  }, [repositoryId, wanted])
+  return engagementId
+}
+
+function StoredWorkRowView({
+  artifactId,
+  row: g,
+  localPath,
+  withDecisions,
+  repositoryId,
+}: {
+  artifactId: string
+  row: StoredWorkRow
+  localPath: string | null
+  withDecisions: boolean
+  repositoryId?: string | null
+}) {
   const byValue = g.groupBy === 'source_path_and_value'
   const allPossible = g.fileCount > 0 && g.possibleCount === g.fileCount
   const mixed = g.possibleCount > 0 && !allPossible
@@ -681,11 +733,17 @@ function StoredWorkRowView({ artifactId, row: g, localPath, withDecisions }: { a
     : g.distinctFiles === g.fileCount
       ? `${g.fileCount} files`
       : `${g.fileCount} occurrences in ${fileWord}`
+  const [decided] = useState(0)
   const files = workItemFiles(artifactId, g.projectId, g.itemId, byValue)
-  const key = `${artifactId}|${g.projectId}|${g.itemId}`
+  const key = `${artifactId}|${g.projectId}|${g.itemId}|${decided}`
+  // Hardcoded paths carry their category: the decision is taken per category (38-PATH-CLASSIFICATION.md Part I).
+  const firstValues = byValue ? ((g.files as Page<FileValues>).items ?? []).flatMap((f) => f.values) : []
+  const perCategory = firstValues.some((v) => v.category)
+  const engagementId = useEngagementOf(repositoryId ?? null, withDecisions && perCategory)
   return (
+    <Fragment>
     <tr className={`border-b border-neutral-100 align-top last:border-0 ${g.outOfScope || g.notApplicable ? 'bg-neutral-50 text-neutral-500' : ''}`}>
-      <td className="py-1.5 pr-3">
+      <td className="min-w-[9rem] py-1.5 pr-3">
         <span className="font-medium text-neutral-800">{g.name ?? g.itemId}</span>
         {g.outOfScope && (
           <span className="ml-1.5 rounded bg-neutral-200 px-1.5 text-[11px] text-neutral-700" title="Its project is left out of the conversion's scope (the Scope tab): not converted">
@@ -701,7 +759,7 @@ function StoredWorkRowView({ artifactId, row: g, localPath, withDecisions }: { a
         {g.attribute && <span className="block text-[11px] text-neutral-500">{g.attribute}</span>}
       </td>
       <td className="py-1.5 pr-3 text-neutral-500">{g.scope}</td>
-      <td className="break-all py-1.5 pr-3 font-mono text-[11px] text-neutral-600" title={g.project}>
+      <td className="min-w-[11rem] break-all py-1.5 pr-3 font-mono text-[11px] text-neutral-600" title={g.project}>
         {g.project.split('/').pop()}
       </td>
       <td className="break-all py-1.5 pr-3 font-mono text-[11px]">
@@ -721,10 +779,18 @@ function StoredWorkRowView({ artifactId, row: g, localPath, withDecisions }: { a
                           visibleValues.map((v, i) => (
                             <span key={`${v.value}|${i}`} className="block pl-3 text-neutral-600">
                               <SourceLink localPath={localPath} filePath={filePath} line={v.line ?? 1} className="text-neutral-700" title={`${filePath}${v.line ? `:${v.line}` : ''}`}>
-                                {v.value ?? '(no value)'}
+                                {perCategory ? shortValue(v.value) : (v.value ?? '(no value)')}
                               </SourceLink>
                               {v.line ? <span className="text-neutral-400">:{v.line}</span> : null}
                               {(mixed || allPossible) && <CertaintyTag certainty={v.certainty} />}
+                              {v.categoryName && (
+                                <span className="ml-2 font-sans text-[11px] text-neutral-500" data-testid="work-path-category">
+                                  {v.categoryName}
+                                </span>
+                              )}
+                              {perCategory && (
+                                <CodeUses localPath={localPath} filePath={filePath} line={v.line} locations={v.codeLocations} />
+                              )}
                             </span>
                           ))
                         }
@@ -789,7 +855,107 @@ function StoredWorkRowView({ artifactId, row: g, localPath, withDecisions }: { a
         )}
         {g.reason && <span className="block text-[11px] text-neutral-400">{g.reason}</span>}
       </td>
-      {withDecisions && <ItemDecisionCell decision={g.decision} note={g.note} />}
+      {withDecisions && (perCategory ? (
+        <CategoryDecisionCell values={firstValues} engagementId={engagementId} refreshToken={decided} />
+      ) : (
+        <ItemDecisionCell decision={g.decision} note={g.note} />
+      ))}
     </tr>
+    </Fragment>
+  )
+}
+
+/** A detected value for the table: a long code line shortened (the full one is in the link's tooltip). */
+function shortValue(value: string | null): string {
+  if (value === null) return '(no value)'
+  const v = value.replace(/\s+/g, ' ').trim()
+  return v.length > 90 ? `${v.slice(0, 87)}…` : v
+}
+
+/** The Decision cell of the hardcoded path item: its decision per category (one item plus one category is one
+ * decision, recorded in Catalog → Hardcoded path), one line per category of this row's paths. */
+function CategoryDecisionCell({ values, engagementId, refreshToken }: {
+  values: FileValues['values']
+  engagementId: string | null
+  refreshToken: number
+}) {
+  const [decisions, setDecisions] = useState<CategoryDecision[] | null>(null)
+  useEffect(() => {
+    if (!engagementId) return
+    let live = true
+    getPathCategoryDecisions(engagementId).then(
+      (d) => live && setDecisions(d.categories),
+      () => live && setDecisions([]),
+    )
+    return () => {
+      live = false
+    }
+  }, [engagementId, refreshToken])
+  const order = (decisions ?? []).map((d) => d.category)
+  const ids = [...new Set(values.map((v) => v.category).filter((c): c is string => !!c))].sort(
+    (a, b) => (order.indexOf(a) < 0 ? 999 : order.indexOf(a)) - (order.indexOf(b) < 0 ? 999 : order.indexOf(b)),
+  )
+  return (
+    <td className="min-w-[9rem] py-1.5 text-[11px] text-neutral-500" data-testid="work-category-decisions" title="Decisions are recorded in Catalog → Hardcoded path">
+      {ids.map((id) => {
+        const d = decisions?.find((c) => c.category === id)
+        const name = d?.categoryName ?? values.find((v) => v.category === id)?.categoryName ?? id
+        return (
+          <span key={id} className="block">
+            <span className="text-neutral-700">{name}</span>:{' '}
+            {d?.resolutionName ? (
+              <span className="text-neutral-800">
+                {d.resolutionName}
+                {d.source === 'default' && <span className="text-neutral-400"> · default</span>}
+              </span>
+            ) : d?.decisionNeeded === false ? (
+              'no change needed'
+            ) : (
+              'not decided'
+            )}
+            <DecisionStatus status={d?.status} />
+          </span>
+        )
+      })}
+    </td>
+  )
+}
+
+
+/** Where the code uses a hardcoded path, under it: each code file with its lines, linked. A config value used in
+ * code is one entry with both places (the meeting: "a combined single hardcoded entry"); the path's own place is
+ * the line above, so it is not repeated. */
+function CodeUses({ localPath, filePath, line, locations }: {
+  localPath?: string | null
+  filePath: string
+  line: number | null
+  locations?: FileValues['values'][number]['codeLocations']
+}) {
+  const others = (locations ?? []).filter((l) => !(l.file === filePath && l.line === line))
+  if (others.length === 0) return null
+  const byFile: { file: string; lines: number[] }[] = []
+  for (const l of others) {
+    const entry = byFile.find((f) => f.file === l.file)
+    const n = l.line ?? 1
+    if (entry) entry.lines.push(n)
+    else byFile.push({ file: l.file, lines: [n] })
+  }
+  return (
+    <span className="block pl-3 font-sans text-[11px] text-neutral-500" data-testid="work-path-code">
+      used in{' '}
+      {byFile.map((f, i) => (
+        <span key={f.file} className="font-mono">
+          {i > 0 && <span className="font-sans">, </span>}
+          <SourceLink localPath={localPath} filePath={f.file} line={f.lines[0]} menu={false} className="text-violet-700" title={f.file}>
+            {f.file.split('/').pop()}
+          </SourceLink>
+          {f.lines.map((n) => (
+            <SourceLink key={n} localPath={localPath} filePath={f.file} line={n} menu={false} className="ml-1 text-neutral-500 hover:text-violet-700" title={`${f.file}:${n}`}>
+              :{n}
+            </SourceLink>
+          ))}
+        </span>
+      ))}
+    </span>
   )
 }

@@ -196,9 +196,9 @@ items:
 
   hardcoded-windows-path:
     guidance: |-
-      A Windows path (one that starts with a drive letter, or a UNC path to a network share) written
-      into source code or a configuration value. These paths do not exist in a Linux container, so file
-      access fails at run time.
+      A hardcoded path (a drive letter, a UNC path to a network share, or another fixed location)
+      written into source code or a configuration value. These paths do not exist in a Linux container,
+      so file access fails at run time.
     resolutions:
       externalize-path-setting: |-
         Replace each literal path with a configuration setting read through `IConfiguration` or
@@ -210,6 +210,32 @@ items:
         Replace each Windows path with the equivalent path under a volume mounted into the container
         (for example `/mnt/data/...`), and add that volume and its mount to the deployment manifest.
         File names are case-sensitive on Linux: a path must match the file's real case, letter for letter.
+      path-secret-store: |-
+        Read the certificate, key or secret from a location given by configuration, where the secret is
+        mounted into the container as files, or from the secret store the application already uses. Do
+        not write a host folder or a Windows path; do not copy secret material into the repository.
+      path-container-logging: |-
+        Write the logs to the console (standard output and standard error) through the logging provider
+        the application uses, and remove the file log path and any IIS stdout log setting. Do not write
+        log files inside the container.
+      path-package-with-application: |-
+        Add the file to the application's output or image, and read it from a path relative to the
+        content root or `AppContext.BaseDirectory`. Keep the location configurable where the
+        configuration already names it.
+      path-mount-network-storage: |-
+        Read the share's location from configuration, where the value is the path of a volume mounted
+        into the container; keep the file calls. Do not write a UNC path or a drive letter.
+      path-object-storage: |-
+        Read and write the files through the object storage client the application uses (or add one:
+        S3-compatible or Azure Blob), the bucket or container from configuration and its credentials
+        from the secret store. Do not write a UNC path, a drive letter or a mounted folder path.
+      path-file-transfer: |-
+        Exchange the files with the other system over FTP or SFTP: read the endpoint and folder from
+        configuration and the credentials from the secret store. Do not write a UNC path or a drive
+        letter, and do not put credentials in code or configuration files.
+      path-retain-runtime: |-
+        Make no change to this path: it is resolved at run time or used only by tests. Make sure the
+        folder it resolves to is writable in the container where the code writes to it.
 
   missing-health-endpoint:
     guidance: |-
@@ -400,6 +426,67 @@ items:
         Keep Windows authentication in the connection string. The pod is given a Kerberos identity at
         deployment: a keytab from a Secret, a `krb5.conf`, and a ticket-renewal sidecar in the manifest.
         Change no code; add the manifest pieces with names only, never credentials.
+
+  secret-in-repository:
+    guidance: |-
+      A secret is written where anyone reading the repository can see it: a password, API key, token,
+      client secret, signing key or the password in a connection string, in the code or a file shown
+      below. On OpenShift a secret comes from HashiCorp Vault at run time, never from the repository.
+    resolutions:
+      secret-in-repository-hashicorp-vault: |-
+        1. Remove the secret's value from the file shown: in code, read it from `IConfiguration` under a
+           key named after it; in a configuration or other file, keep the key and remove only its value.
+        2. The value comes from HashiCorp Vault at run time. If the application reads Enterprise.Vault
+           references (it calls `AddEnterpriseVaultSecrets()`), set the key's value in the configuration
+           file to `vault:<name>`, with `<name>` named after the key, in the same form as its other
+           `vault:` settings (add the key for a secret moved out of code). At start-up it is replaced
+           with the contents of the file `<name>` in the secrets directory, `ENTERPRISE_VAULT_SECRETS_DIR`.
+           Otherwise leave the key empty, so the value is supplied under the same name.
+        3. Deliver the secret from Vault at deployment. If this repository already delivers its vault
+           secrets (the files are named below), add this secret to that mechanism in the same form as the
+           others; never replace that mechanism or add a second one. If it delivers none and step 2 wrote
+           a `vault:` reference, have the Vault Agent injector write the file `<name>` into
+           `/vault/secrets` in the deployment manifest: the `vault.hashicorp.com/agent-inject`
+           annotations, with one `agent-inject-secret-<name>` per secret, using the Vault role and secret
+           path from the deployment parameters named below; and set
+           `ENTERPRISE_VAULT_SECRETS_DIR=/vault/secrets` in the container.
+        4. Never write a secret value anywhere.
+      secret-in-repository-openshift-secret: |-
+        1. Remove the secret's value from the file shown: in code, read it from `IConfiguration` under a
+           key named after it; in a configuration or other file, leave the key empty or remove it.
+        2. The value is supplied at deployment from an OpenShift Secret, as an environment variable named
+           after the key with `:` written as `__`. Never write a secret value anywhere.
+
+  certificate-in-repository:
+    guidance: |-
+      An X509 certificate is kept where anyone reading the repository can see it, or loaded from a fixed
+      path outside the vault: a private-key certificate file, the certificate's content or password in
+      code or configuration, or a fixed path to the certificate file. On OpenShift a certificate and its
+      key come from HashiCorp Vault at run time.
+    resolutions:
+      certificate-in-repository-hashicorp-vault: |-
+        1. Remove the certificate file, content or password from the repository, and the fixed path from
+           the code.
+        2. Load the certificate and its key at run time from HashiCorp Vault, through a configuration key
+           named after it. If the application reads Enterprise.Vault references (it calls
+           `AddEnterpriseVaultSecrets()`), set that key's value in the configuration file to
+           `vault:<name>`, with `<name>` named after the key, in the same form as its other `vault:`
+           settings. At start-up it is replaced with the contents of the file `<name>` in the secrets
+           directory, `ENTERPRISE_VAULT_SECRETS_DIR`.
+        3. Deliver the certificate from Vault at deployment. If this repository already delivers its vault
+           secrets (the files are named below), add the certificate to that mechanism in the same form as
+           the others; never replace that mechanism or add a second one. If it delivers none and step 2
+           wrote a `vault:` reference, have the Vault Agent injector write the file `<name>` into
+           `/vault/secrets` in the deployment manifest: the `vault.hashicorp.com/agent-inject`
+           annotations, with one `agent-inject-secret-<name>` per secret, using the Vault role and secret
+           path from the deployment parameters named below; and set
+           `ENTERPRISE_VAULT_SECRETS_DIR=/vault/secrets` in the container.
+        4. Never write certificate content or a password anywhere.
+      certificate-in-repository-openshift-secret: |-
+        1. Remove the certificate file, content or password from the repository.
+        2. Read the certificate's path from a configuration key instead of a fixed path. The certificate
+           is mounted at deployment from an OpenShift TLS Secret at that path.
+        3. Never write certificate content or a password anywhere.
 
   enterprise-vault-secret-reference:
     guidance: |-
@@ -635,6 +722,50 @@ items:
            change, since a .NET Framework project can no longer reference it. If one of them is not part
            of this conversion, do not retarget the library: record it as left unchanged in the task's
            notes, naming that project.
+        6. Build the library and every project that references it, and run their tests.
+
+  netstandard-class-library:
+    guidance: |-
+      A class library that targets .NET Standard. .NET Standard 2.0 and 2.1 run on the target framework
+      unchanged, so the change is only which framework the library builds for, and that depends on who references
+      it: a .NET Framework project can reference a .NET Standard 2.0 build, but not one built for the target
+      framework alone. Its consumers are the projects whose `ProjectReference` names it.
+    resolutions:
+      netstandard-keep: |-
+        Keep the library on .NET Standard: it runs on the target framework unchanged.
+        1. If `<TargetFramework>` is a .NET Standard 1.x version, set it to `netstandard2.0`, and remove the
+           `NETStandard.Library` and `System.*` package references that .NET Standard 2.0 provides itself. Leave a
+           library already on `netstandard2.0` or `netstandard2.1` as it is.
+        2. Keep `RootNamespace`, `AssemblyName` and the strong-name key (`SignAssembly`,
+           `AssemblyOriginatorKeyFile`) exactly as they are: the assembly's identity must not change.
+        3. Change no source file unless the move from 1.x needs it, and then keep the behaviour identical.
+        4. Build the library and every project that references it, and run their tests.
+      netstandard-multi-target: |-
+        Build the library for both .NET Standard and the target framework, so its .NET Framework consumers keep
+        the .NET Standard build and its consumers on the target framework get the target framework's build.
+        1. Replace `<TargetFramework>` with `<TargetFrameworks>`: the library's .NET Standard version (at least
+           `netstandard2.0`) and the target framework, separated by a semicolon.
+        2. Keep `RootNamespace`, `AssemblyName` and the strong-name key (`SignAssembly`,
+           `AssemblyOriginatorKeyFile`) exactly as they are: the assembly's identity must not change.
+        3. A package reference that only one of the two frameworks needs goes in an `ItemGroup` with a `Condition`
+           on `$(TargetFramework)`; a package the target framework provides itself is referenced for .NET Standard
+           only.
+        4. Change no source file unless a compile error for one of the frameworks needs it, and then keep the
+           behaviour identical (`#if` only where there is no common API).
+        5. Build the library and every project that references it, the .NET Framework ones included, and run their
+           tests.
+      netstandard-retarget-net10: |-
+        Retarget the library to the target framework alone, in the same change as every project that references
+        it.
+        1. Set `<TargetFramework>` to the target framework.
+        2. Keep `RootNamespace`, `AssemblyName` and the strong-name key (`SignAssembly`,
+           `AssemblyOriginatorKeyFile`) exactly as they are: the assembly's identity must not change.
+        3. Remove the package references the target framework provides itself (`NETStandard.Library`, and the
+           `System.*` packages whose APIs are part of it).
+        4. Fix only the compile errors this causes, keeping the behaviour identical.
+        5. Every project that references the library must be on the target framework after this change, since a
+           .NET Framework project can no longer reference it. If one of them is not part of this conversion, do not
+           retarget the library: record it as left unchanged in the task's notes, naming that project.
         6. Build the library and every project that references it, and run their tests.
 
   wcf-service:

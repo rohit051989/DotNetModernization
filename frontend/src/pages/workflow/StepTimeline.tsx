@@ -5,6 +5,7 @@ import { LimitedList } from '../../components/LimitedList'
 import { OwnerCodeBadge, StubChip, GateChip, CarriedForwardChip, SkipReasonChip } from '../../components/WorkflowBadges'
 import type { ArtifactSummary, StepExecution } from '../../types/workflow'
 import { ArtifactContentView } from './artifacts/ArtifactContentView'
+import { LlmStepPanel } from './LlmCategoryMapping'
 
 function formatDuration(seconds: number | null): string {
   if (seconds === null) return '—'
@@ -17,6 +18,7 @@ const MARKER_CLASS: Record<string, string> = {
   FAILED: 'bg-red-500',
   STARTED: 'bg-amber-400 animate-pulse',
   STARTING: 'bg-amber-400 animate-pulse',
+  WAITING: 'bg-amber-400',
   NOT_REACHED: 'border-2 border-neutral-200 bg-white',
 }
 
@@ -115,9 +117,11 @@ interface StepTimelineProps {
   /** The repository's path on this machine, for source links in readable views. */
   localPath: string | null
   onViewArtifact: (artifactId: string) => void
+  /** The execution's repository: the LLM step (path-category-llm) shows its runbook while it waits. */
+  repositoryId?: string | null
 }
 
-export function StepTimeline({ steps, artifactsById, localPath, onViewArtifact }: StepTimelineProps) {
+export function StepTimeline({ steps, artifactsById, localPath, onViewArtifact, repositoryId = null }: StepTimelineProps) {
   const displayNames = Object.fromEntries(steps.map((s) => [s.step_name, s.display_name]))
   const [manualExpanded, setManualExpanded] = useState<Record<string, boolean>>({})
 
@@ -161,7 +165,9 @@ export function StepTimeline({ steps, artifactsById, localPath, onViewArtifact }
                         ? 'border-teal-200 bg-teal-50 text-teal-700'
                         : step.batch_status === 'FAILED'
                           ? 'border-red-200 bg-red-50 text-red-700'
-                          : 'border-neutral-200 bg-neutral-50 text-neutral-600'
+                          : step.batch_status === 'WAITING'
+                            ? 'border-amber-200 bg-amber-50 text-amber-800'
+                            : 'border-neutral-200 bg-neutral-50 text-neutral-600'
                     }`}
                   >
                     {step.batch_status}
@@ -180,6 +186,12 @@ export function StepTimeline({ steps, artifactsById, localPath, onViewArtifact }
                   <span className="ml-auto text-xs text-neutral-300">{isExpanded(step) ? '▲' : '▼'}</span>
                 </button>
                 <StepProgressLine step={step} />
+                {step.step_name === 'path-category-llm' && step.batch_status === 'WAITING' && (
+                  <div className="mt-2 space-y-2 text-xs">
+                    {step.exit_message && <p className="text-amber-900">{step.exit_message}</p>}
+                    {repositoryId && <LlmStepPanel repositoryId={repositoryId} />}
+                  </div>
+                )}
 
                 {isExpanded(step) && (
                   <div className="mt-3 space-y-3 border-t border-neutral-100 pt-3 text-xs">
