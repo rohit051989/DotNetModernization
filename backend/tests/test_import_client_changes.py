@@ -5,6 +5,7 @@ Windows PowerShell. The suites the import runs on master are a stand-in here (sc
 repository), passing or failing as each test sets, and saying what it was asked to run. Our delivery scripts are ours
 alone (scripts/our-side-only.txt): no delivery leaves them in the client's folder, and the import never takes their
 absence there for a deletion."""
+import hashlib
 import json
 import os
 import shutil
@@ -250,6 +251,55 @@ class ImportClientChanges(unittest.TestCase):
         self.assert_refused(done, "appsettings.json:3: a value for Password (Hu...)",
                             "db.config:1: a connection string with a password (pa...)")
         self.assertNotIn("Hunter2-Secret", done.stdout)                      # findings never repeat the secret
+
+    def test_what_is_never_a_secret_comes_in_unrefused(self):
+        """A credential scanner's own code and tests: paths, vault references, constants naming themselves, another
+        sensitive word, a URL on an example host and a stand-in private key are not secrets."""
+        self.client_commit("Client: credential scanner", {"Scanner.cs": "\n".join([
+            'private string password = "C:\\\\secret.txt";',
+            'var cs = "Server=x;Password=C:\\\\y";',
+            '<add key="ApiPassword" value="\\\\\\\\fs01\\\\share" />',
+            'public const string HardcodedSecret = "HARDCODED_SECRET";',
+            'Add(kind, basic ? "password" : "token");',
+            'private const string ClientSecret = "vault:orders-client-secret";',
+            'var url = "ftp://user:pa55@host.example/in/a.csv";',
+            'repo.Write("k.pem", "-----BEGIN PRIVATE KEY-----\\nMIIE\\n-----END PRIVATE KEY-----\\n");',
+        ]) + "\n"})
+        done = self.import_()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("nothing refused", done.stdout)
+        self.assertIn("HARDCODED_SECRET", self.ours_file("master", "Scanner.cs"))
+
+    def test_a_test_s_secret_is_accepted_only_by_its_line_and_mark_and_the_message_records_who(self):
+        self.refuse_setup()
+        line = 'private const string SecretPassword = "Sup3r-S3cret-Pa55";'
+        self.client_commit("Client: scanner tests", {"ScannerTests.cs": f"// the scanner must find it\n{line}\n"})
+        mark = f"ScannerTests.cs:2#{hashlib.sha256(line.encode('utf-8')).hexdigest()[:8]}"
+        done = self.import_()
+        self.assert_refused(done, "ScannerTests.cs:2: a value for SecretPassword (Su...)", f"-Accept '{mark}'")
+        self.assertNotIn("Sup3r-S3cret-Pa55", done.stdout)
+        # A mark for another line's text, or a line the scan did not refuse, accepts nothing and stops the import.
+        self.assert_refused(self.import_("-Accept", "ScannerTests.cs:2#00000000"),
+                            "-Accept 'ScannerTests.cs:2#00000000': names no secret the scan found")
+        self.assert_refused(self.import_("-Accept", f"{mark},ScannerTests.cs:1#00000000"),
+                            "-Accept 'ScannerTests.cs:1#00000000': names no secret the scan found")
+        # Exactly what the refusal listed: imported, and both commits say what was accepted and by whom.
+        done = self.import_("-Accept", mark)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("1 accepted (-Accept)", done.stdout)
+        self.assertEqual(self.ours_file("master", "ScannerTests.cs"), f"// the scanner must find it\n{line}\n")
+        message = git(self.ours, "log", "-1", "--format=%B", "master")
+        self.assertIn("Accepted after review as a test's values, not secrets (-Accept), by t <t@t>", message)
+        self.assertIn("- ScannerTests.cs:2: a value for SecretPassword (Su...)", message)
+        self.assertNotIn("Sup3r-S3cret-Pa55", message)
+        self.assertIn("Client-Commit: ", message.splitlines()[-1])
+
+    def test_a_deny_listed_term_is_never_accepted(self):
+        self.refuse_setup()
+        self.client_commit("Client: endpoint", {"app.txt": "one\ntwo\nthree\nendpoint for ZebraCorp\n"})
+        done = self.import_("-Accept", "app.txt:4#00000000")
+        self.assert_refused(done, "app.txt:4: deny-listed term 'zebracorp'", "names no secret the scan found")
+        self.assertNotIn("can be accepted", done.stdout)                    # only secrets are offered for -Accept
 
     def test_a_committed_env_file_is_refused_and_never_imported(self):
         self.refuse_setup()

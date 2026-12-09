@@ -1199,6 +1199,22 @@ commit messages. It refuses, listing each finding with its file and line (a secr
 Have the client remove what was found on their branch, rewriting the commit message if that is where it was, then
 import again.
 
+What is never a secret is not refused: a placeholder, a Windows or UNC path, a reference to a vault or an environment
+variable (`vault:...`), a constant holding its own name or another sensitive word (`HardcodedSecret =
+"HARDCODED_SECRET"`, `"password" : "token"`), a URL on an example host (`host.example`, `localhost`), and a test's
+stand-in private key, too short for any real one. **A secret a test needs** (a value the credential scanner must find)
+looks like any other, so only a person can accept it. The refusal lists each secret finding with a mark, a fingerprint
+of its line, as an `-Accept` argument. Look at each line in the client's clone; if it is a test's value, import again
+adding `-Accept` with only the lines you accept:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\import-client-changes.ps1 -Platform C:\MP\client -Repository D:\work\modernization-platform -DenyList C:\MPD\deny-list.txt -Accept 'steps/x/tests/ScannerTests.cs:17#2656a130'
+```
+
+A line that changed since no longer matches its mark, and an `-Accept` entry the scan did not refuse stops the import.
+The commit message records each accepted line and who accepted it. Deny-list terms, `.env` files and large binaries
+are never accepted.
+
 **master stays deployable.** When the target is master, the import runs the suites the merge can affect on the
 merged result, chosen from the paths it changed (`scripts\run-suites.ps1 -Since`, which prints which suites will run
 and why, before starting), and with `-Push` pushes master only when they all pass. The choice, by path:

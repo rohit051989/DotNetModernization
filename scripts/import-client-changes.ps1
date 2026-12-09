@@ -27,7 +27,12 @@
       6. Everything coming in is scanned: the added and changed lines, the file names, the branch name and the commit
          messages. Secrets (sensitive keys with values, tokens, connection strings with passwords, private keys),
          .env files, binaries over 1 MB and every deny-list term are refused, each listed with its file and line.
-         Nothing is imported unless the scan finds nothing.
+         Nothing is imported unless the scan finds nothing. What is never a secret is not refused: a placeholder, a
+         Windows or UNC path, a reference to a vault or an environment variable, a constant holding its own name or
+         another sensitive word ("token"), a URL on an example host (host.example, localhost), and a test's stand-in
+         private key, too short for any real one. A secret a test needs (a value the credential scanner must find)
+         looks like any other: the operator looks at each and accepts it with -Accept, which the refusal spells out.
+         Deny-list terms, .env files and large binaries can never be accepted.
       7. That commit is merged into the target. Where both sides changed the same lines the client's version wins:
          the client is the source in this direction. Every file where that happened is reported.
       8. The target branch in our working repository moves to the merge (fast-forward). For master, the suites the
@@ -72,6 +77,11 @@
 .PARAMETER Reason
     Why the suites were skipped: required to push with -SkipSuites.
 
+.PARAMETER Accept
+    Secret findings the operator has looked at and accepts as a test's values, not secrets: each as the refusal lists
+    it, <file>:<line>#<mark>, the mark a fingerprint of that line's text, so a line that changed since is not accepted.
+    An entry the scan did not refuse, exactly, stops the import. The commit message records each accepted line, by whom.
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\scripts\import-client-changes.ps1 -Platform C:\MPD\client-a\modernization-platform -Repository D:\work\modernization-platform -DenyList C:\MPD\deny-list.txt -Push
 #>
@@ -83,7 +93,8 @@ param(
     [switch]$Push,
     [switch]$AllSuites,
     [switch]$SkipSuites,
-    [string]$Reason = ''
+    [string]$Reason = '',
+    [string[]]$Accept = @()
 )
 
 $ErrorActionPreference = 'Continue'   # git writes progress to stderr; every exit code is checked instead
@@ -164,32 +175,82 @@ function Format-Value([string]$value) {
     return $value.Substring(0, 2) + '...'
 }
 
+# A value that is never a secret, whatever it is given to: a placeholder; a Windows or UNC path; a reference to a vault
+# or an environment variable; the key's own name (a constant naming it, HardcodedSecret = "HARDCODED_SECRET"); or
+# another sensitive word ("password" : "token").
+function Test-NotSecret([string]$value, [string]$key = '') {
+    if ($value -match "(?i)$Placeholder") { return $true }
+    if ($value -match '^([A-Za-z]:[\\/]|\\\\)') { return $true }
+    if ($value -match '(?i)^(vault|keyvault|kv|env|ssm|secretsmanager):|^@Microsoft\.KeyVault\(') { return $true }
+    if ($value -match "(?i)^$SensitiveKey$") { return $true }
+    $bareValue = ($value -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
+    return [bool]$key -and $bareValue -eq ($key -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
+}
+
+# A host no real service is on (RFC 2606 and 6761): a URL's password there is a test's or a document's.
+function Test-ExampleHost([string]$hostName) {
+    return $hostName -match '(?i)(^|\.)(example(\.(com|org|net))?|localhost|test|invalid|localdomain)$'
+}
+
+# A private key whose BEGIN and END are on one line around a body too short for any real key: a test's stand-in.
+function Test-StubKey([string]$line) {
+    if ($line -notmatch '-----BEGIN [A-Z ]*PRIVATE KEY-----(.*?)-----END [A-Z ]*PRIVATE KEY-----') { return $false }
+    $body = $Matches[1] -replace '\\[nr]', '' -replace '[^A-Za-z0-9+/=]', ''
+    return $body.Length -lt 100
+}
+
 # The secrets on one line of text: each a description. $config: the line is in a configuration file, where a value
-# need not be quoted.
+# need not be quoted. Each value is taken from $Matches before Test-NotSecret, whose own matching replaces it.
 function Find-Secrets([string]$line, [bool]$config) {
     $found = @()
     foreach ($token in $Tokens) {
-        if ($line -match $token[0]) { $found += $token[1] }
+        if ($line -match $token[0]) {
+            if ($token[1] -eq 'a private key' -and (Test-StubKey $line)) { continue }
+            $found += $token[1]
+        }
     }
     if ($line -match '(?i)(server|data source|host|user id|uid|database|initial catalog|addr|address)\s*=' -and
-        $line -match '(?i)\b(?:password|pwd)\s*=\s*([^;"''\s]+)' -and $Matches[1] -notmatch "(?i)$Placeholder") {
-        $found += "a connection string with a password ($(Format-Value $Matches[1]))"
+        $line -match '(?i)\b(?:password|pwd)\s*=\s*([^;"''\s]+)') {
+        $value = $Matches[1]
+        if (-not (Test-NotSecret $value)) { $found += "a connection string with a password ($(Format-Value $value))" }
     }
-    if ($line -match '\b[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'']+:([^@\s/"'']+)@' -and $Matches[1] -notmatch "(?i)$Placeholder") {
-        $found += "a URL with a password ($(Format-Value $Matches[1]))"
+    if ($line -match '\b[a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'']+:([^@\s/"'']+)@([^/\s:"''?#]*)') {
+        $value, $hostName = $Matches[1], $Matches[2]
+        if (-not (Test-NotSecret $value) -and -not (Test-ExampleHost $hostName)) {
+            $found += "a URL with a password ($(Format-Value $value))"
+        }
     }
-    if ($line -match "(?i)key\s*=\s*[""'][^""']*$SensitiveKey[^""']*[""']\s+value\s*=\s*[""']([^""']{4,})[""']" -and
-        $Matches[1] -notmatch "(?i)$Placeholder") {
-        $found += "a value for a sensitive setting ($(Format-Value $Matches[1]))"
-    } elseif ($line -match "(?i)[""']?\b([A-Za-z0-9_.-]*$SensitiveKey)\b[""']?\s*[:=]\s*[""']([^""']{4,})[""']" -and
-              $Matches[2] -notmatch "(?i)$Placeholder") {
-        $found += "a value for $($Matches[1]) ($(Format-Value $Matches[2]))"
-    } elseif ($config -and $line -match "(?i)^\s*[""']?([A-Za-z0-9_.-]*$SensitiveKey)[""']?\s*[:=]\s*([^\s""',;#]{4,})" -and
-              $Matches[2] -notmatch "(?i)$Placeholder") {
-        $found += "a value for $($Matches[1]) ($(Format-Value $Matches[2]))"
+    if ($line -match "(?i)key\s*=\s*[""'][^""']*$SensitiveKey[^""']*[""']\s+value\s*=\s*[""']([^""']{4,})[""']") {
+        $value = $Matches[1]
+        if (-not (Test-NotSecret $value)) { $found += "a value for a sensitive setting ($(Format-Value $value))" }
+    } elseif ($line -match "(?i)[""']?\b([A-Za-z0-9_.-]*$SensitiveKey)\b[""']?\s*[:=]\s*[""']([^""']{4,})[""']") {
+        $key, $value = $Matches[1], $Matches[2]
+        if (-not (Test-NotSecret $value $key)) { $found += "a value for $key ($(Format-Value $value))" }
+    } elseif ($config -and $line -match "(?i)^\s*[""']?([A-Za-z0-9_.-]*$SensitiveKey)[""']?\s*[:=]\s*([^\s""',;#]{4,})") {
+        $key, $value = $Matches[1], $Matches[2]
+        if (-not (Test-NotSecret $value $key)) { $found += "a value for $key ($(Format-Value $value))" }
     }
     return $found
 }
+
+# A line's fingerprint for -Accept: the first 8 hex digits of the SHA-256 of its text, trimmed. It names the line's
+# content without repeating it, so an accepted line that changed since is refused again.
+function Get-LineMark([string]$text) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $bytes = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text.Trim())) } finally { $sha.Dispose() }
+    return -join ($bytes[0..3] | ForEach-Object { $_.ToString('x2') })
+}
+
+# -Accept: the secret findings the operator looked at and accepts as a test's values. Given to powershell -File, a
+# list arrives as one string: commas separate its entries too.
+$script:acceptWanted = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+foreach ($entry in @($Accept | ForEach-Object { "$_" -split ',' })) {
+    $entry = $entry.Trim().Trim('''', '"').Replace('\', '/')
+    if ($entry) { [void]$script:acceptWanted.Add($entry) }
+}
+$script:acceptUsed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
+$script:acceptable = New-Object System.Collections.Generic.List[string]
+$accepted = New-Object System.Collections.Generic.List[string]
 
 function Find-Terms([string]$text) {
     return @($script:terms | Where-Object { $text.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0 })
@@ -197,6 +258,19 @@ function Find-Terms([string]$text) {
 
 $findings = New-Object System.Collections.Generic.List[string]
 function Add-Finding([string]$where, [string]$what) { $findings.Add("  ${where}: $what") }
+
+# A secret on a line of a file: refused, unless -Accept names that line with its mark. A refused one is listed with
+# its mark, for -Accept, once the operator has looked at it.
+function Add-Secret([string]$file, [int]$lineNumber, [string]$text, [string]$what) {
+    $mark = "${file}:$lineNumber#$(Get-LineMark $text)"
+    if ($script:acceptWanted.Contains($mark)) {
+        [void]$script:acceptUsed.Add($mark)
+        $accepted.Add("${file}:${lineNumber}: $what")
+    } else {
+        Add-Finding "${file}:$lineNumber" $what
+        if (-not $script:acceptable.Contains($mark)) { $script:acceptable.Add($mark) }
+    }
+}
 
 # ---- 1. Our repository, the deny-list, the client's clone
 $Repository = (Resolve-Path -LiteralPath $Repository).Path.TrimEnd('\')
@@ -451,20 +525,39 @@ foreach ($line in @(Invoke-Git $worktree @('-c', 'core.quotepath=false', 'diff',
     $text = $line.Substring(1)
     $config = $ConfigExtensions -contains [IO.Path]::GetExtension($file).ToLowerInvariant()
     foreach ($term in Find-Terms $text) { Add-Finding "${file}:$lineNumber" "deny-listed term '$term'" }
-    foreach ($secret in Find-Secrets $text $config) { Add-Finding "${file}:$lineNumber" $secret }
+    foreach ($secret in Find-Secrets $text $config) { Add-Secret $file $lineNumber $text $secret }
     $lineNumber++
 }
-if ($findings.Count -gt 0) {
-    Stop-Import ("the scan found what must not enter our repository ($($findings.Count)):`n" + ($findings -join "`n") +
-        "`nHave the client remove it on their branch (and rewrite the commit message if it is in one), then import again.")
+# Every -Accept entry must name a line the scan refused, exactly as it is now: nothing is accepted on a guess.
+foreach ($mark in $script:acceptWanted) {
+    if (-not $script:acceptUsed.Contains($mark)) {
+        Add-Finding "-Accept '$mark'" 'names no secret the scan found (the line changed, moved, or holds none): accept only what the refusal lists'
+    }
 }
-Write-Host "Scanned: $($added.Count) added, $($changed.Count) changed, $($deleted.Count) deleted; nothing refused"
+if ($findings.Count -gt 0) {
+    $hint = ''
+    if ($script:acceptable.Count -gt 0) {
+        $hint = ("`nA secret finding that is a test's value, not a secret (one the credential scanner must find, say) can be " +
+            "accepted: look at each line in the client's clone first, then import again adding`n  -Accept " +
+            (($script:acceptable | ForEach-Object { "'$_'" }) -join ',') +
+            "`nwith only the lines you accept. The commit message records them, and who accepted them.")
+    }
+    Stop-Import ("the scan found what must not enter our repository ($($findings.Count)):`n" + ($findings -join "`n") +
+        "`nHave the client remove it on their branch (and rewrite the commit message if it is in one), then import again." + $hint)
+}
+Write-Host "Scanned: $($added.Count) added, $($changed.Count) changed, $($deleted.Count) deleted; nothing refused$(if ($accepted.Count -gt 0) { ", $($accepted.Count) accepted (-Accept)" })"
+if ($accepted.Count -gt 0) { Write-Host "Accepted as a test's values, not secrets ($($accepted.Count)):`n  $($accepted -join "`n  ")" -ForegroundColor Yellow }
 
 # ---- 7. The commit, then the merge into the target
 $subject = $messages[0].Subject
 $others = @($messages | Select-Object -Skip 1 | ForEach-Object { "- $($_.Subject)" })
 $body = @("Imported from the client's branch '$branch' (client commit $($clientHead.Substring(0, 12))), on our commit $($base.Substring(0, 12)), which the client had received.")
 if ($others.Count -gt 0) { $body += @('', "The client's other commits since the $(if ($previous) { 'previous import' } else { 'platform arrived' }):") + $others }
+$who = "$(& git -C $Repository config user.name) <$(& git -C $Repository config user.email)>, as $env:USERDOMAIN\$env:USERNAME on $env:COMPUTERNAME"
+if ($accepted.Count -gt 0) {
+    # Recorded in both commits: what the scan refused and a person accepted as a test's values, and who.
+    $body += @('', "Accepted after review as a test's values, not secrets (-Accept), by ${who}:") + @($accepted | ForEach-Object { "- $_" })
+}
 function Write-Message([string[]]$extra) {
     $text = (@($subject, '') + $body + $extra + @('', "${Trailer}: $clientHead")) -join "`n"
     $path = Join-Path $scratch 'message.txt'
@@ -503,7 +596,6 @@ if ($LASTEXITCODE -eq 0) {
 $won = $(if ($clientWon.Count -gt 0) { @('', "Where both sides changed the same lines, the client's version was kept:") + @($clientWon | ForEach-Object { "- $_" }) } else { @() })
 if ($SkipSuites -and $target -eq 'master') {
     # Recorded in the merge itself: master carries, for good, that it went in without its suites, by whom and why.
-    $who = "$(& git -C $Repository config user.name) <$(& git -C $Repository config user.email)>, as $env:USERDOMAIN\$env:USERNAME on $env:COMPUTERNAME"
     $won += @('', "The suites were not run on this merge (-SkipSuites), by $who.",
               "Reason: $(if ($Reason.Trim()) { $Reason.Trim() } else { 'none given (not pushed by the import)' })")
 }
