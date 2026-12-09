@@ -37,7 +37,8 @@
          the client is the source in this direction. Every file where that happened is reported.
       8. The target branch in our working repository moves to the merge (fast-forward). For master, the suites the
          merge can affect run on the result (scripts\run-suites.ps1 -Since, which prints which and why, chosen from
-         the paths the merge changed; -AllSuites runs every suite); with -Push, master is pushed only when they all
+         the paths the merge changed; -AllSuites runs every suite), after building the C# step programs the merge
+         left out of date (bootstrap stage 6, only those); with -Push, master is pushed only when they all
          pass, and otherwise stays unpushed, saying why. -SkipSuites runs none: the merge stays local, and pushing
          it needs -Push with -SkipSuites and a -Reason, which the merge's commit message records with who skipped
          them. Any other branch is pushed once the scan passes.
@@ -627,6 +628,18 @@ if ($target -eq 'master' -and $SkipSuites) {
     # Only the suites the merge can affect, from the paths it changed (scripts\run-suites.ps1 prints which, and why),
     # or every suite with -AllSuites; the full tier either way (the slow tests too), as the merge may be pushed.
     Write-Host ''
+    # The merge may change the C# step programs' sources (a client's new extractor, say). run-suites.ps1 runs nothing
+    # on stale programs, so they are built first, as bootstrap stage 6 builds them: only those out of date.
+    $programs = Join-Path $Repository 'scripts\step-programs.ps1'
+    if (Test-Path -LiteralPath $programs) {
+        . $programs
+        $stale = @(Get-StaleStepPrograms -Root $Repository -Want (Get-StepProgramsWantHere -Root $Repository))
+        if ($stale.Count -gt 0) {
+            Write-Host "Building the C# step programs the merge left out of date ($($stale.Count): $(($stale | ForEach-Object { $_.Program }) -join ', ')), as bootstrap stage 6 does..."
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Repository 'scripts\bootstrap.ps1') -Stage 6
+            if ($LASTEXITCODE -ne 0) { Write-Host 'Building the step programs FAILED; the suites run anyway and say what that leaves untested.' -ForegroundColor Red }
+        }
+    }
     # @(...), not $(...): a one-element array would unwrap to a string, which splatting passes letter by letter.
     $selection = @(if ($AllSuites) { '-Full' } else { '-Since', $start, '-Tier', 'full' })
     Write-Host "Running $(if ($AllSuites) { 'every suite' } else { "the suites the merge can affect (changed since $($start.Substring(0, 12)))" }) on the merged master (scripts\run-suites.ps1)..."

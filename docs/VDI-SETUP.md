@@ -1215,7 +1215,8 @@ A line that changed since no longer matches its mark, and an `-Accept` entry the
 The commit message records each accepted line and who accepted it. Deny-list terms, `.env` files and large binaries
 are never accepted.
 
-**master stays deployable.** When the target is master, the import runs the suites the merge can affect on the
+**master stays deployable.** When the target is master, the import first builds the C# step programs the merge left
+out of date (as `.\scripts\bootstrap.ps1 -Stage 6` does, only those), then runs the suites the merge can affect on the
 merged result, chosen from the paths it changed (`scripts\run-suites.ps1 -Since`, which prints which suites will run
 and why, before starting), and with `-Push` pushes master only when they all pass. The choice, by path:
 

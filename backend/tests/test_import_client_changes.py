@@ -320,6 +320,28 @@ class ImportClientChanges(unittest.TestCase):
         self.assertEqual(git(self.ours, "rev-parse", "master"), self.ours_master)          # not pushed
         self.assertIn("four", (self.work / "app.txt").read_text())                         # merged locally only
 
+    def test_step_programs_the_merge_left_out_of_date_are_built_before_the_suites(self):
+        """A client's change to a C# step program leaves it stale, and run-suites.ps1 runs nothing on stale programs:
+        the import builds them first (bootstrap stage 6). Stand-ins: step-programs.ps1 reports one stale until stage 6
+        has run, and bootstrap.ps1 says what it was asked."""
+        (self.work / "scripts" / "step-programs.ps1").write_text(
+            "function Get-StepProgramsWantHere([string]$Root) { return 'want' }\n"
+            "function Get-StaleStepPrograms([string]$Root, [string]$Want) {\n"
+            "    if (-not (Test-Path (Join-Path $Root 'built.txt'))) { [pscustomobject]@{ Program = 'Fingerprinting.Cli'; Why = 'out of date' } }\n"
+            "}\n")
+        (self.work / "scripts" / "bootstrap.ps1").write_text(
+            "param([int]$Stage = 0)\n"
+            "Set-Content -Path (Join-Path (Split-Path $PSScriptRoot) 'built.txt') -Value 'x'\n"
+            "Write-Host \"stand-in bootstrap: stage $Stage\"\n")
+        (self.work / ".gitignore").write_text("backend/.env\nbuilt.txt\n")
+        git(self.work, "add", "-A"); git(self.work, "commit", "-q", "-m", "ours: the step program helpers")
+        git(self.work, "push", "-q", "origin", "master")
+        self.client_commit("Client: a change", {"app.txt": "one\ntwo\nthree\nfour\n"})
+        done = self.import_()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Building the C# step programs the merge left out of date (1: Fingerprinting.Cli)", done.stdout)
+        self.assertLess(done.stdout.index("stand-in bootstrap: stage 6"), done.stdout.index("stand-in suites: passed"))
+
     def test_all_suites_runs_every_suite(self):
         self.client_commit("Client: a change", {"app.txt": "one\ntwo\nthree\nfour\n"})
         done = self.import_("-AllSuites")
