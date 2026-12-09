@@ -39,6 +39,7 @@ export interface ListRepositoriesFilters {
   ingestStatus?: string
   criticality?: string
   retirementStatus?: string
+  techStack?: string
   q?: string
   includeDeleted?: boolean
 }
@@ -48,6 +49,7 @@ export function listRepositories(engagementId: string, filters: ListRepositories
   if (filters.ingestStatus) params.set('ingest_status', filters.ingestStatus)
   if (filters.criticality) params.set('criticality', filters.criticality)
   if (filters.retirementStatus) params.set('retirement_status', filters.retirementStatus)
+  if (filters.techStack) params.set('tech_stack', filters.techStack)
   if (filters.q) params.set('q', filters.q)
   if (filters.includeDeleted) params.set('include_deleted', 'true')
   const query = params.toString()

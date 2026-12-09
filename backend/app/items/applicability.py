@@ -11,6 +11,7 @@ The master catalog is never touched (CLAUDE.md rule 9): this is engagement data.
 """
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from app.techstacks.filters import dotnet_sql
 
 RESOLVE = "resolve"
 NOT_APPLICABLE = "not_applicable"
@@ -22,9 +23,10 @@ def not_applicable(db: Session, engagement_id: str | None) -> dict[str, dict]:
     """{item_id: {approver, date, rationale}} for each approved, live not-applicable decision of the engagement."""
     if not engagement_id:
         return {}
-    rows = db.execute(text("""
+    rows = db.execute(text(f"""
         SELECT item_id, approver_name, decision_date, rationale FROM engagement_decisions
         WHERE engagement_id = :e AND status = 'approved' AND outcome = :na
+          AND {dotnet_sql()}
         ORDER BY item_id"""), {"e": engagement_id, "na": NOT_APPLICABLE})
     return {item_id: {"approver": approver, "date": date.isoformat() if date else None, "rationale": rationale}
             for item_id, approver, date, rationale in rows}

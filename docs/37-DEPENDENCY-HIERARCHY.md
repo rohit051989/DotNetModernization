@@ -227,6 +227,29 @@ link is left in place.
 
 ---
 
+## Part G2 — React / npm repositories
+
+A repository of the npm tech stack has the same tab, read through the same API from the same tables. Its graph is written
+by the stack's own hook (`techstacks/npm/hierarchy.py`, run by the step's dispatcher after the .NET program, `--hook
+hierarchy`), built from package.json and the lock file alone (`techstacks/npm/hierarchy_graph.py`), with no registry lookup:
+
+- a **project** node for each npm project (a root; an application when it is a React project or has a start, build or dev
+  script), a **package** node for each package reachable from what a project declares, at the version the lock file holds;
+- `package_reference` edges for what package.json declares (the range as written and its line), `project_reference` edges
+  for a workspace package, `package_dependency` edges from the lock file (`resolution: lockfile`);
+- findings come from dependency-assessment's rows on the declared packages (outdated, deprecated); **no npm package is
+  ever flagged vulnerable**, as no advisory data is read for npm.
+
+Limits, stated: the lock file lists a package by name, so one installed at several versions is one node at the version listed
+first; a package the lock file does not hold is a node that was not checked, with the reason; the graph stops at 5000
+packages and says so. A repository has one tech stack, so the hook replaces the rows the .NET program has just cleared. There
+are no assembly nodes. A work-item count on a package node also matches the stack's items bound in
+`item_tech_stack_bindings` whose occurrence value names the package.
+
+Engines (rule 20): nothing the conversion is told changes.
+
+---
+
 ## Part H — Proof at scale
 
 `backend/tests/fixtures/synthetic_repository.py` writes a 170-project repository into an empty folder outside this

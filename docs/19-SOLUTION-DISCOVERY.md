@@ -478,6 +478,38 @@ unchanged input yields an identical checksum.
 }
 ```
 
+### Other tech stacks (artifact 2.2.0)
+
+Project discovery sits behind one interface per tech stack (`discovery/stacks.py`, `ProjectDiscovery`). .NET is the
+built-in implementation and is unchanged. Another stack is a pack, `techstacks/<id>/discovery.py`, read **only** when
+`ENABLED_TECH_STACKS` names it (`dotnet` alone by default, and only `TechStackId` names are accepted; the backend puts the setting in every step's environment,
+`app.config.apply_tech_stacks`). A pack that is missing or fails to load is skipped and reported as an `info`
+diagnostic `TECH_STACK_PACK_PROBLEM`; .NET discovery always runs.
+
+**One tech stack per repository (for now).** A repository with .NET projects is a .NET repository: the projects of
+another stack it holds (tooling, a bundled front end) are not stored, and the step says so once as an `info` diagnostic
+`MIXED_TECH_STACKS`, naming the first of them. A repository with no .NET project is of the one other stack it has. So
+`repositories.tech_stacks` holds one value, and every step after discovery, which reads the projects table, sees one
+stack. A repository scanned before this rule is corrected by its next scan, which removes the other stack's rows.
+
+The step also sets the job context's `tech_stack` (`job_context_updates`): `dotnet`, or the one other stack. The job
+`phase0-repository-discovery` (v22) uses it as `when: context tech_stack eq dotnet` on the steps that exist for .NET only
+(`entry-point-inventory`, `impact-analysis`), which a React repository therefore skips; the steps with a tech-stack hook
+behind them (`dependency-hierarchy` since v20, `outbound-invocation-inventory` since v21, `test-coverage-assessment`
+since v22) run for every repository.
+
+- **2.2.0 adds one optional top-level array, `stack_projects`**: the projects the enabled packs found, each with a
+  `tech_stack_id`. It is present only when a pack found some, so with the switch off a repository's artifact differs
+  from 2.1.0 in its version alone. `projects`, `solutions`, `project_references` and every other key stay .NET-only,
+  so a reader that knows only .NET is unaffected.
+- The projects of other stacks are **not written to the database yet** (the `projects` table's constraints and the
+  readers of that table are still .NET-only); they exist in the artifact only.
+- A repository with no .NET files but projects of an enabled stack still completes as "no .NET solution or project
+  files", with the count of the other projects added to the message.
+- The `golden/solution-project-inventory.golden.json` test holds the .NET output fixed (CLAUDE.md rule 21 requires
+  the real output to be tested; this artifact has no JSON schema file, so the test is the check).
+- Engines (CLAUDE.md rule 20): this changes no conversion input, so neither engine's inputs change.
+
 ---
 
 ## Part H — Exit statuses

@@ -1,0 +1,30 @@
+job_name: baseline-verification
+version: 1
+description: "Builds a repository's React / npm projects and runs their tests before any change, on the machine it is registered on (17-LIFECYCLE-STEPS.md baseline-verification). A person starts it from the repository's page."
+
+parameters:
+  - name: engagement_id
+    type: string
+    required: true
+    description: "The engagement this run belongs to."
+  - name: repository_id
+    type: string
+    required: true
+    description: "UUID of the registered repository whose baseline is verified."
+  - name: tech_stack
+    type: string
+    required: false
+    description: "The tech stack to verify; npm (the default) is the one built."
+  - name: install_scripts
+    type: string
+    required: false
+    description: "true lets npm ci run the repository's install scripts; otherwise they are skipped."
+  - name: run_token
+    type: string
+    required: true
+    description: "UUID per run, so each is a distinct job instance."
+
+stub_policy: continue
+
+flow:
+  - step: baseline-verification

@@ -426,6 +426,22 @@ class AttributeTests(unittest.TestCase):
         self.assertEqual((state, rows[0]["value"]),
                          ("found", "hosting: IIS .svc in src/Hosting.Iis (no project file); ServiceHost in src/Host/Host.csproj"))
 
+    def test_signals_of_an_analyzer_that_could_not_run_say_so_and_how_to_fix_it(self):
+        from types import SimpleNamespace
+
+        from app.items.detection import referenced_signal_names, validate_detection
+        from app.steps.item_detection import _detect
+        from app.techstacks.applicability import NEVER_SEEN
+
+        detection, _ = validate_detection("application", {"match": {"all": [{"id": "c", "signal": {"name": "EXPOSES_WCF_SERVICE"}}]}}, {})
+        item = SimpleNamespace(id="t", scope="application", detection=detection)
+        state, reason, _rows = _detect(item, referenced_signal_names(detection), True, "1.0.0",
+                                       {"EXPOSES_WCF_SERVICE": NEVER_SEEN}, {}, {})
+        self.assertEqual(state, "not_checked")
+        self.assertIn("analyzer could not run", reason)
+        self.assertIn("npm ci in techstacks/npm/analyzer", reason)
+        self.assertNotIn("predates", reason)
+
     def test_an_attribute_is_refused_on_an_occurrence_item(self):
         from fastapi import HTTPException
 

@@ -30,6 +30,7 @@ REPOSITORY_TYPES = (
     "item-occurrences",
     "test-coverage",
     "impact-analysis",
+    "baseline-verification",
 )
 ESTATE_TYPES = ("endpoint-register", "package-estate", "dependency-graph", "context-map", "integration-map",
                 "soap-backend-compatibility")

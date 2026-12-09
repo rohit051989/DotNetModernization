@@ -1,0 +1,8 @@
+# The npm tech stack (React and other JavaScript or TypeScript projects).
+# A pack: loaded only when ENABLED_TECH_STACKS names it (docs/REACT-SUPPORT-IMPACT.html, "Packaging, isolation and the
+# kill switch"). With nothing enabled, this folder is never read.
+id: npm
+# The name the UI shows for the stack (app.techstacks.registry: the one source of it).
+display_name: React / npm
+# The runtime an engagement sets a target version for (engagements.target_runtimes).
+runtime: node

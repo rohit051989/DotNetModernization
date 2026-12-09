@@ -62,9 +62,41 @@ export function groupOf(tab: TabSlug): GroupKey {
   return TABS.find((t) => t.slug === tab)!.group
 }
 
-export function tabsOf(group: GroupKey): (typeof TABS)[number][] {
-  return TABS.filter((t) => t.group === group)
+export function tabsOf(group: GroupKey, hidden: readonly TabSlug[] = []): (typeof TABS)[number][] {
+  return TABS.filter((t) => t.group === group && !hidden.includes(t.slug))
 }
+
+/** The tech stack ids the repository pages know by name. */
+export const DOTNET_STACK = 'dotnet'
+export const NPM_STACK = 'npm'
+
+/** How a tech stack id is shown, everywhere on the repository pages. A stack with no entry is shown by its id. */
+export const STACK_LABELS: Record<string, string> = { [DOTNET_STACK]: '.NET', [NPM_STACK]: 'React / npm' }
+
+export function stackLabel(stack: string): string {
+  return STACK_LABELS[stack] ?? stack
+}
+
+/** Whether a repository has a tech stack other than .NET. A repository with no recorded stacks is a legacy one, which
+ * is .NET. */
+export function hasOtherStack(techStacks: readonly string[] | null | undefined): boolean {
+  return !!techStacks?.some((stack) => stack !== DOTNET_STACK)
+}
+
+/** The stacks to label a repository with: none for a .NET-only repository, so nothing changes while only .NET is used. */
+export function stackLabelsOf(techStacks: readonly string[] | null | undefined): string[] {
+  return techStacks && hasOtherStack(techStacks) ? techStacks.map(stackLabel) : []
+}
+
+/** A repository is of one tech stack (for now). It is a React repository when its recorded stacks name npm and not .NET;
+ * a repository with no recorded stacks is a legacy one, which is .NET. */
+export function isReactRepository(techStacks: readonly string[] | null | undefined): boolean {
+  return !!techStacks?.includes(NPM_STACK) && !techStacks.includes(DOTNET_STACK)
+}
+
+/** The tabs a React repository does not have: what they show exists for .NET only (SOAP and
+ * Linux compatibility; the unused code and vulnerability analysis reads C# and VB.NET only). Scope, Tests and Impact apply to a React repository too: its projects are its package.json files. */
+export const REACT_HIDDEN_TABS: readonly TabSlug[] = ['compatibility', 'unused-code-and-vulnerability-analysis']
 
 /** The sections the page used to jump to (release 6 and earlier, `#repo-…`), and the tab each now is. A link to an old
  * section opens its tab. */

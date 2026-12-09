@@ -12,6 +12,7 @@ export const PAGE_ARTIFACT_TYPES = [
   'dependency-assessment',
   'unused-code-and-vulnerability-analysis',
   'item-occurrences',
+  'baseline-verification',
 ] as const
 
 export type PageArtifactType = (typeof PAGE_ARTIFACT_TYPES)[number]

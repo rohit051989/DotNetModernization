@@ -79,6 +79,7 @@ from app import models
 from app.config import settings
 from app.conversion import frameworks, gitops, msbuild, recipes
 from app.db import SessionLocal
+from app.techstacks.filters import dotnet_sql
 
 CODE = Path(__file__).resolve().parents[3]
 RUNS = settings.runs_path
@@ -110,8 +111,8 @@ def test_projects_found(db: Session, repository_id, excluded: set[str] = frozens
     from app.conversion import testprojects
 
     repository = db.get(models.Repository, repository_id)
-    projects = [p for p in db.execute(text("""
-        SELECT relative_path FROM projects WHERE repository_id = :r AND extension IN ('.csproj', '.vbproj', '.fsproj')
+    projects = [p for p in db.execute(text(f"""
+        SELECT relative_path FROM projects WHERE repository_id = :r AND {dotnet_sql()} AND extension IN ('.csproj', '.vbproj', '.fsproj')
         ORDER BY 1"""), {"r": repository_id}).scalars().all() if p not in excluded]
     classified: dict[str, set[str]] = {}
     for path, kind in db.execute(text("SELECT DISTINCT project_path, test_type FROM test_classes WHERE repository_id = :r"),
@@ -349,7 +350,7 @@ def _owner(db: Session, repository_id, path: str) -> str | None:
     """The project a repository file belongs to (app.scope.service.owner)."""
     from app.scope.service import owner
 
-    projects = db.execute(text("SELECT relative_path FROM projects WHERE repository_id = :r"), {"r": repository_id}).scalars().all()
+    projects = db.execute(text(f"SELECT relative_path FROM projects WHERE repository_id = :r AND {dotnet_sql()}"), {"r": repository_id}).scalars().all()
     return owner(path, list(projects))
 
 
@@ -389,10 +390,11 @@ def _occurrences(db: Session, repository_id, exclusions: list[dict], drift: list
     excluded = {e["package_id"].lower() for e in exclusions}
     packages: dict[str, dict] = {}
     skipped = []
-    for package_id, current, recommended, outcome, project in db.execute(text("""
+    for package_id, current, recommended, outcome, project in db.execute(text(f"""
             SELECT a.package_id, a.current_version, a.recommended_version, a.outcome, p.relative_path
             FROM package_assessments a JOIN projects p ON p.id = a.project_id
             WHERE a.repository_id = :r AND a.outcome IN ('upgrade_safe', 'upgrade_breaking')
+              AND {dotnet_sql('a')}
             ORDER BY a.package_id, p.relative_path"""), {"r": repository_id}):
         if project in excluded_projects:
             continue

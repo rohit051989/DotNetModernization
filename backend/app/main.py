@@ -18,6 +18,7 @@ from app.routers import (
     artifactory,
     catalog,
     catalog_items,
+    catalog_tech_stacks,
     conversion,
     dashboard,
     deletion,
@@ -398,6 +399,9 @@ app.include_router(decisions.router)
 app.include_router(catalog.router)
 app.include_router(signal_registry.router)
 app.include_router(catalog_items.router)
+app.include_router(catalog_tech_stacks.router)
+app.include_router(catalog_tech_stacks.support_router)
+app.include_router(catalog_tech_stacks.stacks_router)
 app.include_router(item_decisions.router)
 app.include_router(workflow_steps.router)
 app.include_router(time_limits.router)

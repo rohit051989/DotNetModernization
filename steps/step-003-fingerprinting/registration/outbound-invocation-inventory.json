@@ -17,6 +17,7 @@
   ],
   "adapter_type": "process",
   "adapter_config": {
-    "command": ["steps/step-003-fingerprinting/publish/outbound-invocation-inventory/OutboundInvocationInventory.Cli.exe"]
+    "command": ["backend/.venv/Scripts/python.exe", "steps/step-003-fingerprinting/dispatch.py", "--hook", "outbound",
+                "--original", "steps/step-003-fingerprinting/publish/outbound-invocation-inventory/OutboundInvocationInventory.Cli.exe"]
   }
 }

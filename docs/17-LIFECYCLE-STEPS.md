@@ -28,8 +28,8 @@ snapshot for orientation and will drift; check the registry when it matters.
 
 | Status | Steps |
 |---|---|
-| **Implemented** | 1, 2, 3, 4, 5, 6, 7, 8, 9 (phases 1 to 3 of 4: unused code, vulnerabilities, public code with no reference; dead-code removal not built), 10, 11 (phase 1 of 3), 12, 13 (deterministic; the LLM residue is deferred), 15, 17, 27 (the conversion verifier: build, tests, canary and re-discovery; no security scan yet) |
-| **Stub** | 14, 16, 18, and the rest of Track A (19–33) and all of Track B (34–42) |
+| **Implemented** | 1, 2, 3, 4, 5, 6, 7, 8, 9 (phases 1 to 3 of 4: unused code, vulnerabilities, public code with no reference; dead-code removal not built), 10, 11 (phase 1 of 3), 12, 13 (deterministic; the LLM residue is deferred), 15, 17, 20 (for the React / npm tech stack only), 27 (the conversion verifier: build, tests, canary and re-discovery; no security scan yet) |
+| **Stub** | 14, 16, 18, 19, and the rest of Track A (21–33) and all of Track B (34–42) |
 
 The per-repository discovery job runs real work through `impact-analysis`. `risk-scoring-tier-assignment` is a stub within
 it, completing as `NOT_IMPLEMENTED` under `stub_policy: continue`. Its last step, `conversion-preparation`, prepares the
@@ -147,7 +147,7 @@ version, outcome and findings) it reads, and before item detection, which does n
 | # | step_name | Display name | Owner | Viewpoint | Notes |
 |---|---|---|---|---|---|
 | 19 | `branch-baseline-record` | Branch creation & baseline SHA | `P` | DEVELOPMENT | |
-| 20 | `baseline-verification` | Baseline verification | `P` | DEVELOPMENT | Build and test in a clean container **before** any change. Establishes attributability |
+| 20 | `baseline-verification` | Baseline verification | `P` | DEVELOPMENT | Build and test in a clean container **before** any change. Establishes attributability. Implemented for the npm tech stack (`techstacks/npm/build.py`): the repository's own `npm ci`, `npm run build` and `npm test` in each project's folder, run by the owner on the machine the repository is registered on, in its own job `baseline-verification` (never part of a scan). Produces the `baseline-verification` result the repository page reads. The .NET baseline is the conversion runner's, not this step's |
 | 21 | `contract-snapshot` | Contract snapshot | `P` | FUNCTIONAL | OpenAPI for REST, WSDL for SOAP, from `entry-point-inventory`. The parity baseline for `contract-parity-verification` |
 | 22 | `characterization-test-generation` | Characterization test generation | `S` | FUNCTIONAL | Conditional on `test-coverage-assessment` coverage falling below threshold. Targets request entry points only — never lifecycle hooks |
 | 23 | `work-list-assembly` | Work list assembly & dry run | `P` | DEVELOPMENT | Join occurrences to engagement decisions to conversion approaches. Dry-run every approach to produce diffs. Flags `awaiting_decision` and `awaiting_approach` rows. This is the migration plan |

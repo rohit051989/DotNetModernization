@@ -14,6 +14,18 @@ interface RepositoryOutboundPanelProps {
   repositoryId: string
   localPath: string
   refreshToken: number
+  /** Linux verdicts: off for a React repository, whose calls run in the user's browser, not on the platform it moves to. */
+  showLinux?: boolean
+}
+
+/** What to call a project. A React project is its package.json, which says nothing of what the project is: it is named by its
+ * folder, and a package.json at the repository's root by the repository's own folder. Any other project keeps its path. */
+export function projectLabel(path: string, localPath: string | null): { label: string; path: string | null } {
+  const parts = path.split('/')
+  if (parts[parts.length - 1].toLowerCase() !== 'package.json') return { label: path, path: null }
+  if (parts.length > 1) return { label: parts[parts.length - 2], path }
+  const folder = (localPath ?? '').split(/[\\/]/).filter(Boolean).pop()
+  return { label: folder ? `${folder} (root)` : 'Repository root', path }
 }
 
 const MECHANISM_LABEL: Record<OutboundMechanism, string> = {
@@ -66,7 +78,8 @@ function VerdictBadge({ verdict, reasons }: { verdict: LinuxVerdict; reasons: st
 function endpointText(i: OutboundInvocation): string {
   const e = i.detail.endpoint
   if (e.resolution === 'unresolved') return e.placeholder ?? 'dynamic'
-  if (e.scheme === null && e.host === null) return e.fragments.join(' … ')
+  // A path with no host (a React call to its own origin), or an endpoint known only in pieces.
+  if (e.scheme === null && e.host === null) return e.fragments?.join(' … ') ?? e.path ?? ''
   const port = e.port !== null ? `:${e.port}` : ''
   return `${e.scheme ?? '?'}://${e.host ?? '?'}${port}${e.path ?? ''}`
 }
@@ -216,7 +229,7 @@ function CallSites({ invocation, localPath }: { invocation: OutboundInvocation; 
   )
 }
 
-function Bindings({ invocation }: { invocation: OutboundInvocation }) {
+function Bindings({ invocation, showLinux }: { invocation: OutboundInvocation; showLinux: boolean }) {
   const [open, setOpen] = useState(false)
   const bindings = invocation.environment_bindings
   if (bindings.length === 0) return null
@@ -226,7 +239,7 @@ function Bindings({ invocation }: { invocation: OutboundInvocation }) {
     <div className="mt-1">
       <button type="button" onClick={() => setOpen((v) => !v)} className="text-[11px] text-violet-600 hover:underline">
         {open ? '▾' : '▸'} {bindings.length} environment binding{bindings.length === 1 ? '' : 's'}
-        {verdicts.size > 1 ? (
+        {showLinux && verdicts.size > 1 ? (
           <span className="font-medium text-neutral-600"> — verdicts differ by environment</span>
         ) : (
           hosts.size > 1 && <span className="text-neutral-400"> — values differ</span>
@@ -239,14 +252,14 @@ function Bindings({ invocation }: { invocation: OutboundInvocation }) {
           <tbody>
             {shown.map((b) => (
               <tr key={`${b.environment}|${b.sourceFile}|${b.keyPath}`} className="border-t border-neutral-100">
-                <td className="py-0.5 pr-2">{b.linuxVerdict && <VerdictBadge verdict={b.linuxVerdict} reasons={b.linuxReasons} />}</td>
+                {showLinux && <td className="py-0.5 pr-2">{b.linuxVerdict && <VerdictBadge verdict={b.linuxVerdict} reasons={b.linuxReasons} />}</td>}
                 <td className="py-0.5 pr-2 font-medium text-neutral-600">{b.environment}</td>
                 <td className="break-all py-0.5 pr-2 font-mono text-neutral-800">
                   {b.resolution === 'unresolved'
                     ? <span className="text-neutral-500">{b.placeholder ?? 'unresolved'}</span>
                     : `${b.scheme ?? '?'}://${b.host ?? '?'}${b.port !== null ? `:${b.port}` : ''}${b.path ?? ''}`}
                 </td>
-                <td className="py-0.5 pr-2 text-neutral-500" title={b.linuxReasons.join('\n') || undefined}>
+                <td className="py-0.5 pr-2 text-neutral-500" title={(showLinux && b.linuxReasons.join('\n')) || undefined}>
                   {b.authentication ?? ''}
                 </td>
                 <td className="break-all py-0.5 font-mono text-neutral-400" title={b.sourceFile}>
@@ -274,14 +287,17 @@ function UnusedBadge() {
   )
 }
 
-function InvocationRow({ invocation, localPath }: { invocation: OutboundInvocation; localPath: string | null }) {
+function InvocationRow({ invocation, localPath, showLinux }: { invocation: OutboundInvocation; localPath: string | null; showLinux: boolean }) {
   const unused = invocation.usage === 'unused'
   return (
     <tr className={`border-b border-neutral-100 align-top last:border-0 ${unused ? 'opacity-60' : ''}`}>
+      {showLinux && (
+        <td className="py-1.5 pr-3">
+          {unused ? <UnusedBadge /> : <VerdictBadge verdict={invocation.linux_verdict} reasons={invocation.linux_reasons} />}
+        </td>
+      )}
       <td className="py-1.5 pr-3">
-        {unused ? <UnusedBadge /> : <VerdictBadge verdict={invocation.linux_verdict} reasons={invocation.linux_reasons} />}
-      </td>
-      <td className="py-1.5 pr-3">
+        {!showLinux && unused && <UnusedBadge />}
         <EndpointCell invocation={invocation} />
         <p className="text-[11px] text-neutral-600">
           {describe(invocation)}
@@ -292,8 +308,8 @@ function InvocationRow({ invocation, localPath }: { invocation: OutboundInvocati
           )}
         </p>
         <SubLine invocation={invocation} />
-        <p className="text-[11px] text-neutral-500">{invocation.linux_reasons.join(' · ')}</p>
-        <Bindings invocation={invocation} />
+        {showLinux && <p className="text-[11px] text-neutral-500">{invocation.linux_reasons.join(' · ')}</p>}
+        <Bindings invocation={invocation} showLinux={showLinux} />
       </td>
       <td className="py-1.5 pr-3">
         <Credentials invocation={invocation} />
@@ -354,7 +370,7 @@ export function localOutboundSource(projects: ProjectOutbound[], key: string): O
 
 /** Mechanism groups, worst verdict first; within a group the server's order (used before unused, incompatible
  * first), a page at a time. */
-function MechanismGroups({ project, source, localPath }: { project: OutboundProject; source: OutboundSource; localPath: string | null }) {
+function MechanismGroups({ project, source, localPath, showLinux }: { project: OutboundProject; source: OutboundSource; localPath: string | null; showLinux: boolean }) {
   const ordered = [...project.mechanisms].sort(
     (a, b) => a.worst_rank - b.worst_rank || (MECHANISM_LABEL[a.mechanism as OutboundMechanism] ?? a.mechanism).localeCompare(MECHANISM_LABEL[b.mechanism as OutboundMechanism] ?? b.mechanism),
   )
@@ -371,7 +387,7 @@ function MechanismGroups({ project, source, localPath }: { project: OutboundProj
                 <table className="w-full text-left text-xs">
                   <thead className="text-neutral-400">
                     <tr className="border-b border-neutral-200">
-                      <th className="w-28 py-1 pr-3 font-medium">Linux</th>
+                      {showLinux && <th className="w-28 py-1 pr-3 font-medium">Linux</th>}
                       <th className="py-1 pr-3 font-medium">Endpoint</th>
                       <th className="py-1 pr-3 font-medium">Credentials</th>
                       <th className="py-1 text-right font-medium">Called from</th>
@@ -379,7 +395,7 @@ function MechanismGroups({ project, source, localPath }: { project: OutboundProj
                   </thead>
                   <tbody>
                     {shown.map((i) => (
-                      <InvocationRow key={i.id} invocation={i} localPath={localPath} />
+                      <InvocationRow key={i.id} invocation={i} localPath={localPath} showLinux={showLinux} />
                     ))}
                   </tbody>
                 </table>
@@ -395,9 +411,9 @@ function MechanismGroups({ project, source, localPath }: { project: OutboundProj
 /** One project's invocations grouped by mechanism, incompatible first.
  * Shared by the repository Surface panel and the
  * outbound-invocation-inventory artifact renderer. */
-export function OutboundProjectPanel({ project, source, localPath }: { project: OutboundProject; source: OutboundSource; localPath: string | null }) {
-  const incompatible = project.count_by_verdict.incompatible ?? 0
-  const requiresChange = project.count_by_verdict.requires_change ?? 0
+export function OutboundProjectPanel({ project, source, localPath, showLinux = true }: { project: OutboundProject; source: OutboundSource; localPath: string | null; showLinux?: boolean }) {
+  const incompatible = showLinux ? (project.count_by_verdict.incompatible ?? 0) : 0
+  const requiresChange = showLinux ? (project.count_by_verdict.requires_change ?? 0) : 0
   const used = project.invocation_count - project.unused_count
   const [open, setOpen] = useState(incompatible > 0)
   return (
@@ -407,7 +423,9 @@ export function OutboundProjectPanel({ project, source, localPath }: { project: 
         onClick={() => setOpen((v) => !v)}
         className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2 text-left hover:bg-neutral-50"
       >
-        <span className="break-all font-mono text-xs text-neutral-800">{project.project_path}</span>
+        <span className="break-all font-mono text-xs text-neutral-800" title={projectLabel(project.project_path, localPath).path ?? undefined}>
+          {projectLabel(project.project_path, localPath).label}
+        </span>
         <span className="flex flex-wrap items-center gap-2 text-xs text-neutral-400">
           {used} invocation{used === 1 ? '' : 's'}
           {project.unused_count > 0 && <span>{project.unused_count} unused</span>}
@@ -418,7 +436,7 @@ export function OutboundProjectPanel({ project, source, localPath }: { project: 
       </button>
       {open && (
         <div className="border-t border-neutral-100 px-3 py-3">
-          <MechanismGroups project={project} source={source} localPath={localPath} />
+          <MechanismGroups project={project} source={source} localPath={localPath} showLinux={showLinux} />
         </div>
       )}
     </div>
@@ -427,7 +445,7 @@ export function OutboundProjectPanel({ project, source, localPath }: { project: 
 
 /** The outbound projects: a panel per project with invocations, the most incompatible first, a page at a time, then
  * one grouped line for every other project. */
-export function OutboundProjectList({ source, withInvocations, without, localPath }: { source: OutboundSource; withInvocations: number; without: number; localPath: string | null }) {
+export function OutboundProjectList({ source, withInvocations, without, localPath, showLinux = true }: { source: OutboundSource; withInvocations: number; without: number; localPath: string | null; showLinux?: boolean }) {
   return (
     <div className="space-y-2">
       {withInvocations === 0 && <p className="text-sm text-neutral-400">No outbound invocations found in any project.</p>}
@@ -436,7 +454,7 @@ export function OutboundProjectList({ source, withInvocations, without, localPat
           {(shown) => (
             <div className="space-y-2">
               {shown.map((project) => (
-                <OutboundProjectPanel key={project.project_id} project={project} source={source} localPath={localPath} />
+                <OutboundProjectPanel key={project.project_id} project={project} source={source} localPath={localPath} showLinux={showLinux} />
               ))}
             </div>
           )}
@@ -449,7 +467,7 @@ export function OutboundProjectList({ source, withInvocations, without, localPat
               <ul className="space-y-0.5 text-xs text-neutral-500">
                 {rows.map((w) => (
                   <li key={w.project_id}>
-                    <span className="break-all font-mono">{w.project_path}</span>
+                    <span className="break-all font-mono" title={projectLabel(w.project_path, localPath).path ?? undefined}>{projectLabel(w.project_path, localPath).label}</span>
                     {w.status !== 'SCANNED' && <span className="text-neutral-400"> — {w.skip_reason ?? w.status.toLowerCase()}</span>}
                   </li>
                 ))}
@@ -475,7 +493,7 @@ function Stat({ label, value, verdict }: { label: string; value: number; verdict
 /** Outbound — 29-ENTRY-POINT-AND-OUTBOUND-INVENTORIES.md Part D: step 5's
  * invocations grouped by mechanism, a verdict badge on each, environment
  * bindings expandable, incompatible first. */
-export function RepositoryOutboundPanel({ repositoryId, localPath, refreshToken }: RepositoryOutboundPanelProps) {
+export function RepositoryOutboundPanel({ repositoryId, localPath, refreshToken, showLinux = true }: RepositoryOutboundPanelProps) {
   const [inventory, setInventory] = useState<OutboundSummary | null>(null)
   const [notScanned, setNotScanned] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -505,8 +523,8 @@ export function RepositoryOutboundPanel({ repositoryId, localPath, refreshToken 
   }, [repositoryId, refreshToken])
 
   const used = inventory ? inventory.invocation_count - inventory.unused_count : 0
-  const incompatible = inventory?.count_by_verdict.incompatible ?? 0
-  const requiresChange = inventory?.count_by_verdict.requires_change ?? 0
+  const incompatible = showLinux ? (inventory?.count_by_verdict.incompatible ?? 0) : 0
+  const requiresChange = showLinux ? (inventory?.count_by_verdict.requires_change ?? 0) : 0
   const summary = loading
     ? 'loading…'
     : failed
@@ -539,25 +557,40 @@ export function RepositoryOutboundPanel({ repositoryId, localPath, refreshToken 
         </div>
       ) : (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            <Stat label="Invocations" value={inventory.invocation_count - inventory.unused_count} />
-            <Stat label="Incompatible" value={inventory.count_by_verdict.incompatible ?? 0} verdict="incompatible" />
-            <Stat label="Requires change" value={inventory.count_by_verdict.requires_change ?? 0} verdict="requires_change" />
-            <Stat label="Unknown" value={inventory.count_by_verdict.unknown ?? 0} verdict="unknown" />
-            <Stat label="Compatible" value={inventory.count_by_verdict.compatible ?? 0} verdict="compatible" />
-            <Stat label="Unused (not counted)" value={inventory.unused_count} />
-          </div>
-          <p className="text-[11px] text-neutral-400">
-            Linux verdict per invocation, the worst of its environments; expand the bindings for each environment's own verdict — the answer for a
-            migration target. Hover a badge for its reasons. Unused clients (constructed and configured nowhere) are listed last and counted nowhere. Endpoints are normalised — scheme, host, port, path; credentials in a URL,
-            its query and fragment are never stored — and a value from configuration shows its key, with one binding per environment file.
-            Credentials are shown by kind and key path only. {inventory.auth_declared_scope}
-          </p>
+          {showLinux ? (
+            <>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <Stat label="Invocations" value={inventory.invocation_count - inventory.unused_count} />
+                <Stat label="Incompatible" value={inventory.count_by_verdict.incompatible ?? 0} verdict="incompatible" />
+                <Stat label="Requires change" value={inventory.count_by_verdict.requires_change ?? 0} verdict="requires_change" />
+                <Stat label="Unknown" value={inventory.count_by_verdict.unknown ?? 0} verdict="unknown" />
+                <Stat label="Compatible" value={inventory.count_by_verdict.compatible ?? 0} verdict="compatible" />
+                <Stat label="Unused (not counted)" value={inventory.unused_count} />
+              </div>
+              <p className="text-[11px] text-neutral-400">
+                Linux verdict per invocation, the worst of its environments; expand the bindings for each environment's own verdict — the answer for a
+                migration target. Hover a badge for its reasons. Unused clients (constructed and configured nowhere) are listed last and counted nowhere. Endpoints are normalised — scheme, host, port, path; credentials in a URL,
+                its query and fragment are never stored — and a value from configuration shows its key, with one binding per environment file.
+                Credentials are shown by kind and key path only. {inventory.auth_declared_scope}
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <Stat label="Invocations" value={inventory.invocation_count - inventory.unused_count} />
+              </div>
+              <p className="text-[11px] text-neutral-400">
+                Calls the code makes from the user's browser. Endpoints are normalised — scheme, host, port, path; a path with no host is a call
+                to the application's own origin.
+              </p>
+            </>
+          )}
           <OutboundProjectList
             source={source}
             withInvocations={inventory.projects_with_invocations}
             without={inventory.project_count - inventory.projects_with_invocations}
             localPath={localPath}
+            showLinux={showLinux}
           />
         </div>
       )}

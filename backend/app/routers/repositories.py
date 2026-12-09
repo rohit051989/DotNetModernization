@@ -292,6 +292,7 @@ def list_repositories(
     criticality: str | None = Query(None, description="Filter by 'low', 'medium', 'high', or 'critical'."),
     retirement_status: str | None = Query(None, description="Filter by 'active', 'slated_for_retirement', or 'decommissioned'."),
     q: str | None = Query(None, description="Case-insensitive substring match against name, root folder, and technical owner."),
+    tech_stack: str | None = Query(None, description="Filter by a tech stack the repository holds, e.g. 'dotnet' or 'npm'. A repository with none recorded counts as 'dotnet'."),
     db: Session = Depends(get_db),
 ):
     _get_engagement(db, engagement_id)
@@ -303,6 +304,7 @@ def list_repositories(
         criticality=criticality,
         retirement_status=retirement_status,
         q=q,
+        tech_stack=tech_stack,
     )
     return [_repository_out(db, r) for r in repos]
 

@@ -1,0 +1,118 @@
+category: hosting
+deleted: false
+description: A React single-page application served by IIS (web.config URL rewrite rules) or by an ASP.NET host (UseSpa or static files). On OpenShift a static build can be served by nginx in a small container.
+detection:
+  match:
+    all:
+    - id: spa-on-iis
+      signal:
+        name: REACT_SPA_IIS_HOSTING
+    any: []
+    atLeast: []
+    metadata: []
+    none: []
+engine_guidance: The React build is served by IIS or an ASP.NET host. Serve the static build from an nginx container for OpenShift, with a fallback to index.html for client-side routes, a non-root user and a non-privileged port.
+excluded_roles: []
+id: react-spa-on-iis-host
+name: React app hosted by IIS or an ASP.NET host
+owner_team: null
+resolutions:
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: Keep an ASP.NET Core host that serves the build as static files.
+  effort: medium
+  engine_guidance: Move the host to ASP.NET Core, serve the build output with static files and a fallback to index.html, and containerize it for Linux.
+  id: aspnetcore-static-files
+  is_default: false
+  linux_compatible: true
+  name: Serve from an ASP.NET Core host
+  notes: null
+  phase: 5
+  status: active
+  target_description: ASP.NET Core static files in a Linux container
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: Serve the build output from an nginx container on OpenShift.
+  effort: medium
+  engine_guidance: Add a Dockerfile that builds the app and copies the build output into an unprivileged nginx image listening on a port above 1024. Add an nginx config with a try_files fallback to index.html, a health path, and cache headers for hashed assets. Replace the IIS rewrite rules.
+  id: nginx-static-openshift
+  is_default: true
+  linux_compatible: true
+  name: Static build served by nginx
+  notes: null
+  phase: 5
+  status: active
+  target_description: nginx container, OpenShift route
+scope: application
+status: active
+tech_stacks:
+  npm:
+    deleted: false
+    detection:
+      match:
+        all:
+        - id: spa-on-iis
+          signal:
+            name: REACT_SPA_IIS_HOSTING
+        any: []
+        atLeast: []
+        metadata: []
+        none: []
+    engine_guidance: The React build is served by IIS or an ASP.NET host. Serve the static build from an nginx container for OpenShift, with a fallback to index.html for client-side routes, a non-root user and a non-privileged port.
+    signal_support:
+      REACT_SPA_IIS_HOSTING:
+        extractor_name: NpmProjectExtractor
+        introduced_in_version: 1.0.0
+    status: active
+    variants:
+      aspnetcore-static-files:
+        container_ready: true
+        deleted: false
+        engine_guidance: Move the host to ASP.NET Core, serve the build output with static files and a fallback to index.html, and containerize it for Linux.
+        impact_rules:
+        - action: delete
+          filter:
+            extension: .config
+          from: seed
+          id: iis-rules
+          reason: The IIS web.config rewrite rules are replaced by the ASP.NET Core host's static files and fallback
+          select: self
+        - action: create
+          create: ASP.NET Core host that serves the build output as static files with a fallback to index.html
+          for_each: iis-rules
+          id: host
+          proposed_path: '{project.dir}/Program.cs'
+        is_default: false
+        linux_compatible: true
+        status: active
+        target_description: ASP.NET Core static files in a Linux container
+      nginx-static-openshift:
+        container_ready: true
+        deleted: false
+        engine_guidance: Add a Dockerfile that builds the app and copies the build output into an unprivileged nginx image listening on a port above 1024. Add an nginx config with a try_files fallback to index.html, a health path, and cache headers for hashed assets. Replace the IIS rewrite rules.
+        impact_rules:
+        - action: delete
+          filter:
+            extension: .config
+          from: seed
+          id: iis-rules
+          reason: The IIS web.config rewrite rules are replaced by the nginx configuration
+          select: self
+        - action: create
+          create: Dockerfile that builds the app and copies the build output into an unprivileged nginx image
+          for_each: iis-rules
+          id: dockerfile
+          proposed_path: '{project.dir}/Dockerfile'
+        - action: create
+          create: nginx configuration with a try_files fallback to index.html, a health path and cache headers
+          for_each: iis-rules
+          id: nginx-config
+          proposed_path: '{project.dir}/nginx.conf'
+        is_default: true
+        linux_compatible: true
+        status: active
+        target_description: nginx container, OpenShift route

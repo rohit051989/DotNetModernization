@@ -89,6 +89,10 @@ export interface ProjectSummary {
   package_management_style: PackageManagementStyle
   has_packages_config: boolean
   parse_status: ParseStatus
+  /** A project of another tech stack (npm), from the stack's own scan; null or absent when not known. */
+  build_tool?: { name: string; version: string | null } | null
+  package_manager?: string | null
+  node_version?: string | null
 }
 
 export interface ProjectPackage {

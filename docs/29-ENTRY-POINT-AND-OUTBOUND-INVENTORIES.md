@@ -1347,6 +1347,45 @@ incompatible or requires change.
 
 ---
 
+## React / npm repositories: outbound only
+
+A React repository has an **outbound** list and no inbound one: nothing in a browser application is an entry point that an
+outside caller invokes, so `entry-point-inventory` does not run for it (`when: tech_stack eq dotnet`) and the Surface tab
+shows the Outbound section alone (no Inbound, no Backend calls; Compatibility is .NET-only as before).
+
+`outbound-invocation-inventory` has a hook for the npm stack (`techstacks/npm/outbound.py`, run by the step's dispatcher with
+`--hook outbound` after the .NET program, as for `dependency-hierarchy`). It runs the pack's TypeScript analyzer
+(`analyzer/analyze.mjs` 1.1.0 or later, parse only) and writes the repository's `outbound_invocations` and `outbound_scans` rows:
+
+- **Mechanism** `http_client`, block `{library, verbs}`: `fetch` (also `window.fetch`), `axios.get/post/put/patch/delete/head/options`,
+  `axios({url, method})`, `axios.request`, and the same on a client made with `axios.create({baseURL})` (the base address is
+  joined to the path); and, from analyzer 1.4.0 and 1.5.0, the other clients of a table in `analyzer/analyze.mjs` (`HTTP_CLIENTS`): `superagent`
+  (also through `superagent-promise`), `got`, `ky`, `request`, `needle`, `redaxios`, `node-fetch` and its kin (`cross-fetch`,
+  `isomorphic-fetch`, `unfetch`), `ofetch`, jQuery's `$.ajax`, `$.get`, `$.post` and `$.getJSON`, and `XMLHttpRequest.open`. A call is a
+  verb method (`get`, `post`, `del`...) or the client called as a function, **and its receiver must resolve to a known client** by
+  its `import` or `require` (or a `create`/`extend` of one, or the `superagent-promise` wrapper): a `get` on a `Map` or a store is
+  never a call. A new client is a new row of the table and a test.
+  A call made through a function of the application's own (`requests.get('/user')` over `superagent.get(`${API_ROOT}${url}`)`) is
+  recorded where it reaches the library, with the part passed in as `{url}`: `partial`. From analyzer 1.7.0 a wrapper of the same
+  file (an object's member or a named function whose parameter ends up in the URL) is followed: each call of it
+  (`requests.get('/user')`) is one call at its own line with the argument in the URL (`.../api/user`, `resolved`), and the
+  wrapper's generic call is dropped once one call of it is read. A wrapper imported from another file stays generic.
+- **One row for each project and endpoint**; each verb is an operation, each call is a call site.
+- **Endpoint** as in C3: a URL written in the code, or a constant of the same file, is `resolved`; a template or concatenation
+  with a part not known from the file is `partial` (the part stays as `{name}`); any other URL is `unresolved` and names
+  what it waits on. A relative URL (`/api/orders`) is a path with no scheme or host: which backend answers it depends on where
+  the application is deployed, which the code does not say. Userinfo, query and fragment are never stored.
+- **Linux verdict** is `compatible` for every row, with the reason that the call runs in the user's browser: the column
+  cannot be empty, and the question does not apply to browser code.
+- Not read: calls through a client library not in the table, or a wrapper not named above; a client reached through a global (`$.ajax` with no import of jQuery); a URL held in another file. Those
+  calls are missed, not guessed. Matching a call to a registered .NET backend is not done here.
+
+A machine without Node or the `typescript` package fails this hook (reported as a diagnostic, the step still completes) rather
+than leaving an earlier scan's list in place. No artifact changes: the step's artifact is the .NET program's (empty for a React
+repository), and the Surface tab reads the tables (CLAUDE.md "Operating model": views read the database).
+
+Engines (rule 20): nothing the conversion is told changes.
+
 ## Acceptance criteria
 
 **`entry-point-inventory`**

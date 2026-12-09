@@ -11,6 +11,8 @@ import { DiscoveryProgressBar } from '../../components/DiscoveryProgressBar'
 import { LimitedList } from '../../components/LimitedList'
 import { RegisterRepositoryDrawer } from './RegisterRepositoryDrawer'
 import { ADMIN_ONLY, useIsAdmin } from '../../auth/AuthContext'
+import { StackChip } from '../../components/StackChip'
+import { STACK_LABELS, hasOtherStack, stackLabelsOf } from './repositoryTabs'
 
 const INGEST_STATUS_OPTIONS = ['registered', 'scanned', 'scan_failed', 'path_missing']
 const CRITICALITY_OPTIONS = ['low', 'medium', 'high', 'critical']
@@ -78,6 +80,7 @@ export function RepositoryList({
   const [ingestStatusFilter, setIngestStatusFilter] = useState('')
   const [criticalityFilter, setCriticalityFilter] = useState('')
   const [retirementFilter, setRetirementFilter] = useState('')
+  const [techStackFilter, setTechStackFilter] = useState('')
   const [showDrawer, setShowDrawer] = useState(false)
   // Set right after registration/rescan so the new row's progress is polled
   // until its execution is terminal — 15-REPOSITORY-INGEST-UI.md Part F:
@@ -113,6 +116,7 @@ export function RepositoryList({
             ingestStatus: ingestStatusFilter || undefined,
             criticality: criticalityFilter || undefined,
             retirementStatus: retirementFilter || undefined,
+            techStack: techStackFilter || undefined,
           }),
           getDashboardRepositories(engagementId).catch(() => []),
         ])
@@ -145,7 +149,7 @@ export function RepositoryList({
       cancelled = true
       if (pollTimer.current) clearTimeout(pollTimer.current)
     }
-  }, [engagementId, debouncedSearch, ingestStatusFilter, criticalityFilter, retirementFilter, refreshToken, pendingRepositoryId])
+  }, [engagementId, debouncedSearch, ingestStatusFilter, criticalityFilter, retirementFilter, techStackFilter, refreshToken, pendingRepositoryId])
 
   return (
     <aside className="flex w-full min-w-0 flex-col bg-white">
@@ -227,6 +231,22 @@ export function RepositoryList({
             </option>
           ))}
         </select>
+        {/* Offered only once a repository has another tech stack, so nothing shows while only .NET is used. */}
+        {(techStackFilter !== '' || repositories.some((repo) => hasOtherStack(repo.tech_stacks))) && (
+          <select
+            value={techStackFilter}
+            onChange={(event) => setTechStackFilter(event.target.value)}
+            aria-label="Tech stack"
+            className="rounded border border-neutral-300 px-2 py-1.5 text-sm"
+          >
+            <option value="">All tech stacks</option>
+            {Object.entries(STACK_LABELS).map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       <div
@@ -279,6 +299,9 @@ export function RepositoryList({
                         <span>{repo.root_folder_name}</span>
                         <CriticalityBadge criticality={repo.criticality} />
                         <RetirementBadge status={repo.retirement_status} />
+                        {stackLabelsOf(repo.tech_stacks).map((label) => (
+                          <StackChip key={label} label={label} />
+                        ))}
                       </div>
                     </td>
                     <td className="px-3 py-2">

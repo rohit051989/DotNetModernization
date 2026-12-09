@@ -5,11 +5,14 @@ import { getRepositoryStructure } from '../../api/structure'
 import type { ParseWarning, ProjectSummary, RepositoryArtifact, RepositoryStructure, Solution, SolutionProjectMember } from '../../types/structure'
 import { LimitedList } from '../../components/LimitedList'
 import { PagedList } from '../../components/PagedList'
+import { NPM_STACK, stackLabel } from './repositoryTabs'
 import { SharedLibraries } from './structure/SharedLibraries'
 
 interface RepositoryStructureSectionProps {
   repositoryId: string
   refreshToken: number
+  /** A React repository: its npm projects and supporting files, without the solution and .NET project figures. */
+  react?: boolean
 }
 
 function ScanStatusBadge({ status }: { status: RepositoryStructure['scan_status'] }) {
@@ -98,6 +101,58 @@ function SolutionRow({ repositoryId, solution, refreshToken }: { repositoryId: s
   )
 }
 
+const LANGUAGE_NAMES: Record<string, string> = { typescript: 'TypeScript', javascript: 'JavaScript' }
+const FRAMEWORK_NAMES: Record<string, string> = { react: 'React' }
+
+/** One project of another tech stack as labelled rows: what its package.json, lock file and the stack's scan say. A fact
+ * the scan did not find is a dash, never a guess. */
+export function StackProjectCard({ project }: { project: ProjectSummary }) {
+  const family = project.framework_family
+  const framework = family ? [FRAMEWORK_NAMES[family] ?? family, project.framework_version].filter(Boolean).join(' ') : null
+  const tool = project.build_tool ? [project.build_tool.name, project.build_tool.version].filter(Boolean).join(' ') : null
+  const runtime = [project.package_manager, project.node_version ? `Node ${project.node_version}` : null].filter(Boolean).join(' · ')
+  const rows: [string, string | null][] = [
+    ['Framework', framework],
+    ['Language', LANGUAGE_NAMES[project.language] ?? project.language],
+    ['Build tool', tool],
+    ['Package manager', runtime || null],
+    ['Packages', String(project.package_reference_count)],
+  ]
+  return (
+    <div className="rounded border border-neutral-200 px-3 py-2" data-testid="stack-project-card">
+      <p className="break-all font-mono text-xs font-medium text-neutral-800">{project.relative_path}</p>
+      <dl className="mt-1 grid grid-cols-[8rem_1fr] gap-x-3 gap-y-0.5 text-xs">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-neutral-400">{label}</dt>
+            <dd className="text-neutral-700">{value ?? '—'}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
+}
+
+/** The projects of another tech stack (for example npm), when the scan found any; nothing is drawn for a repository without. */
+function StackProjects({ repositoryId, stack, label, refreshToken }: { repositoryId: string; stack: string; label: string; refreshToken: number }) {
+  return (
+    <PagedList<ProjectSummary> load={projectsPage(repositoryId, undefined, stack)} resetKey={`${repositoryId}|${refreshToken}|${stack}`} noun="projects">
+      {(visible) => (
+        <div data-testid={`stack-projects-${stack}`}>
+          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-neutral-400">{label} projects</h4>
+          <ul className="space-y-0.5 text-xs text-neutral-600">
+            {visible.map((project) => (
+              <li key={project.id}>
+                <StackProjectCard project={project} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </PagedList>
+  )
+}
+
 /** The counts per category are the scan's own (artifact_counts); the paths come a page at a time. */
 function ArtifactCounts({ repositoryId, counts, refreshToken }: { repositoryId: string; counts: Record<string, number>; refreshToken: number }) {
   const [expanded, setExpanded] = useState(false)
@@ -132,7 +187,7 @@ function ArtifactCounts({ repositoryId, counts, refreshToken }: { repositoryId: 
   )
 }
 
-export function RepositoryStructureSection({ repositoryId, refreshToken }: RepositoryStructureSectionProps) {
+export function RepositoryStructureSection({ repositoryId, refreshToken, react = false }: RepositoryStructureSectionProps) {
   const [structure, setStructure] = useState<RepositoryStructure | null>(null)
   const [notScanned, setNotScanned] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -169,6 +224,22 @@ export function RepositoryStructureSection({ repositoryId, refreshToken }: Repos
     return (
       <div className="rounded border border-dashed border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-500">
         Solution & project discovery (lifecycle step 2) hasn't run for this repository yet.
+      </div>
+    )
+  }
+
+  if (react) {
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center gap-2">
+          <h3 className="text-sm font-semibold text-neutral-900">Projects</h3>
+          <ScanStatusBadge status={structure.scan_status} />
+        </div>
+        <StackProjects repositoryId={repositoryId} stack={NPM_STACK} label={stackLabel(NPM_STACK)} refreshToken={refreshToken} />
+        <div>
+          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-neutral-400">Supporting artifacts</h4>
+          <ArtifactCounts repositoryId={repositoryId} counts={structure.artifact_counts} refreshToken={refreshToken} />
+        </div>
       </div>
     )
   }

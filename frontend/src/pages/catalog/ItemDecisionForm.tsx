@@ -65,13 +65,15 @@ interface ItemDecisionFormProps {
   /** The item's non-deleted resolutions (active and deprecated). */
   resolutions: ItemResolution[]
   decision: EngagementDecision | null
+  /** The tech stack this decision is for; null or omitted: every tech stack the item is bound to. */
+  techStackId?: string | null
   onClose: () => void
   onSaved: (saved: EngagementDecision) => void
   /** A decision for one of the item's categories, or one path: 38-PATH-CLASSIFICATION.md Part I. */
   scope?: DecisionScope
 }
 
-export function ItemDecisionForm({ item, engagement, resolutions, decision, onClose, onSaved, scope }: ItemDecisionFormProps) {
+export function ItemDecisionForm({ item, engagement, resolutions, decision, techStackId = null, onClose, onSaved, scope }: ItemDecisionFormProps) {
   const { showToast } = useToast()
   // For a category, only the options it offers (and the current choice), in its order (38-PATH-CLASSIFICATION Part I).
   const allowed = scope?.allowed ?? []
@@ -141,6 +143,8 @@ export function ItemDecisionForm({ item, engagement, resolutions, decision, onCl
     // from the saved decision — a cleared value goes as null. `status` is
     // always sent and never null.
     const payload: EngagementDecisionUpsertInput = { status: form.status }
+    // A decision for one tech stack is found by it, on create and on every edit.
+    if (techStackId) payload.tech_stack_id = techStackId
     const orNull = (value: string) => (value.trim() === '' ? null : value.trim())
     const changed = (next: unknown, saved: unknown) => (decision ? next !== (saved ?? null) : next !== null)
 

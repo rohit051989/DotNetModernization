@@ -18,6 +18,7 @@ from app.estate.analysis import production_binding
 from app.estate import engagement_matrix, soap_compatibility, wcf_matrix
 from app.routers import estate as estate_router
 from app.surface.schemas import RepositorySoapOut
+from app.techstacks.filters import dotnet_only
 from app.surface.schemas import (
     ApplicationBackendOut,
     BackendCallOut,
@@ -197,6 +198,8 @@ OUTBOUND_AUTH_DECLARED_SCOPE = (
 def _endpoint_display(row: models.OutboundInvocation) -> str:
     if row.resolution == "unresolved":
         return f"unresolved ({row.placeholder or 'dynamic'})"
+    if row.endpoint_scheme is None and row.endpoint_host is None and row.endpoint_path is not None:
+        return row.endpoint_path  # a call to the application's own origin (React): a path, no host
     port = f":{row.endpoint_port}" if row.endpoint_port is not None else ""
     return f"{row.endpoint_scheme or '?'}://{row.endpoint_host or '?'}{port}{row.endpoint_path or ''}"
 
@@ -354,7 +357,7 @@ def get_repository_entry_point_backend(repository_id: uuid.UUID, db: Session = D
     production_environment = engagement.production_environment if engagement else None
     reach = {r.entry_point_id: r for r in db.query(models.EntryPointBackend).filter(models.EntryPointBackend.repository_id == repository_id)}
     invocations = {i.id: i for i in db.query(models.OutboundInvocation).filter(models.OutboundInvocation.repository_id == repository_id)}
-    projects = {p.id: p.relative_path for p in db.query(models.Project).filter(models.Project.repository_id == repository_id)}
+    projects = {p.id: p.relative_path for p in dotnet_only(db.query(models.Project)).filter(models.Project.repository_id == repository_id)}
 
     by_project: dict[uuid.UUID, list[models.EntryPoint]] = {}
     for row in db.query(models.EntryPoint).filter(models.EntryPoint.repository_id == repository_id, models.EntryPoint.entry_class == "request"):

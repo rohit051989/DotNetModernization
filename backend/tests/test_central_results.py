@@ -26,6 +26,7 @@ from app.results import __main__ as copy_command
 from app.results import conversions, store, views
 from app.results.paging import PageParams, page
 from app.routers import conversion as conversion_router
+from app.routers import structure as structure_router
 from app.routers import workflow_artifacts
 from app.workflow.runtime import artifacts as artifacts_service
 from tests.support import TEST_ENGAGEMENT_ID, CommittedTestEngagement
@@ -235,6 +236,91 @@ class CentralResults(unittest.TestCase):
         self.assertEqual([i["n"] for i in page(self.db, source, {}, pages(q="%"), order="k").items], [2])
         narrowed = page(self.db, source, {}, pages(q="a"), order="k", where="k < 3")
         self.assertEqual((narrowed.total, narrowed.matching), (2, 2))
+
+    # ---- another tech stack's fingerprint (npm): read from its own rows, beside the artifact's
+
+    def npm_project(self, relative_path="web/package.json", tech_stack_id="npm") -> models.Project:
+        project = models.Project(repository_id=self.repo.id, tech_stack_id=tech_stack_id, name="web", relative_path=relative_path,
+                                 extension=".json", structural_type="npm_package", project_format="unknown",
+                                 language="typescript", framework_family="react", framework_version="17.0.2",
+                                 package_management_style="npm", package_reference_count=2, parse_status="success")
+        self.db.add(project)
+        self.db.flush()
+        return project
+
+    def stack_signal(self, project, name, value, category="SOURCE_CONSTRUCT", extractor="ReactCodeExtractor"):
+        self.db.add(models.FingerprintSignal(
+            project_id=project.id, repository_id=self.repo.id, signal_name=name, signal_category=category,
+            signal_type="FILE_PRESENCE", value=value, source_type="PROJECT_FILE", source_path=project.relative_path,
+            evidence_kind="FILE", occurrence_count=1, evidence=[], extractor=extractor, extraction_confidence=1))
+        self.db.flush()
+
+    def fingerprint_artifact(self, minutes=0):
+        execution, step = self.execution()
+        content = {"projects": [], "repositorySignals": [{"name": "WINDOWS_BUILD_PIPELINE", "category": "DEPLOYMENT_INDICATOR",
+                                                           "value": "ci.yml", "sourcePath": "ci.yml", "occurrenceCount": 1}]}
+        return self.artifact(execution, step, "application-fingerprint", content, minutes=minutes)
+
+    def fingerprint(self, artifact):
+        overview = views.get_fingerprint_overview(artifact.id, self.db)
+        categories = {c.category: c.signals for c in overview.categories}
+        listed = {c: [(i["name"], i["value"], i["project"]) for i in
+                      views.list_fingerprint_signals(artifact.id, c, pages(), self.db).items] for c in categories}
+        return overview, categories, listed
+
+    def test_the_fingerprint_views_add_the_npm_rows_to_the_artifacts_signals_for_the_newest_scan(self):
+        project = self.npm_project()
+        self.stack_signal(project, "REACT_CLASS_COMPONENT", "App")
+        self.stack_signal(project, "REACT_PACKAGE_MANAGER", "npm", category="PROJECT_METADATA", extractor="NpmProjectExtractor")
+        self.db.add(models.ProjectFingerprint(project_id=project.id, repository_id=self.repo.id, fingerprint_status="complete",
+                                              scanner_version="npm-1.0.0", analysis_capabilities={}))
+        newest = self.fingerprint_artifact()
+        self.db.commit()
+
+        overview, categories, listed = self.fingerprint(newest)
+
+        self.assertEqual(categories, {"DEPLOYMENT_INDICATOR": 1, "SOURCE_CONSTRUCT": 1, "PROJECT_METADATA": 1})
+        self.assertEqual(listed["SOURCE_CONSTRUCT"], [("REACT_CLASS_COMPONENT", "App", "web/package.json")])
+        self.assertEqual(listed["PROJECT_METADATA"], [("REACT_PACKAGE_MANAGER", "npm", "web/package.json")])
+        self.assertEqual(overview.status_counts, {"COMPLETE": 1})
+
+    def test_an_older_fingerprint_never_claims_the_newest_scans_npm_rows(self):
+        project = self.npm_project()
+        self.stack_signal(project, "REACT_CLASS_COMPONENT", "App")
+        older = self.fingerprint_artifact(minutes=0)
+        newest = self.fingerprint_artifact(minutes=5)
+        self.db.commit()
+
+        self.assertEqual(self.fingerprint(older)[1], {"DEPLOYMENT_INDICATOR": 1})
+        self.assertEqual(self.fingerprint(newest)[1], {"DEPLOYMENT_INDICATOR": 1, "SOURCE_CONSTRUCT": 1})
+
+    def test_leftover_rows_of_a_project_that_is_no_longer_of_another_stack_are_not_shown(self):
+        dotnet = self.npm_project("old/package.json", tech_stack_id=None)
+        self.stack_signal(dotnet, "REACT_CLASS_COMPONENT", "Old")
+        newest = self.fingerprint_artifact()
+        self.db.commit()
+
+        self.assertEqual(self.fingerprint(newest)[1], {"DEPLOYMENT_INDICATOR": 1})
+
+    def test_an_npm_project_page_item_carries_its_build_tool_package_manager_and_node_version(self):
+        project = self.npm_project()
+        for package_id, version in (("webpack", "4.44.2"), ("react-scripts", "4.0.3"), ("react", "17.0.2")):
+            self.db.add(models.PackageAssessment(
+                id=f"{self.tag}:{package_id}", tech_stack_id="npm", repository_id=self.repo.id, project_id=project.id,
+                package_id=package_id, current_version=version, outcome="current", confidence=1))
+        self.stack_signal(project, "REACT_PACKAGE_MANAGER", "pnpm", category="PROJECT_METADATA", extractor="NpmProjectExtractor")
+        self.stack_signal(project, "REACT_NODE_ENGINE", ">=16", category="PROJECT_METADATA", extractor="NpmProjectExtractor")
+        bare = self.npm_project("tools/package.json")
+        self.db.commit()
+
+        items = {i["relative_path"]: i for i in
+                 structure_router.list_repository_projects_page(self.repo.id, None, "npm", pages(), self.db).items}
+
+        self.assertEqual(items["web/package.json"]["build_tool"], {"name": "react-scripts", "version": "4.0.3"})
+        self.assertEqual((items["web/package.json"]["package_manager"], items["web/package.json"]["node_version"]), ("pnpm", ">=16"))
+        self.assertEqual((items["tools/package.json"]["build_tool"], items["tools/package.json"]["package_manager"],
+                          items["tools/package.json"]["node_version"]), (None, None, None))
+        self.assertIsNotNone(bare)
 
     def test_the_work_list_is_paged_and_filtered_by_the_database_as_the_view_showed_it(self):
         projects = [{"projectPath": f"src/P{p:02d}/P{p:02d}.csproj", "projectId": str(uuid.uuid4()), "items": [

@@ -24,6 +24,8 @@ export interface Engagement {
   description: string | null
   target_platform: string | null
   default_posture: string
+  /** The target version of each other runtime, by name (for example { node: '22' }); null or absent: none set. */
+  target_runtimes?: Record<string, string> | null
   status: LifecycleStatus
   created_at: string
   updated_at: string

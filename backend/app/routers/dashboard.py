@@ -21,6 +21,7 @@ from app.items import catalog_export
 from app.items.schemas import CatalogExportSummary
 from app.routers.engagements import compute_coverage
 from app.structure import service as structure_service
+from app.techstacks.filters import on_enabled_stacks
 from app.workflow.runtime import service as runtime_service
 
 router = APIRouter(prefix="/api/engagements", tags=["Dashboard"])
@@ -440,6 +441,7 @@ def get_dashboard(
         .filter(models.Repository.engagement_id == engagement_id, models.Repository.deleted_at.is_(None))
         .all()
     )
+    repos = [r for r in repos if on_enabled_stacks(r.tech_stacks)]   # a stack that is switched off shows nothing
     # Repositories with retirement_status other than 'active' are still
     # registered and scanned — the inventory is useful — but are excluded
     # from modernization scope counts here (15-REPOSITORY-INGEST-UI.md
@@ -565,7 +567,7 @@ def get_dashboard_repositories(
     if q:
         like = f"%{q}%"
         query = query.filter(models.Repository.name.ilike(like) | models.Repository.slug.ilike(like))
-    repos = query.all()
+    repos = [r for r in query.all() if on_enabled_stacks(r.tech_stacks)]
 
     sort_key = sort.lstrip("-") if sort else "name"
     reverse = bool(sort and sort.startswith("-"))

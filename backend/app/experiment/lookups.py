@@ -29,6 +29,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import models
+from app.techstacks.filters import dotnet_sql
 from app.experiment.location import experiment_dir
 
 FILE = "package-lookups.json"
@@ -54,24 +55,26 @@ def _dependency_ids(metadata: dict) -> set[str]:
 
 def snapshot_document(db: Session, repository: models.Repository) -> tuple[dict, list[str]]:
     """(the snapshot document, problems). Problems name answers that are no longer the ones the assessment used."""
-    assessed = db.execute(text("""
-        SELECT lower(package_id), max(assessed_at) FROM package_assessments WHERE repository_id = :r GROUP BY 1"""),
+    assessed = db.execute(text(f"""
+        SELECT lower(package_id), max(assessed_at) FROM package_assessments WHERE repository_id = :r
+          AND {dotnet_sql()} GROUP BY 1"""),
                           {"r": repository.id}).all()
     if not assessed:
         raise SnapshotError(f"{repository.slug} has no dependency assessment: run discovery first")
     assessed_at = max(a for _, a in assessed)
     ids = {i for i, _ in assessed}
-    rows = db.query(models.PackageLookupCache).filter(text("lower(package_id) = ANY(:ids)")).params(ids=sorted(ids)).all()
+    rows = db.query(models.PackageLookupCache).filter(text(f"lower(package_id) = ANY(:ids) AND {dotnet_sql()}")).params(ids=sorted(ids)).all()
     for row in rows:
         ids |= _dependency_ids(row.metadata_)
-    rows = (db.query(models.PackageLookupCache).filter(text("lower(package_id) = ANY(:ids)")).params(ids=sorted(ids))
+    rows = (db.query(models.PackageLookupCache).filter(text(f"lower(package_id) = ANY(:ids) AND {dotnet_sql()}")).params(ids=sorted(ids))
             .order_by(models.PackageLookupCache.package_id, models.PackageLookupCache.feed_url_normalised).all())
     problems = [f"{r.package_id} from {r.feed_url_normalised}: fetched {r.fetched_at.isoformat()}, after the assessment "
                 f"({assessed_at.isoformat()}); the answer the inputs were built from is no longer available"
                 for r in rows if r.fetched_at > assessed_at]
-    looked_up = {(f, i) for f, i in db.execute(text("""
+    looked_up = {(f, i) for f, i in db.execute(text(f"""
         SELECT DISTINCT feed_url, lower(package_id) FROM package_assessments
-        WHERE repository_id = :r AND feed_url IS NOT NULL"""), {"r": repository.id})}
+        WHERE repository_id = :r AND feed_url IS NOT NULL AND {dotnet_sql()}"""),
+        {"r": repository.id})}
     have = {(r.feed_url_normalised, r.package_id.lower()) for r in rows}
     problems += [f"{i} from {f}: the assessment used it, and the lookup cache no longer holds it" for f, i in sorted(looked_up - have)]
     document = {

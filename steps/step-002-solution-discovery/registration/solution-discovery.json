@@ -3,7 +3,7 @@
   "lifecycle_step_no": 2,
   "display_name": "Solution & project discovery",
   "owner_code": "P",
-  "version": "2.1.2",
+  "version": "2.2.0",
   "owner_team": "platform",
   "viewpoint": "DEVELOPMENT",
   "implementation_status": "implemented",
@@ -17,7 +17,7 @@
   "produces": [
     {
       "artifact_type": "solution-project-inventory",
-      "artifact_version": "2.1.0"
+      "artifact_version": "2.2.0"
     }
   ],
   "adapter_type": "process",

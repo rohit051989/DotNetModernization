@@ -24,10 +24,11 @@ says (netstandard2.0 from net461, 1.3 from net46, 1.0 from net45), `any` and
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app import models
+from app.techstacks.filters import dotnet_sql
 
 _NETCORE = re.compile(r"^(?:net|netcoreapp)(\d+)\.(\d+)$")
 _NETSTANDARD = re.compile(r"^netstandard(\d+)\.(\d+)$")
@@ -174,7 +175,8 @@ def dependency_minimums(metadata: dict | None, target: str) -> dict[str, tuple[i
 
 def version_metadata(db: Session, package_id: str, version: str) -> dict | None:
     """A version's cached metadata, from whichever feed cached it."""
-    for row in db.query(models.PackageLookupCache).filter(func.lower(models.PackageLookupCache.package_id) == package_id.lower()):
+    for row in db.query(models.PackageLookupCache).filter(func.lower(models.PackageLookupCache.package_id) == package_id.lower(),
+                                                  text(dotnet_sql())):
         meta = (row.metadata_ or {}).get(version)
         if meta is not None:
             return meta

@@ -76,18 +76,41 @@ vi.mock('../../api/repositories', () => ({
 vi.mock('../../api/conversion', () => ({
   listConversions: () => Promise.resolve({ conversions: [{ number: 1, branch: 'conversion/1', state: 'prepared' }], next: { number: 2 } }),
 }))
+// How often the .NET-only summary reads were made: a React repository makes none.
+const dotnetReads = vi.hoisted(() => ({ soap: 0 }))
 vi.mock('../../api/results', () => ({
-  getSoapSummary: () => Promise.reject(new Error('none')),
+  getSoapSummary: () => {
+    dotnetReads.soap += 1
+    return Promise.reject(new Error('none'))
+  },
   getCompatibilitySummary: () => Promise.reject(new Error('none')),
+  // A React repository's counts: one project, three packages of which two need a change.
+  projectsPage: () => () => Promise.resolve({ total: 1, matching: 1, offset: 0, items: [] }),
+  stackPackagesPage: (_id: string, _stack: string, needsChange?: boolean) => () =>
+    Promise.resolve({ total: needsChange ? 2 : 3, matching: 1, offset: 0, items: [] }),
+  getStackCounts: () => Promise.resolve({ projects: 1, packages: 3, needs_change: 2 }),
 }))
 vi.mock('../../api/scope', () => ({
   getConversionScope: () => Promise.resolve({ totals: { projects: 170, kept: 158, excluded: 12, workItemsOutOfScope: 9, new: 0 } }),
 }))
 vi.mock('../../api/deletion', () => ({ deleteRepositoryHard: vi.fn(), getRepositoryDeletionPlan: vi.fn() }))
 // Whether the repository's machine can build and test its baseline (Part P): set per test.
-const toolchain = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }))
+// The machine's Node and npm, for a React repository: set per test. `reads` counts the toolchain requests made.
+const toolchain = vi.hoisted(() => ({
+  current: null as Record<string, unknown> | null,
+  stack: null as Record<string, unknown> | null,
+  reads: { dotnet: 0, stack: 0 },
+}))
 vi.mock('../../api/toolchain', () => ({
-  getToolchain: () => (toolchain.current ? Promise.resolve(toolchain.current) : Promise.reject(new Error('none'))),
+  getToolchain: () => {
+    toolchain.reads.dotnet += 1
+    return toolchain.current ? Promise.resolve(toolchain.current) : Promise.reject(new Error('none'))
+  },
+  getStackToolchain: () => {
+    toolchain.reads.stack += 1
+    return toolchain.stack ? Promise.resolve(toolchain.stack) : Promise.reject(new Error('none'))
+  },
+  startBaselineVerification: vi.fn(),
 }))
 
 import { RepositoryDetailPage } from './RepositoryDetailPage'
@@ -175,6 +198,48 @@ describe('RepositoryDetailPage tabs', () => {
     await open('/repositories/r')
     expect(screen.queryByTestId('toolchain-header')).toBeNull()
     toolchain.current = null
+  })
+
+  it('a React repository has only the tabs that apply to it, and a link to another opens Overview', async () => {
+    ownership.current = { tech_stacks: ['npm'] }
+    await open('/repositories/r')
+    await click(groups().getByRole('tab', { name: 'Discovery' }))
+    expect(tabs().getAllByRole('tab').map((t) => t.textContent)).toEqual(['Surface', 'Projects & fingerprint · 1 project', 'Dependencies · 2 packages to change', 'Dependency graph', 'Impact', 'Tests'])
+    await click(groups().getByRole('tab', { name: 'Modernization' }))
+    expect(tabs().getAllByRole('tab').map((t) => t.textContent)).toEqual(['Scope · 12 projects excluded', 'Work list · 28 work items', 'Conversion · ready'])
+    // The Node and npm notice and the "Build and test" run are switched off for now (SHOW_REACT_BASELINE).
+    expect(screen.queryByTestId('stack-baseline-npm')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Build and test' })).toBeNull()
+    cleanup()
+    await open('/repositories/r/compatibility')
+    expect(shown()).toEqual(['Overview'])
+    expect(window.location.pathname).toBe('/repositories/r/overview')
+    expect(screen.queryByText('Request entry points')).toBeNull()
+    ownership.current = {}
+  })
+
+  it('a React repository shows no toolchain notice and no build and test run while the switch is off', async () => {
+    ownership.current = { tech_stacks: ['npm'] }
+    // Each notice would be shown if it were asked for: the .NET one says the machine is not ready, the npm one has a result.
+    toolchain.current = {
+      checked: true, ready: false, summary: 'Baseline tests cannot run here: needs the .NET 8 runtime (x64)', missing: [],
+      present: [], host: 'DEVBOX-A', checked_at: '2026-11-03T05:00:00+00:00', held_on: null,
+    }
+    toolchain.stack = { checked: true, ready: false, summary: 'Node is missing', needs: [], machine: { node: null, npm: null } }
+    toolchain.reads = { dotnet: 0, stack: 0 }
+    dotnetReads.soap = 0
+    await open('/repositories/r')
+    expect(screen.queryByTestId('toolchain-header')).toBeNull()
+    expect(screen.queryByTestId('toolchain-notice')).toBeNull()
+    expect(screen.queryByTestId('stack-toolchain')).toBeNull()
+    expect(screen.queryByTestId('stack-baseline-npm')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Build and test' })).toBeNull()
+    // Nothing is asked for the wrong stack, not even before the repository has loaded.
+    expect(toolchain.reads).toEqual({ dotnet: 0, stack: 0 })
+    expect(dotnetReads.soap).toBe(0)
+    toolchain.current = null
+    toolchain.stack = null
+    ownership.current = {}
   })
 
   it('opens on Overview, alone in its group, with no second row, and names it in the address', async () => {

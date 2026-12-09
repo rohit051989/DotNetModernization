@@ -55,6 +55,8 @@ RULES: dict[tuple[str, str], str] = {
     ("POST", "/api/repositories/{repository_id}/deletion"): OWNER,
     ("POST", "/api/repositories/{repository_id}/conversions"): OWNER,
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/verify"): OWNER,
+    # Builds and tests its npm projects, on its machine.
+    ("POST", "/api/repositories/{repository_id}/baseline-verification"): OWNER,
     # The stages before the conversion (app.engine.stages): Check result reads the evidence in its worktree; a skip,
     # with a reason, is the owner's.
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/check"): OWNER,
@@ -82,6 +84,7 @@ ON_ITS_MACHINE = {
     ("POST", "/api/repositories/{repository_id}/deletion"),
     ("POST", "/api/repositories/{repository_id}/conversions"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/verify"),
+    ("POST", "/api/repositories/{repository_id}/baseline-verification"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/check"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/external/redact"),

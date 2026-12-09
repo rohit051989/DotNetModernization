@@ -16,6 +16,8 @@ Explicitly unversioned, and why each is safe without one:
   (deleting what is deleted, or a default that must stay, is refused), each bumping the item's edit_version so any
   copy made before them is stale;
 - an engagement's hard deletion (the name must be typed) and repository changes (owner-only, not shared records);
+- a tech stack's signal support (PUT /api/catalog/tech-stacks/{id}/signal-support/{signal}, admins only): it sets the
+  whole declaration, the extractor and its version, so a repeat writes the same row and no other field is lost;
 - the platform's own writes: the seed and catalog import (app.items.baseline, which never overwrites an edit),
   derived decisions (app.items.coupling), readiness and impact staleness, migrations.
 """

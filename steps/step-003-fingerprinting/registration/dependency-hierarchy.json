@@ -3,7 +3,7 @@
   "lifecycle_step_no": 7,
   "display_name": "Dependency hierarchy",
   "owner_code": "P",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "owner_team": "platform",
   "viewpoint": "DEVELOPMENT",
   "implementation_status": "implemented",
@@ -16,6 +16,7 @@
   ],
   "adapter_type": "process",
   "adapter_config": {
-    "command": ["steps/step-003-fingerprinting/publish/dependency-hierarchy/DependencyHierarchy.Cli.exe"]
+    "command": ["backend/.venv/Scripts/python.exe", "steps/step-003-fingerprinting/dispatch.py", "--hook", "hierarchy",
+                "--original", "steps/step-003-fingerprinting/publish/dependency-hierarchy/DependencyHierarchy.Cli.exe"]
   }
 }

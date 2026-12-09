@@ -8,6 +8,7 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app import models
+from app.techstacks.filters import dotnet_only
 
 
 def get_structure(db: Session, repository_id: uuid.UUID) -> models.RepositoryStructure | None:
@@ -81,8 +82,14 @@ def list_projects(
     project_format: str | None = None,
     standalone: bool | None = None,
     q: str | None = None,
+    tech_stack: str | None = None,
 ) -> list[models.Project]:
-    query = db.query(models.Project).filter(models.Project.repository_id == repository_id)
+    # tech_stack names one other stack's projects (e.g. 'npm'); omitted, the list is .NET's, exactly as before.
+    if tech_stack and tech_stack != 'dotnet':
+        query = db.query(models.Project).filter(models.Project.tech_stack_id == tech_stack)
+    else:
+        query = dotnet_only(db.query(models.Project))
+    query = query.filter(models.Project.repository_id == repository_id)
     if framework_family:
         query = query.filter(models.Project.framework_family == framework_family)
     if project_format:
@@ -98,7 +105,7 @@ def list_projects(
 def list_project_references(db: Session, repository_id: uuid.UUID) -> list[dict]:
     projects = {
         p.id: p.relative_path
-        for p in db.query(models.Project).filter(models.Project.repository_id == repository_id)
+        for p in dotnet_only(db.query(models.Project)).filter(models.Project.repository_id == repository_id)
     }
     if not projects:
         return []

@@ -47,9 +47,17 @@ function TypeChip({ type, count }: { type: TestType; count?: number }) {
   )
 }
 
+// What a test is called in each stack: a React repository's tests are test files (named by their first describe) and the
+// it/test calls in them, where .NET has test classes and test methods (32-TEST-COVERAGE-ASSESSMENT, "React (npm)").
+const NOUNS = {
+  dotnet: { heading: 'Test class', units: 'test classes', units_short: 'classes', methods: 'test methods' },
+  react: { heading: 'Test file', units: 'test files', units_short: 'test files', methods: 'tests' },
+}
+
 /** test-coverage-assessment's Tests section (32-TEST-COVERAGE-ASSESSMENT Part K): CI maturity, test projects
  * and classes by type, the per-project table, and the per-file table. */
-export function RepositoryTestsSection({ repositoryId, localPath, refreshToken }: { repositoryId: string; localPath: string | null; refreshToken: number }) {
+export function RepositoryTestsSection({ repositoryId, localPath, refreshToken, react = false }: { repositoryId: string; localPath: string | null; refreshToken: number; react?: boolean }) {
+  const nouns = NOUNS[react ? 'react' : 'dotnet']
   const [data, setData] = useState<TestsSummary | null>(null)
   const [state, setState] = useState<'loading' | 'ready' | 'not_scanned' | 'error'>('loading')
   const [bucket, setBucket] = useState<TestBucket | 'all'>('all')
@@ -157,7 +165,7 @@ export function RepositoryTestsSection({ repositoryId, localPath, refreshToken }
       {/* Test projects and classes, Part B */}
       <div>
         <h4 className="mb-1 text-[11px] font-medium uppercase tracking-wide text-neutral-400">
-          Tests — {data.summary.testClasses ?? 0} classes, {data.summary.testMethods ?? 0} test methods
+          Tests — {data.summary.testClasses ?? 0} {nouns.units_short}, {data.summary.testMethods ?? 0} {nouns.methods}
         </h4>
         <PagedList<TestProject>
           load={testProjects(repositoryId)}
@@ -185,17 +193,17 @@ export function RepositoryTestsSection({ repositoryId, localPath, refreshToken }
         )}
         {data.counts.test_classes > 0 && (
           <button type="button" onClick={() => setShowClasses((v) => !v)} className="mt-1 text-xs text-violet-600 hover:underline">
-            {showClasses ? 'hide test classes' : `show the ${data.counts.test_classes} test classes and why each is classified`}
+            {showClasses ? `hide ${nouns.units}` : `show the ${data.counts.test_classes} ${nouns.units} and why each is classified`}
           </button>
         )}
         {showClasses && (
-          <PagedList<TestClassRow> load={testClasses(repositoryId)} resetKey={key} noun="test classes" className="mt-1">
+          <PagedList<TestClassRow> load={testClasses(repositoryId)} resetKey={key} noun={nouns.units} className="mt-1">
             {(visible) => (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-xs">
               <thead className="text-neutral-400">
                 <tr>
-                  <th className="py-1 pr-3 font-medium">Test class</th>
+                  <th className="py-1 pr-3 font-medium">{nouns.heading}</th>
                   <th className="py-1 pr-3 font-medium">Type</th>
                   <th className="py-1 pr-3 font-medium">Tests</th>
                   <th className="py-1 font-medium">Why</th>

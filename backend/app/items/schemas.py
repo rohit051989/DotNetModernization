@@ -319,6 +319,10 @@ class CatalogItemOut(BaseModel):
     owner_team: str | None
     status: ItemStatus
     engine_guidance: str | None = None
+    tech_stacks: list[str] = Field(
+        default_factory=list,
+        description="The tech stacks the item has a live binding for, computed from its bindings and not stored on the item. "
+                    "Empty: no binding, which is every item from before tech stacks and applies to .NET.")
     categories: list[dict] | None = Field(None, description="The item's categories (one item plus one category is one "
                                                            "decision), or null.")
     deleted_at: datetime.datetime | None
@@ -433,6 +437,10 @@ class EngagementDecisionUpsert(BaseModel):
             raise ValueError("status cannot be null; omit it to keep the current status")
         return value
 
+    tech_stack_id: str | None = Field(
+        default=None, description="The one tech stack this decision covers, e.g. 'npm'. Omitted or null: every tech stack the "
+                                  "item is bound to (every decision from before tech stacks). It names which decision this "
+                                  "is, so it cannot be changed on an existing one: supersede it and decide again.")
     resolution_id: str | None = None
     candidates_considered: list[str] | None = Field(
         default=None, description="Resolution ids presented at decision time. History only; validation uses the full menu."
@@ -467,6 +475,7 @@ class EngagementDecisionOut(BaseModel):
     engagement_id: str
     item_id: str
     item_name: str
+    tech_stack_id: str | None = Field(default=None, description="The one tech stack the decision covers; null: every tech stack the item is bound to.")
     category: str | None = Field(None, description="The item's category this decision is for (one item plus one "
                                                    "category is one decision); null for the item's own decision.")
     path_file: str | None = Field(None, description="With path_value: the decision for one path, an exception to its "

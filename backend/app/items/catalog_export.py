@@ -44,6 +44,12 @@ baseline.seed_row like any seed — inserting missing rows, updating rows not
 edited since they were seeded, and reporting a conflict on an edited row,
 never overwriting it.
 
+**Signal support per tech stack.** Every `signal_tech_stack_support` row is exported, one file per tech stack, as
+`tech-stacks/<tech-stack-id>.yaml` inside the export folder (a subfolder, so the item files' `*.yaml` listing never
+sees it). An import seeds support from those files first; the copies inside an item's `tech_stacks` block are kept for
+review and are imported only for a row no stack file carries (an export older than the stack files). Two items whose
+copies of one row disagree are reported, and the first in item order is kept.
+
     python -m app.items.catalog_export export [--out DIR]           # default: <repo>/catalog/items
     python -m app.items.catalog_export export --changed [--out DIR] # only the items that differ from the files;
                                                                     # on an installation, the only export allowed
@@ -67,7 +73,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.items import baseline, defaults, impact_rules, readiness
-from app.items.detection import validate_detection
+from app.items.detection import referenced_signal_names, validate_detection
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 EXPORT_COMMAND = "python -m app.items.catalog_export export"
@@ -76,6 +82,7 @@ SOURCE_FILE = "PLATFORM_SOURCE.json"     # app.experiment.instrument.SOURCE_FILE
 DEFAULT_DIR = REPO_ROOT / "catalog" / "items"
 ZIP_PREFIX = "catalog/items/"
 IMPORTED_BY = "catalog import"
+SUPPORT_FOLDER = "tech-stacks"           # <export folder>/tech-stacks/<tech-stack-id>.yaml
 
 
 # ---------- rendering ----------
@@ -135,13 +142,74 @@ def documents(db: Session) -> list[tuple[models.CatalogItem, dict]]:
             "id": resolution.id, **_exported(resolution, "item_id"),
             "derivations": derivations_by_resolution.get(resolution.id, []),
         })
-    return [(item, {"id": item.id, **_exported(item), "resolutions": resolutions_by_item.get(item.id, [])})
+    tech_stacks_by_item = _tech_stack_blocks(db)
+    return [(item, {"id": item.id, **_exported(item), "resolutions": resolutions_by_item.get(item.id, []),
+                    # Present only for an item that has bindings, so every legacy item exports exactly as before.
+                    **({"tech_stacks": tech_stacks_by_item[item.id]} if item.id in tech_stacks_by_item else {})})
             for item in db.query(models.CatalogItem).order_by(models.CatalogItem.id)]
+
+
+def _tech_stack_blocks(db: Session) -> dict[str, dict]:
+    """{item id: {tech stack id: block}}: each binding with its variants (by resolution id) and the signal support of
+    the signals its detection reads (docs/DATA-MODEL-MULTI-TECH-STACK.html, section 7). Keys sort on render, so the
+    export stays deterministic."""
+    variants: dict[tuple, dict] = {}
+    for variant in db.query(models.ResolutionTechStackVariant).order_by(
+            models.ResolutionTechStackVariant.item_id, models.ResolutionTechStackVariant.tech_stack_id,
+            models.ResolutionTechStackVariant.resolution_id):
+        variants.setdefault((variant.item_id, variant.tech_stack_id), {})[variant.resolution_id] = _exported(
+            variant, "item_id")
+    support = {(row.tech_stack_id, row.signal_name): row for row in db.query(models.SignalTechStackSupport)}
+    blocks: dict[str, dict] = {}
+    for binding in db.query(models.ItemTechStackBinding).order_by(
+            models.ItemTechStackBinding.item_id, models.ItemTechStackBinding.tech_stack_id):
+        block = _exported(binding)
+        mine = variants.get((binding.item_id, binding.tech_stack_id))
+        if mine:
+            block["variants"] = mine
+        rows = {name: baseline.content(support[(binding.tech_stack_id, name)])
+                for name in sorted(referenced_signal_names(binding.detection))
+                if (binding.tech_stack_id, name) in support}
+        if rows:
+            block["signal_support"] = rows
+        blocks.setdefault(binding.item_id, {})[binding.tech_stack_id] = block
+    return blocks
 
 
 def export_files(db: Session) -> dict[str, str]:
     """{"<item-id>.yaml": text} for every item, soft-deleted included."""
     return {f"{item.id}.yaml": render(document) for item, document in documents(db)}
+
+
+def support_files(db: Session) -> dict[str, str]:
+    """{"<tech-stack-id>.yaml": text}: every signal support row of each tech stack, whether or not an item reads it."""
+    stacks: dict[str, dict] = {}
+    for row in db.query(models.SignalTechStackSupport).order_by(models.SignalTechStackSupport.tech_stack_id,
+                                                               models.SignalTechStackSupport.signal_name):
+        stacks.setdefault(row.tech_stack_id, {})[row.signal_name] = baseline.content(row)
+    return {f"{stack}.yaml": render({"tech_stack_id": stack, "signal_support": rows}) for stack, rows in stacks.items()}
+
+
+def read_support(in_dir: Path = DEFAULT_DIR) -> dict[str, str]:
+    """The tech stack files of an export folder; empty for an export made before they existed."""
+    folder = in_dir / SUPPORT_FOLDER
+    return {path.name: path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.yaml"))} if folder.is_dir() else {}
+
+
+def _write_support(db: Session, out_dir: Path, report: dict) -> None:
+    files = support_files(db)
+    folder = out_dir / SUPPORT_FOLDER
+    if files:
+        folder.mkdir(exist_ok=True)
+    for name, content in files.items():
+        path, data = folder / name, content.encode("utf-8")
+        if not (path.exists() and path.read_bytes() == data):
+            path.write_bytes(data)
+            report["written"].append(f"{SUPPORT_FOLDER}/{name}")
+    for path in sorted(folder.glob("*.yaml")) if folder.is_dir() else []:
+        if path.name not in files:
+            path.unlink()
+            report["removed"].append(f"{SUPPORT_FOLDER}/{path.name}")
 
 
 # ---------- staleness ----------
@@ -270,6 +338,7 @@ def write(db: Session, out_dir: Path = DEFAULT_DIR) -> dict:
         if path.name not in files:
             path.unlink()
             report["removed"].append(path.name)
+    _write_support(db, out_dir, report)
     report["recorded"] = False
     if out_dir.resolve() == DEFAULT_DIR.resolve():
         record_export(db, out_dir, {name[: -len(".yaml")]: {"hash": _sha(text_), "deleted": yaml.safe_load(text_)["deleted"]}
@@ -374,11 +443,12 @@ def _deleted(values: dict, document: dict) -> dict:
     return {**values, "_deleted_by": document.get("deleted_by") or IMPORTED_BY}
 
 
-def import_files(db: Session, files: dict[str, str]) -> dict:
+def import_files(db: Session, files: dict[str, str], support: dict[str, str] | None = None) -> dict:
     """Imports exported documents through baseline.seed_row: never
     overwrites a row edited since it was seeded. Items first, then
     resolutions, then derivations (foreign keys). Detection is validated
-    against the signal registry exactly as the API does. Flushes; the caller
+    against the signal registry exactly as the API does. `support` is the
+    export's tech stack files (read_support). Flushes; the caller
     commits. Raises ValueError on a malformed export."""
     registered = {row.name: row.evidence_kind for row in db.query(models.SignalRegistryEntry)}
     if not registered:
@@ -423,8 +493,64 @@ def import_files(db: Session, files: dict[str, str]) -> dict:
                 values = {"item_id": document["id"], **{field: derivation[field] for field in derivation_fields}}
                 baseline.seed_row(db, models.ResolutionDerivation, key, _deleted(values, derivation), report)
     db.flush()
+    _import_tech_stacks(db, documents, registered, report, support or {})
+    db.flush()
     defaults.check(db, "catalog import")
     return report
+
+
+def _import_tech_stacks(db: Session, documents: list[dict], registered: dict, report: dict,
+                        support_documents: dict[str, str]) -> None:
+    """The tech stack files' signal support, then the per tech stack blocks: bindings, then their variants
+    (resolutions exist by now), then the support copies no stack file carried. Each goes through baseline.seed_row, so
+    a reseed never overwrites an edited row (rule 10)."""
+    binding_fields = baseline.CONTENT_FIELDS[models.ItemTechStackBinding]
+    variant_fields = [f for f in baseline.CONTENT_FIELDS[models.ResolutionTechStackVariant] if f != "item_id"]
+    support_fields = baseline.CONTENT_FIELDS[models.SignalTechStackSupport]
+    seen: dict[tuple[str, str], tuple[dict, str]] = {}       # (stack, signal) -> (values, where they came from)
+    for name, content in sorted(support_documents.items()):
+        stack_document = yaml.safe_load(content) or {}
+        stack_id = stack_document.get("tech_stack_id")
+        if f"{stack_id}.yaml" != name:
+            raise ValueError(f"{SUPPORT_FOLDER}/{name}: holds tech stack '{stack_id}'; the file name must be "
+                             "<tech-stack-id>.yaml")
+        for signal_name, row in sorted((stack_document.get("signal_support") or {}).items()):
+            values = {field: row[field] for field in support_fields}
+            baseline.seed_row(db, models.SignalTechStackSupport, {"signal_name": signal_name, "tech_stack_id": stack_id},
+                              values, report)
+            seen[(stack_id, signal_name)] = (values, f"{SUPPORT_FOLDER}/{name}")
+    for document in documents:
+        for stack_id, block in sorted((document.get("tech_stacks") or {}).items()):
+            where = f"{document['id']}.yaml tech stack {stack_id}"
+            values = {field: block[field] for field in binding_fields if field in block}
+            values["detection"], _warnings = validate_detection(document["scope"], values["detection"], registered)
+            baseline.seed_row(db, models.ItemTechStackBinding, {"item_id": document["id"], "tech_stack_id": stack_id},
+                              _deleted(values, block), report)
+            db.flush()
+            for resolution_id, variant in sorted((block.get("variants") or {}).items()):
+                variant_values = {"item_id": document["id"],
+                                  **{field: variant[field] for field in variant_fields if field in variant}}
+                impact_rules.checked(variant_values.get("impact_rules"), f"{where} variant {resolution_id}")
+                baseline.seed_row(db, models.ResolutionTechStackVariant,
+                                  {"resolution_id": resolution_id, "tech_stack_id": stack_id},
+                                  _deleted(variant_values, variant), report)
+            for signal_name, support in sorted((block.get("signal_support") or {}).items()):
+                values = {field: support[field] for field in support_fields}
+                first = seen.get((stack_id, signal_name))
+                if first is not None:
+                    if first[0] != values and not first[1].startswith(SUPPORT_FOLDER):
+                        report.setdefault("warnings", []).append(
+                            f"{where}: its copy of the support of '{signal_name}' differs from {first[1]}'s; "
+                            f"{first[1]}'s is kept")
+                    continue
+                baseline.seed_row(db, models.SignalTechStackSupport,
+                                  {"signal_name": signal_name, "tech_stack_id": stack_id}, values, report)
+                seen[(stack_id, signal_name)] = (values, f"{document['id']}.yaml")
+    # Readiness is computed, never taken from a file: each binding from its signals' support, then the item's rollup.
+    db.flush()
+    for document in documents:
+        if document.get("tech_stacks"):
+            readiness.recompute_item(db, db.get(models.CatalogItem, document["id"]))
 
 
 # ---------- round trip ----------
@@ -441,6 +567,7 @@ def roundtrip() -> bool:
 
     with SessionLocal() as db:
         first = export_files(db)
+        first_support = support_files(db)
 
     with Scratch("catalog_roundtrip") as scratch:
         print(f"Fresh schema {scratch.name} created")
@@ -453,13 +580,16 @@ def roundtrip() -> bool:
             registry.sync_from_registry_files(db, _load("extractors.yaml")["extractors"], _load("anticipated_signals.yaml")["signals"])
             db.commit()
             print("  signal registry seeded (no catalog rows)")
-            report = import_files(db, first)
+            report = import_files(db, first, first_support)
             db.commit()
             print(f"  imported, {report['mode']}: {baseline.summary(report)}")
         with Session(scratch.engine) as db:
             second = export_files(db)
+            second_support = support_files(db)
     print(f"Fresh schema {scratch.name} dropped")
 
+    first = {**first, **{f"{SUPPORT_FOLDER}/{n}": v for n, v in first_support.items()}}
+    second = {**second, **{f"{SUPPORT_FOLDER}/{n}": v for n, v in second_support.items()}}
     identical = first == second
     print(f"First export: {len(first)} files, {sum(len(t.encode()) for t in first.values())} bytes; "
           f"second export: {len(second)} files, {sum(len(t.encode()) for t in second.values())} bytes")
@@ -526,7 +656,7 @@ def main() -> None:
         files = read_files(args.source)
         if not files:
             raise SystemExit(f"No <item-id>.yaml files in {args.source}")
-        report = import_files(db, files)
+        report = import_files(db, files, read_support(args.source))
         if args.dry_run:
             db.rollback()
         else:
@@ -535,6 +665,8 @@ def main() -> None:
         for key in ("inserted", "updated", "kept_edits"):
             for label in report[key]:
                 print(f"  {key}: {label}")
+        for warning in report.get("warnings", []):
+            print(f"  warning: {warning}")
         if report["conflicts"]:
             print(baseline.format_conflicts(report["conflicts"]))
 

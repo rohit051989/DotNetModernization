@@ -24,6 +24,7 @@ from app import models
 from app.db import get_db
 from app.errors import ErrorResponse, error
 from app.results.paging import PageOut, PageParams, page
+from app.techstacks.filters import dotnet_sql
 
 router = APIRouter(prefix="/api", tags=["Compatibility"])
 
@@ -107,11 +108,12 @@ def _item_rows(where: str) -> str:
         join projects p on p.id = o.project_id
         left join item_resolutions d on d.item_id = i.id and d.is_default and d.deleted_at is null
         where o.repository_id = :r and o.detection_state = 'found' and {where}
+          and {dotnet_sql('p')}
     """
 
 
 def _windows_package_rows() -> str:
-    return """
+    return f"""
         select jsonb_build_object('kind', 'package', 'id', a.id, 'itemId', null, 'itemName', a.package_id,
                                   'treatment', 'blocker', 'category', 'dependencies', 'project', p.relative_path,
                                   'file', null, 'value', a.current_version, 'certainty', 'confirmed',
@@ -121,6 +123,7 @@ def _windows_package_rows() -> str:
         from package_assessments a
         join projects p on p.id = a.project_id
         where a.repository_id = :r
+          and {dotnet_sql('a')}
           and (lower(a.package_id) = any(:exact)
                or exists (select 1 from unnest(cast(:prefix as text[])) pre where lower(a.package_id) like pre || '%'))
     """

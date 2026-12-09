@@ -19,6 +19,7 @@ from app import models
 from app.auth import machine as host_machine
 from app.scope import service as scope_service
 from app.toolchain import machine, needs
+from app.techstacks.filters import dotnet_sql
 
 WEB_APPLICATION = "Microsoft.WebApplication.targets"
 
@@ -26,9 +27,9 @@ WEB_APPLICATION = "Microsoft.WebApplication.targets"
 def projects_for(db: Session, repository: models.Repository) -> list[dict]:
     """The repository's projects in scope, as app.toolchain.needs takes them, by path."""
     excluded = scope_service.excluded_paths(db, repository.id)
-    rows = db.execute(text("""
+    rows = db.execute(text(f"""
         SELECT id, relative_path, project_format, project_sdk, target_framework_raw, target_frameworks_raw
-        FROM projects WHERE repository_id = :r ORDER BY relative_path"""), {"r": repository.id}).all()
+        FROM projects WHERE repository_id = :r AND {dotnet_sql()} ORDER BY relative_path"""), {"r": repository.id}).all()
     sdk = {r.id: r.project_sdk or "" for r in rows}
     references: dict = {}
     for source, target in db.execute(text("""

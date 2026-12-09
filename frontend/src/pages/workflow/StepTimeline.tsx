@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react'
 import { getArtifact } from '../../api/workflow'
 import { CopyButton } from '../../components/CopyButton'
 import { LimitedList } from '../../components/LimitedList'
+import { isNotApplicable } from '../../components/stepStatus'
 import { OwnerCodeBadge, StubChip, GateChip, CarriedForwardChip, SkipReasonChip } from '../../components/WorkflowBadges'
 import type { ArtifactSummary, StepExecution } from '../../types/workflow'
 import { ArtifactContentView } from './artifacts/ArtifactContentView'
+import { counted } from '../repositories/repositoryTabs'
 import { LlmStepPanel } from './LlmCategoryMapping'
 
 function formatDuration(seconds: number | null): string {
@@ -124,6 +126,11 @@ interface StepTimelineProps {
 export function StepTimeline({ steps, artifactsById, localPath, onViewArtifact, repositoryId = null }: StepTimelineProps) {
   const displayNames = Object.fromEntries(steps.map((s) => [s.step_name, s.display_name]))
   const [manualExpanded, setManualExpanded] = useState<Record<string, boolean>>({})
+  // A step whose `when:` condition was false (a .NET-only step on a React repository) is hidden: it did not apply, and
+  // listing it only adds noise. A line below says how many, and shows them on request.
+  const [showNotApplicable, setShowNotApplicable] = useState(false)
+  const notApplicable = steps.filter(isNotApplicable)
+  const listed = showNotApplicable ? steps : steps.filter((s) => !isNotApplicable(s))
 
   function isExpanded(step: StepExecution): boolean {
     const manual = manualExpanded[step.step_execution_id]
@@ -137,7 +144,17 @@ export function StepTimeline({ steps, artifactsById, localPath, onViewArtifact, 
 
   return (
     <div className="space-y-0">
-      <LimitedList items={steps} name={(s) => [s.display_name, s.step_name]} noun="steps">
+      {notApplicable.length > 0 && (
+        <p className="mb-3 text-xs text-neutral-500">
+          {showNotApplicable
+            ? `Showing ${counted(notApplicable.length, 'step')} that did not apply to this repository.`
+            : `${counted(notApplicable.length, 'step does', 'steps do')} not apply to this repository and ${notApplicable.length === 1 ? 'is' : 'are'} hidden.`}{' '}
+          <button type="button" onClick={() => setShowNotApplicable((v) => !v)} className="text-violet-600 hover:underline">
+            {showNotApplicable ? 'Hide them' : 'Show them'}
+          </button>
+        </p>
+      )}
+      <LimitedList items={listed} name={(s) => [s.display_name, s.step_name]} noun="steps">
         {(visible) =>
           visible.map((step, index) => (
             <div key={step.step_execution_id} className="relative flex gap-3 pb-4">

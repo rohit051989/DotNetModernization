@@ -1,7 +1,9 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { ApiError } from '../api/client'
 import { createEngagement } from '../api/catalog'
+import { listTechStacks } from '../api/items'
 import type { Engagement } from '../types/catalog'
+import type { TechStack } from '../types/items'
 import { Drawer } from './Drawer'
 import { Field, inputClass } from './FormField'
 
@@ -26,10 +28,22 @@ export function NewEngagementDrawer({ onClose, onCreated }: NewEngagementDrawerP
   const [id, setId] = useState('')
   const [idEdited, setIdEdited] = useState(false)
   const [targetFramework, setTargetFramework] = useState('net10.0')
+  // The runtimes of the tech stacks that are switched on, each with a target version to set. None while only .NET is in use,
+  // and then the form is exactly as it was.
+  const [runtimeStacks, setRuntimeStacks] = useState<TechStack[]>([])
+  const [runtimes, setRuntimes] = useState<Record<string, string>>({})
   const [targetPlatform, setTargetPlatform] = useState('')
   const [description, setDescription] = useState('')
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    listTechStacks()
+      .then((rows) => { if (!cancelled) setRuntimeStacks(rows.filter((s) => s.enabled && s.runtime)) })
+      .catch(() => { if (!cancelled) setRuntimeStacks([]) })
+    return () => { cancelled = true }
+  }, [])
 
   const effectiveId = idEdited ? id : idFromName(name)
 
@@ -42,6 +56,9 @@ export function NewEngagementDrawer({ onClose, onCreated }: NewEngagementDrawerP
         id: effectiveId,
         client_name: name,
         target_framework: targetFramework.trim(),
+        ...(Object.values(runtimes).some((v) => v.trim() !== '')
+          ? { target_runtimes: Object.fromEntries(Object.entries(runtimes).filter(([, v]) => v.trim() !== '').map(([k, v]) => [k, v.trim()])) }
+          : {}),
         target_platform: targetPlatform.trim() || null,
         description: description.trim() || null,
       })
@@ -87,6 +104,18 @@ export function NewEngagementDrawer({ onClose, onCreated }: NewEngagementDrawerP
           </datalist>
           <p className="mt-1 text-xs text-neutral-500">The .NET version the estate moves to; every package is checked against it.</p>
         </Field>
+        {runtimeStacks.map((stack) => (
+          <Field key={stack.id} label={`${stack.display_name}: target ${stack.runtime} version (optional)`} error={errors.target_runtimes}>
+            <input
+              className={`${inputClass(!!errors.target_runtimes)} font-mono`}
+              value={runtimes[stack.runtime ?? ''] ?? ''}
+              onChange={(e) => setRuntimes((current) => ({ ...current, [stack.runtime ?? '']: e.target.value }))}
+              placeholder="22"
+              aria-label={`${stack.display_name} target ${stack.runtime} version`}
+            />
+            <p className="mt-1 text-xs text-neutral-500">The {stack.runtime} version a conversion of its projects targets.</p>
+          </Field>
+        ))}
         <Field label="Target platform (optional)">
           <input className={inputClass(false)} value={targetPlatform} onChange={(e) => setTargetPlatform(e.target.value)} placeholder="OpenShift 4" />
         </Field>

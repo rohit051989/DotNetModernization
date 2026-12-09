@@ -59,8 +59,10 @@ TABLES: dict[str, tuple[tuple[str, ...], str | None, tuple[str, ...]]] = {
     "extractors": (("name",), None, ()),
     "patterns": (("id",), None, ("version",)),
     "target_state_options": (("id",), None, ("version",)),
-    "catalog_items": (("id",), None, ("seeded_hash", "seeded_fields", "version")),
-    "item_resolutions": (("id",), None, ("seeded_hash", "seeded_fields")),
+    # edit_version counts the edits made in one database (the If-Match check, app.auth.versions). The export does not
+    # carry it, so a database edited in the UI always counts higher than a fresh one: it is not content.
+    "catalog_items": (("id",), None, ("seeded_hash", "seeded_fields", "version", "edit_version")),
+    "item_resolutions": (("id",), None, ("seeded_hash", "seeded_fields", "edit_version")),
     "resolution_derivations": (("resolution_id", "dependent_item_id"), None, ("seeded_hash", "seeded_fields")),
     "conversion_recipes": (("id",), None, ()),
     "conversion_recipe_steps": (("recipe_id", "step_id"), None, ()),

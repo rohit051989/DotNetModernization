@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { RepositoryDetail } from '../../types/repositories'
-import type { TabSlug } from './repositoryTabs'
+import { REACT_HIDDEN_TABS, type TabSlug } from './repositoryTabs'
 import type { KeyFigure, RepositorySummary } from './useRepositorySummary'
 
 interface OverviewProps {
@@ -9,19 +9,24 @@ interface OverviewProps {
   /** The summary cards: size, files, main language, projects, request entry points and the rest. */
   tiles: ReactNode
   onOpenTab: (tab: TabSlug) => void
+  /** A React repository: no inbound surface and no SOAP or Linux compatibility, so those cards are not drawn. */
+  react?: boolean
 }
 
 /** The Overview tab: the repository's summary cards, then the key figure from each tab, each a link into its tab. */
-export function RepositoryOverview({ repo, summary, tiles, onOpenTab }: OverviewProps) {
-  const figures: { label: string; tab: TabSlug; figure: KeyFigure | undefined; awaiting: string }[] = [
+export function RepositoryOverview({ repo, summary, tiles, onOpenTab, react = false }: OverviewProps) {
+  // dotnetOnly: a figure a React repository does not have although its tab is shown (its Surface tab lists outbound
+  // calls only, so it has no request entry points).
+  const all: { label: string; tab: TabSlug; figure: KeyFigure | undefined; awaiting: string; dotnetOnly?: boolean }[] = [
     { label: 'Work items', tab: 'work-list', figure: summary.workItems, awaiting: 'item-detection has not run' },
-    { label: 'Request entry points', tab: 'surface', figure: summary.requestEntryPoints, awaiting: 'entry-point-inventory has not run' },
+    { label: 'Request entry points', tab: 'surface', figure: summary.requestEntryPoints, awaiting: 'entry-point-inventory has not run', dotnetOnly: true },
     { label: 'Dependencies needing change', tab: 'dependencies', figure: summary.dependenciesNeedingChange, awaiting: 'dependency-assessment has not run' },
     { label: 'Compatibility issues', tab: 'compatibility', figure: summary.compatibilityIssues, awaiting: 'the repository has not been scanned yet' },
     { label: 'Unused code', tab: 'unused-code-and-vulnerability-analysis', figure: summary.unusedCode, awaiting: 'unused-code-and-vulnerability-analysis has not run' },
     { label: 'Conversion', tab: 'conversion', figure: summary.conversion, awaiting: 'no conversion yet' },
     { label: 'Latest execution', tab: 'executions', figure: summary.latestExecution, awaiting: 'discovery has not run' },
   ]
+  const figures = react ? all.filter(({ tab, dotnetOnly }) => !dotnetOnly && !REACT_HIDDEN_TABS.includes(tab)) : all
 
   return (
     <div className="space-y-4">
@@ -66,7 +71,7 @@ export function RepositoryOverview({ repo, summary, tiles, onOpenTab }: Overview
                   <span className="text-neutral-300">—</span>
                 )}
               </span>
-              <span className="block truncate text-xs text-neutral-500">{figure?.loading ? 'counting compatibility issues…' : figure ?(figure.detail ?? ' ') : awaiting}</span>
+              <span className="block truncate text-xs text-neutral-500">{figure?.loading ? (figure.detail ?? 'loading…') : figure ? (figure.detail ?? ' ') : awaiting}</span>
               <span className="mt-0.5 block text-[11px] text-violet-600">Open {tabLabel(tab)} →</span>
             </button>
           )

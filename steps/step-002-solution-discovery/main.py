@@ -24,13 +24,13 @@ import uuid
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from discovery import artifact_scanner, framework, persistence, project_parser, solution_parser
+from discovery import artifact_scanner, framework, persistence, solution_parser, stacks
 from discovery.progress import Progress
 from discovery.paths import walk_files
 from discovery.project_parser import OUT_OF_SCOPE_STRUCTURAL_TYPES
 
 ARTIFACT_TYPE = "solution-project-inventory"
-ARTIFACT_VERSION = "2.1.0"
+ARTIFACT_VERSION = "2.2.0"  # 2.2.0: optional `stack_projects` (other tech stacks' projects); 2.1.0 had none
 
 _WINDOWS_DRIVE_RE = re.compile(r"^/[A-Za-z]:")
 
@@ -88,6 +88,50 @@ def project_id_for(repository_id: str, relative_path: str) -> str:
     return str(uuid.uuid5(PROJECT_ID_NAMESPACE, f"{repository_id}:{relative_path.replace(chr(92), '/').lower()}"))
 
 
+def _stack_project_row(project: dict, repository_id: str) -> dict:
+    """A `projects` row for a project of another tech stack, with the columns that table already has (nothing is
+    added to it: docs/DATA-MODEL-MULTI-TECH-STACK.html). What the MSBuild columns mean has no equivalent here and stays
+    NULL; the format is the existing 'unknown'."""
+    return {
+        "id": project_id_for(repository_id, project["relative_path"]),
+        "tech_stack_id": project["tech_stack_id"],
+        "name": project["name"],
+        "relative_path": project["relative_path"],
+        "extension": project["extension"],
+        "structural_type": "npm_package" if project["tech_stack_id"] == "npm" else f"{project['tech_stack_id']}_project",
+        "project_format": "unknown",
+        "language": project["language"],
+        "framework_family": project["framework"],
+        "framework_version": project["framework_version"],
+        "package_reference_count": len(project["packages"]),
+        "package_management_style": "npm",
+        "parse_status": project["parse_status"],
+        "parse_warnings": project["parse_warnings"],
+    }
+
+
+# The `project_packages` table has no column for which section of package.json declared a package, and none is added
+# (docs/DATA-MODEL-MULTI-TECH-STACK.html). A package named in two sections is stored once, from the section that
+# matters most at runtime; the artifact keeps every section.
+_SECTION_PRIORITY = {"dependencies": 0, "peerDependencies": 1, "optionalDependencies": 2, "devDependencies": 3}
+
+
+def _stack_package_rows(project: dict, repository_id: str) -> list[dict]:
+    project_id = project_id_for(repository_id, project["relative_path"])
+    chosen: dict[str, dict] = {}
+    for package in project["packages"]:
+        current = chosen.get(package["package_name"])
+        if current is None or _SECTION_PRIORITY.get(package["declaration_source"], 9) < _SECTION_PRIORITY.get(
+                current["declaration_source"], 9):
+            chosen[package["package_name"]] = package
+    return [
+        {"id": _new_id(), "project_id": project_id, "tech_stack_id": project["tech_stack_id"],
+         "package_name": name, "version_raw": package["version_raw"], "declaration_source": "package_json",
+         "target_framework_raw": None, "is_malformed": package["is_malformed"]}
+        for name, package in sorted(chosen.items())
+    ]
+
+
 def _now_iso() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
@@ -124,13 +168,16 @@ def _scan(repo_root: Path, inventory: dict, repository_id: str, progress: Progre
         parsed_solutions.append(solution_parser.parse(p, repo_root))
 
     progress.phase("find projects")
-    project_paths = project_parser.find_project_files(repo_root)
+    # The .NET discovery, behind the per-stack interface (discovery/stacks.py). Other stacks' projects are not read
+    # here yet: they need an artifact version that can carry them.
+    discovery = stacks.dotnet()
+    project_paths = discovery.find_project_files(repo_root)
     # Each project file is parsed once, however many solutions include it (release 5).
     progress.phase("projects", len(project_paths))
     parsed_projects_raw = []
     for p in project_paths:
         progress.begin(p.relative_to(repo_root).as_posix(), "project")
-        parsed_projects_raw.append(project_parser.parse(p, repo_root))
+        parsed_projects_raw.append(discovery.parse(p, repo_root))
     progress.phase("relate")
 
     # Ids stable across rescans (project_id_for), indexed by lowercased
@@ -368,6 +415,27 @@ def _scan(repo_root: Path, inventory: dict, repository_id: str, progress: Progre
     artifact_projects.sort(key=lambda p: p["relative_path"])
     artifact_project_references.sort(key=lambda r: (r["source_relative_path"], r["raw_path"]))
 
+    # ---- Other tech stacks (2.2.0): only the packs ENABLED_TECH_STACKS names; none by default, and then nothing here
+    # runs or changes. Their projects go in their own array, never in `projects`, so a reader that knows only .NET is
+    # unaffected, and they are not written to the database yet.
+    artifact_stack_projects = []
+    packs, pack_problems = stacks.load_packs()
+    for pack in packs:
+        progress.phase(f"{pack.stack_id} projects")
+        for p in pack.find_project_files(repo_root):
+            progress.begin(p.relative_to(repo_root).as_posix(), "project")
+            artifact_stack_projects.append(pack.parse(p, repo_root))
+    # One tech stack per repository (for now): a repository with .NET projects is a .NET repository, and the projects of
+    # other stacks it holds (tooling, a bundled front end) are left out, said once as a diagnostic below. A repository
+    # with none is of the one other stack it has. Every step after this one reads the projects table, so it sees one stack.
+    ignored_stack_projects: list[dict] = []
+    if db_projects and artifact_stack_projects:
+        ignored_stack_projects, artifact_stack_projects = artifact_stack_projects, []
+    artifact_stack_projects.sort(key=lambda p: (p["tech_stack_id"], p["relative_path"]))
+    db_stack_projects =[_stack_project_row(p, repository_id) for p in artifact_stack_projects]
+    db_stack_packages = [row for p in artifact_stack_projects for row in _stack_package_rows(p, repository_id)]
+    scanned_stacks = [pack.stack_id for pack in packs]
+
     # ---- Supporting artifacts ----
     progress.phase("artifacts")
     repository_artifacts = artifact_scanner.scan(repo_root)
@@ -459,11 +527,22 @@ def _scan(repo_root: Path, inventory: dict, repository_id: str, progress: Progre
         if p["structural_type"] == "unknown_project"
     ]
 
+    # A pack that was named but could not be used is said so, once, in the step's own output; .NET went on regardless.
+    diagnostics += [{"level": "info", "code": "TECH_STACK_PACK_PROBLEM", "message": m, "ref": None} for m in pack_problems]
+    if ignored_stack_projects:
+        shown = ", ".join(p["relative_path"] for p in ignored_stack_projects[:5])
+        diagnostics.append({"level": "info", "code": "MIXED_TECH_STACKS", "ref": None,
+                            "message": f"The repository holds .NET projects and {len(ignored_stack_projects)} project(s) of another tech "
+                                       f"stack ({shown}{', ...' if len(ignored_stack_projects) > 5 else ''}). A repository is of one "
+                                       "tech stack for now: it is treated as .NET and those projects are left out."})
+
     slug = inventory.get("slug", "repository")
     if solution_count == 0 and project_file_count == 0:
         scan_status, exit_status = "complete", "COMPLETED"
         exit_message = f"Repository '{slug}' contains no .NET solution or project files."
-        diagnostics = []
+        if artifact_stack_projects:
+            exit_message += f" It has {len(artifact_stack_projects)} project(s) of other tech stacks."
+        diagnostics = [d for d in diagnostics if d["code"] == "TECH_STACK_PACK_PROBLEM"]
     elif recognized_projects and len(failed_recognized_projects) == len(recognized_projects):
         scan_status, exit_status = "failed", "FAILED"
         exit_message = "Every project file failed to parse."
@@ -520,6 +599,11 @@ def _scan(repo_root: Path, inventory: dict, repository_id: str, progress: Progre
         "artifact_projects": artifact_projects,
         "artifact_project_references": artifact_project_references,
         "artifact_repository_artifacts": artifact_repository_artifacts,
+        "artifact_stack_projects": artifact_stack_projects,
+        "tech_stack": "dotnet" if db_projects or not artifact_stack_projects else artifact_stack_projects[0]["tech_stack_id"],
+        "db_stack_projects": db_stack_projects,
+        "db_stack_packages": db_stack_packages,
+        "scanned_stacks": scanned_stacks,
     }
 
 
@@ -574,6 +658,9 @@ def _run_scan(context: dict, inventory: dict, repository_id, repo_root: Path, no
             project_references=outcome["db_project_references"],
             project_packages=outcome["db_project_packages"],
             repository_artifacts=outcome["db_repository_artifacts"],
+            stack_projects=outcome["db_stack_projects"],
+            stack_packages=outcome["db_stack_packages"],
+            scanned_stacks=outcome["scanned_stacks"],
         )
 
     result = {
@@ -582,6 +669,9 @@ def _run_scan(context: dict, inventory: dict, repository_id, repo_root: Path, no
         "exit_message": outcome["exit_message"],
         "metrics": outcome["metrics"],
         "diagnostics": outcome["diagnostics"],
+        # The repository's one tech stack, for the job's `when:` conditions on the steps that exist for one stack only
+        # (a repository is of one stack: see "One tech stack per repository" in 19-SOLUTION-DISCOVERY.md).
+        "job_context_updates": {"tech_stack": outcome["tech_stack"]},
     }
 
     if outcome["exit_status"] == "FAILED":
@@ -605,6 +695,10 @@ def _run_scan(context: dict, inventory: dict, repository_id, repo_root: Path, no
         "repository_artifacts": outcome["artifact_repository_artifacts"],
         "parse_warnings": outcome["structure"]["parse_warnings"],
     }
+    # 2.2.0: the projects of other tech stacks, present only when a pack found some (so a .NET-only repository's
+    # artifact differs from 2.1.0 in its version alone).
+    if outcome["artifact_stack_projects"]:
+        artifact["stack_projects"] = outcome["artifact_stack_projects"]
     # generated_at deliberately excluded from the file — see step 1's
     # repository-inventory.json for the same rationale — so unchanged input
     # yields an identical checksum. Carried in the output's metadata instead.

@@ -25,6 +25,7 @@ from app.repositories.schemas import (
     RepositoryUpdate,
 )
 from app.steps import repository_ingest
+from app.techstacks.filters import on_enabled_stacks
 
 MAX_SCAN_ENTRIES = 20_000
 
@@ -783,8 +784,14 @@ def list_repositories(
     criticality: str | None = None,
     retirement_status: str | None = None,
     q: str | None = None,
+    tech_stack: str | None = None,
 ) -> list[models.Repository]:
     query = db.query(models.Repository).filter(models.Repository.engagement_id == engagement_id)
+    if tech_stack:
+        has_stack = models.Repository.tech_stacks.contains([tech_stack])
+        # A repository with no recorded stacks is a legacy one, which is .NET.
+        query = query.filter(or_(has_stack, models.Repository.tech_stacks.is_(None)) if tech_stack == "dotnet"
+                             else has_stack)
     if not include_deleted:
         query = query.filter(models.Repository.deleted_at.is_(None))
     if ingest_status:
@@ -802,7 +809,8 @@ def list_repositories(
                 models.Repository.technical_owner.ilike(like),
             )
         )
-    return query.order_by(models.Repository.name).all()
+    # A repository of a tech stack that is not switched on is hidden (ENABLED_TECH_STACKS).
+    return [r for r in query.order_by(models.Repository.name).all() if on_enabled_stacks(r.tech_stacks)]
 
 
 def update_repository(repo: models.Repository, payload: RepositoryUpdate) -> None:

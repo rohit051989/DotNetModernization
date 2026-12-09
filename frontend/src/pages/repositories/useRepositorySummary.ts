@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { listConversions } from '../../api/conversion'
 import { listRepositoryExecutions } from '../../api/repositories'
-import { getCompatibilitySummary, getSoapSummary } from '../../api/results'
+import { getCompatibilitySummary, getSoapSummary, getStackCounts } from '../../api/results'
 import type { CompatibilitySummary } from '../../types/compatibility'
 import { getConversionScope } from '../../api/scope'
 import type { Conversions } from '../../types/conversion'
@@ -10,6 +10,7 @@ import type { JobExecution } from '../../types/workflow'
 import { num, obj } from '../workflow/artifacts/adapters'
 import { unusedCodeFigure } from './codeAnalysisCounts'
 import type { LatestArtifact, PageArtifactType } from './useLatestArtifacts'
+import { NPM_STACK } from './repositoryTabs'
 
 /** One key figure: a number or word, what it is, and whether it calls for attention. Undefined while unknown. */
 export interface KeyFigure {
@@ -49,15 +50,34 @@ export function useRepositorySummary(
   refreshToken: number,
   /** Whether the repository moves from Windows to Linux (hosting.ts): when it does not, Linux findings are not counted. */
   showLinux = true,
+  /** A React repository: its projects and packages are counted from its own stack's rows, and the .NET reads are not made.
+   * Undefined while the repository is still loading: nothing is read until it is known which reads apply. */
+  react: boolean | undefined,
 ): RepositorySummary {
   const [soap, setSoap] = useState<SoapSummary | null | undefined>(undefined)
   const [compatibility, setCompatibility] = useState<CompatibilitySummary | null | undefined>(undefined)
   const [conversions, setConversions] = useState<Conversions | null | undefined>(undefined)
   const [executions, setExecutions] = useState<JobExecution[] | undefined>(undefined)
   const [scope, setScope] = useState<RepositorySummary['scope'] | null>(undefined)
+  const [stackCounts, setStackCounts] = useState<{ projects: number; packages: number; change: number } | null>(null)
 
   useEffect(() => {
     let live = true
+    // A new repository's counts are its own: the last one's are not shown while they load.
+    setStackCounts(null)
+    if (react === undefined) return
+    if (react) {
+      getStackCounts(repositoryId, NPM_STACK).then(
+        (c) => live && setStackCounts({ projects: c.projects, packages: c.packages, change: c.needs_change }),
+        () => live && setStackCounts(null),
+      )
+      listConversions(repositoryId).then((r) => live && setConversions(r), () => live && setConversions(null))
+      listRepositoryExecutions(repositoryId).then((r) => live && setExecutions(r), () => live && setExecutions([]))
+      getConversionScope(repositoryId).then((r) => live && setScope(r.totals), () => live && setScope(null))
+      return () => {
+        live = false
+      }
+    }
     getSoapSummary(repositoryId).then((r) => live && setSoap(r), () => live && setSoap(null))
     getCompatibilitySummary(repositoryId).then((r) => live && setCompatibility(r), () => live && setCompatibility(null))
     listConversions(repositoryId).then((r) => live && setConversions(r), () => live && setConversions(null))
@@ -66,7 +86,7 @@ export function useRepositorySummary(
     return () => {
       live = false
     }
-  }, [repositoryId, refreshToken])
+  }, [repositoryId, refreshToken, react])
 
   const summary: RepositorySummary = {}
   const work = artifacts['item-occurrences']
@@ -77,9 +97,16 @@ export function useRepositorySummary(
   }
   const codeAnalysis = artifacts['unused-code-and-vulnerability-analysis']
   if (codeAnalysis) summary.unusedCode = unusedCodeFigure(codeAnalysis.data)
-  const inbound = artifacts['entry-point-inventory']
+  const inbound = react ? undefined : artifacts['entry-point-inventory']
   if (inbound) summary.requestEntryPoints = { value: num(obj(inbound.data.summary).requestEntryPointCount) }
-  const dependencies = artifacts['dependency-assessment']
+  const dependencies = react ? undefined : artifacts['dependency-assessment']
+  if (react && stackCounts) {
+    summary.dependenciesNeedingChange = {
+      value: stackCounts.change,
+      detail: `of ${stackCounts.packages}`,
+      tone: stackCounts.change > 0 ? 'amber' : undefined,
+    }
+  }
   if (dependencies) {
     const s = obj(dependencies.data.summary)
     const outcomes = obj(s.countByOutcome)
@@ -93,9 +120,11 @@ export function useRepositorySummary(
   }
   // A repository that is not moving from Windows to Linux has no Linux tab, so its Linux findings are not counted.
   const linuxCounted = showLinux ? compatibility : null
-  if (soap === undefined || (showLinux && compatibility === undefined)) {
+  if (react) {
+    // No SOAP or Linux compatibility for a React repository: the figure is not drawn.
+  } else if (soap === undefined || (showLinux && compatibility === undefined)) {
     // The total is the sum of two reads: nothing is shown until both have come back (or failed).
-    summary.compatibilityIssues = { value: '', loading: true }
+    summary.compatibilityIssues = { value: '', loading: true, detail: 'counting compatibility issues…' }
   } else if (soap || linuxCounted) {
     // Counted by the server, and the same numbers as the Compatibility tab's inner tabs (SOAP calls, and Linux
     // findings when that tab is shown), so the total is what the tab shows. The tone says when a SOAP call needs change.
@@ -108,7 +137,10 @@ export function useRepositorySummary(
       tone: soapChange > 0 || (linuxCounted?.linux_blockers ?? 0) > 0 ? 'amber' : undefined,
     }
   }
-  if (conversions) {
+  if (conversions === undefined) {
+    // Reading the conversions looks at each one's worktree, which takes a few seconds: say so, never "no conversion yet".
+    summary.conversion = { value: '', loading: true, detail: 'reading conversions…' }
+  } else if (conversions) {
     const newest = conversions.conversions[0]
     summary.conversion = newest
       ? { value: CONVERSION_STATE[newest.state] ?? newest.state, detail: `conversion ${newest.number} · ${newest.branch}` }
@@ -129,6 +161,8 @@ export function useRepositorySummary(
   }
   if (scope) summary.scope = scope
   const inventory = artifacts['solution-project-inventory']
-  if (inventory) summary.projects = num(obj(inventory.data.summary).project_file_count)
+  if (react) {
+    if (stackCounts) summary.projects = stackCounts.projects
+  } else if (inventory) summary.projects = num(obj(inventory.data.summary).project_file_count)
   return summary
 }

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.conversion import planner
+from app.techstacks.filters import dotnet_sql
 from app.paths import decisions as path_decisions, types as path_types
 
 # "Conversion ordering (docs/28 Part E): ... runs BEFORE x / runs AFTER x / runs as ONE UNIT with x / runs FIRST".
@@ -642,7 +643,7 @@ def _lookup(db: Session, package_id: str, version: str, target: str | None) -> d
     is `known: False`, and declaring it lets the next scan assess it."""
     from app.conversion import frameworks
 
-    rows = db.execute(text("SELECT versions, metadata FROM package_lookup_cache WHERE lower(package_id) = lower(:p)"),
+    rows = db.execute(text(f"SELECT versions, metadata FROM package_lookup_cache WHERE lower(package_id) = lower(:p) AND {dotnet_sql()}"),
                       {"p": package_id}).all()
     if not rows or not target:
         return {"known": bool(rows), "current_supported": None, "newest_supporting": None, "fallback_only": False}
@@ -699,19 +700,19 @@ def collect(db: Session, repository: models.Repository) -> dict:
     r = repository.id
     scope = scope_service.for_conversion(db, repository)
     excluded = set(scope["excluded"])
-    every = db.execute(text("SELECT relative_path FROM projects WHERE repository_id = :r"), {"r": r}).scalars().all()
+    every = db.execute(text(f"SELECT relative_path FROM projects WHERE repository_id = :r AND {dotnet_sql()}"), {"r": r}).scalars().all()
     in_scope = lambda path: not excluded or scope_service.owner(path, every) not in excluded   # noqa: E731
 
     # Each in-scope project's format (old-style or SDK-style) and whether it manages packages with packages.config, as
     # solution-discovery recorded them: the addendum states both, and a packages.config project heading to .NET 5 and
     # later makes "keep the current package arrangement" a default that cannot work (render.upgrade_options).
     project_frameworks = {p: f for p, f in db.execute(text(
-        "SELECT relative_path, target_framework_raw FROM projects WHERE repository_id = :r"), {"r": r})}
+        f"SELECT relative_path, target_framework_raw FROM projects WHERE repository_id = :r AND {dotnet_sql()}"), {"r": r})}
     projects = [dict(path=p, framework=f, format=PROJECT_FORMAT.get(fmt, "unknown"), packages_config=bool(pc))
-                for p, f, fmt, pc in db.execute(text("""
+                for p, f, fmt, pc in db.execute(text(f"""
         SELECT relative_path, target_framework_raw, project_format,
                has_packages_config OR package_management_style IN ('packages_config', 'mixed') FROM projects
-        WHERE repository_id = :r ORDER BY relative_path"""), {"r": r})
+        WHERE repository_id = :r AND {dotnet_sql()} ORDER BY relative_path"""), {"r": r})
                 if p not in excluded]
     current = sorted({p["framework"] for p in projects if p["framework"]})
 
@@ -732,19 +733,21 @@ def collect(db: Session, repository: models.Repository) -> dict:
     set_aside: dict[str, list[dict]] = {}
 
     occurrences: dict[str, list[dict]] = {}
-    for item_id, project, file_path, value, certainty, evidence in db.execute(text("""
+    for item_id, project, file_path, value, certainty, evidence in db.execute(text(f"""
             SELECT o.item_id, p.relative_path, o.file_path, o.value, o.certainty, o.evidence
             FROM item_occurrences o JOIN projects p ON p.id = o.project_id
             WHERE o.repository_id = :r AND o.detection_state = 'found'
+              AND {dotnet_sql('p')}
             ORDER BY o.item_id, p.relative_path, o.file_path NULLS FIRST, o.value NULLS FIRST"""), {"r": r}):
         if project in excluded:
             continue
         found = {"project": project, "file": file_path, "value": value, "certainty": certainty, "lines": _lines(evidence)}
         (set_aside if item_id in not_applicable else occurrences).setdefault(item_id, []).append(found)
 
-    decisions = {item_id: resolution_id for item_id, resolution_id in db.execute(text("""
+    decisions = {item_id: resolution_id for item_id, resolution_id in db.execute(text(f"""
         SELECT item_id, resolution_id FROM engagement_decisions
         WHERE engagement_id = :e AND status <> 'superseded' AND resolution_id IS NOT NULL
+          AND {dotnet_sql()}
           AND category IS NULL AND path_file IS NULL"""), {"e": engagement.id})}
 
     impact: dict[str, list[dict]] = {}
@@ -782,9 +785,9 @@ def collect(db: Session, repository: models.Repository) -> dict:
     # Assembly references no declared package stands for (related issue 2): old-style projects reference most third-party
     # code by HintPath, which no package assessment sees.
     declared: dict[str, set] = {}
-    for project, package in db.execute(text("""
+    for project, package in db.execute(text(f"""
             SELECT p.relative_path, lower(pp.package_name) FROM project_packages pp JOIN projects p ON p.id = pp.project_id
-            WHERE p.repository_id = :r"""), {"r": r}):
+            WHERE p.repository_id = :r AND {dotnet_sql('p')}"""), {"r": r}):
         declared.setdefault(project, set()).add(package)
     references = assembly_references(db, r, excluded, declared, engagement.target_framework)
     # Gap 4 (2026-11-26): a package whose only assets are .NET Framework ones loads on the target framework only through

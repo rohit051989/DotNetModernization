@@ -119,5 +119,7 @@ class PlatformAtScaleTests(unittest.TestCase):
                     problems.append(f"{key}: reported {artifact.artifact_version}, registered {registered.get(key)}")
 
         self.assertEqual(problems, [])
-        # Every registered (step, artifact) was produced by these two jobs: none escapes the check.
-        self.assertEqual(sorted(set(registered) - seen), [])
+        # Every registered (step, artifact) of a step these two jobs run was produced by them: none escapes the check. A step
+        # a job of its own runs (baseline-verification, started from a repository's page) is not one of them.
+        in_these_jobs = {step for step, _artifact in seen} | {s.step_name for e in (self.discovery, self.estate) for s in self.steps(e)}
+        self.assertEqual(sorted(k for k in set(registered) - seen if k[0] in in_these_jobs), [])

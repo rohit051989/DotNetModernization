@@ -21,6 +21,11 @@ import type {
   SignalCoverage,
   SignalIndexEntry,
   SoftDeleteResult,
+  TechStack,
+  TechStackBinding,
+  TechStackBindingInput,
+  TechStackVariant,
+  TechStackVariantInput,
 } from '../types/items'
 
 const enc = encodeURIComponent
@@ -186,4 +191,51 @@ export function supersedeItemDecision(decisionId: string, version?: number) {
 
 export function getCatalogExportStatus() {
   return api.get<CatalogExportStatus>('/api/catalog/export/items/status')
+}
+
+// ---------- tech stacks (master catalog) ----------
+
+export function listTechStacks() {
+  return api.get<TechStack[]>('/api/catalog/tech-stacks')
+}
+
+export function listItemTechStacks(itemId: string, includeDeleted = false) {
+  return api.get<TechStackBinding[]>(`${itemPath(itemId)}/tech-stacks${includeDeleted ? '?include_deleted=true' : ''}`)
+}
+
+/** Creates (`version` 0) or replaces a binding. `version` is the binding's edit_version in the copy edited. */
+export function putItemTechStack(itemId: string, techStackId: string, payload: TechStackBindingInput, version: number) {
+  return api.put<{ binding: TechStackBinding; warnings: string[] }>(
+    `${itemPath(itemId)}/tech-stacks/${enc(techStackId)}`, payload, { version })
+}
+
+export function deleteItemTechStack(itemId: string, techStackId: string) {
+  return api.delete<SoftDeleteResult>(`${itemPath(itemId)}/tech-stacks/${enc(techStackId)}`)
+}
+
+export function restoreItemTechStack(itemId: string, techStackId: string) {
+  return api.post<SoftDeleteResult>(`${itemPath(itemId)}/tech-stacks/${enc(techStackId)}/restore`)
+}
+
+/** `version`: the item's edit_version in the copy edited. */
+export function putResolutionVariant(
+  itemId: string, techStackId: string, resolutionId: string, payload: TechStackVariantInput, version: number,
+) {
+  return api.put<TechStackVariant>(
+    `${itemPath(itemId)}/tech-stacks/${enc(techStackId)}/variants/${enc(resolutionId)}`, payload, { version })
+}
+
+export function makeVariantDefault(itemId: string, techStackId: string, resolutionId: string) {
+  return api.post<TechStackVariant>(
+    `${itemPath(itemId)}/tech-stacks/${enc(techStackId)}/variants/${enc(resolutionId)}/make-default`)
+}
+
+export function deleteResolutionVariant(itemId: string, techStackId: string, resolutionId: string) {
+  return api.delete<SoftDeleteResult>(
+    `${itemPath(itemId)}/tech-stacks/${enc(techStackId)}/variants/${enc(resolutionId)}`)
+}
+
+export function restoreResolutionVariant(itemId: string, techStackId: string, resolutionId: string) {
+  return api.post<SoftDeleteResult>(
+    `${itemPath(itemId)}/tech-stacks/${enc(techStackId)}/variants/${enc(resolutionId)}/restore`)
 }

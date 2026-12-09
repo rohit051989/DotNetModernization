@@ -9,6 +9,7 @@ connection error never echoes them (app.db).
 """
 import os
 import re
+from enum import Enum
 from pathlib import Path
 from urllib.parse import quote
 
@@ -19,6 +20,27 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ENV_FILE = BACKEND_DIR / ".env"
 SCHEMA_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+
+
+class TechStackId(str, Enum):
+    """The tech stacks ENABLED_TECH_STACKS may name: the only spellings it accepts. .NET is built in and always on; every
+    other member is a pack, `techstacks/<value>/` at the platform root (tests/test_techstacks.py holds the two lists equal).
+    A new pack adds its member here."""
+    DOTNET = "dotnet"
+    NPM = "npm"
+
+
+def parse_tech_stacks(value: str) -> tuple[TechStackId, ...]:
+    """ENABLED_TECH_STACKS as members of TechStackId: .NET first and always, then the others named, sorted, once each.
+    Case and spaces around a name do not matter; empty means .NET only. A name that is not a member is refused, naming
+    the accepted ones, so a misspelling stops the backend at startup instead of quietly switching a stack off."""
+    names = {part.strip().lower() for part in value.split(",") if part.strip()}
+    allowed = {member.value: member for member in TechStackId}
+    unknown = sorted(names - allowed.keys())
+    if unknown:
+        raise ValueError(f"ENABLED_TECH_STACKS names {', '.join(map(repr, unknown))}, which is not a tech stack: use "
+                         f"{', '.join(allowed)} (comma-separated; .NET is always on) in backend/.env")
+    return (TechStackId.DOTNET, *sorted(allowed[n] for n in names - {TechStackId.DOTNET.value}))
 
 
 def _default_platform_root() -> str:
@@ -123,6 +145,13 @@ class Settings(BaseSettings):
     visual_studio: str = ""
     visual_studio_path: str = ""
 
+    # The tech stacks the platform works with (app.techstacks, docs/REACT-SUPPORT-IMPACT.html "Packaging, isolation and
+    # the kill switch"): comma-separated members of TechStackId, for example "dotnet,npm". .NET is always on, named or
+    # not, so "npm" and "" (.NET only, exactly as before) keep working. Any other name is refused at startup. The
+    # environment value overrides backend/.env; removing a stack is the rollback for one that misbehaves. It stops new
+    # registrations and rescans of that stack and deletes nothing. Read it through tech_stacks.
+    enabled_tech_stacks: str = TechStackId.DOTNET.value
+
     # Sign-in (app.auth): a session ends after this many minutes without a request. Optional.
     session_idle_minutes: int = 240
     # Central results (app.results): how many of each kind of result the database keeps per repository (and per
@@ -155,6 +184,11 @@ class Settings(BaseSettings):
         if not SCHEMA_NAME.match(value):
             raise ValueError(f"DB_SCHEMA {value!r} is not a plain lower-case schema name ([a-z_][a-z0-9_]*)")
         return value
+
+    @field_validator("enabled_tech_stacks")
+    @classmethod
+    def _tech_stack_names(cls, value: str) -> str:
+        return ",".join(member.value for member in parse_tech_stacks(value))
 
     @model_validator(mode="after")
     def _no_url_with_credentials(self) -> "Settings":
@@ -201,6 +235,16 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    @property
+    def tech_stacks(self) -> tuple[TechStackId, ...]:
+        """Every switched-on tech stack: .NET first, then the others sorted."""
+        return parse_tech_stacks(self.enabled_tech_stacks)
+
+    @property
+    def enabled_tech_stacks_list(self) -> list[str]:
+        """The switched-on stacks other than .NET (which is always on), as sorted ids: the packs to load."""
+        return [member.value for member in self.tech_stacks if member is not TechStackId.DOTNET]
 
     @property
     def nuget_sources_list(self) -> list[str]:
@@ -281,6 +325,13 @@ def apply_dotnet_root(s: "Settings") -> None:
     os.environ["PATH"] = os.pathsep.join([str(root), *path])
 
 
+def apply_tech_stacks(s: "Settings") -> None:
+    """ENABLED_TECH_STACKS, as the backend reads it (the environment over backend/.env), into the environment of every
+    step program, which cannot read backend/.env (discovery/stacks.py in solution-discovery). Normalised, so an empty
+    value, the default, stays empty."""
+    os.environ["ENABLED_TECH_STACKS"] = ",".join(s.enabled_tech_stacks_list)
+
+
 # The settings the v2.7 rename gave a new name, old name -> new name (CLAUDE.md rule 15: both work).
 RENAMED_SETTINGS = {
     "CODE_ANALYSIS_ENABLED": "UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_ENABLED",
@@ -306,5 +357,6 @@ def settings_under_their_old_name() -> dict[str, str]:
 
 settings = Settings()
 apply_credentials(settings)
+apply_tech_stacks(settings)
 quiet_dotnet()
 apply_dotnet_root(settings)

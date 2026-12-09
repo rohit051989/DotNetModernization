@@ -245,6 +245,9 @@ def without_guidance(model: dict) -> list[dict]:
     approach, decided}. `item`: emitted from the resolution's guidance alone. `resolution`: not emitted; the engine is
     told not to change its places, and a person supplies the instruction. `default`: a default answer of the decision
     sheet that would keep something that cannot work on the target (`item` and `resolution` None; `why` says what)."""
+    if model.get("techStack"):
+        from app.engine.inputs import stack
+        return stack.without_guidance(model)
     out = []
     for item in model["items"]:
         res = item["resolution"]
@@ -381,6 +384,9 @@ def commands(model: dict) -> dict:
     """The build and test commands, the same for every engine: with the conversion's own solution, in-scope.sln (every
     conversion has it, from 2026-11-23), else the repository's solution at its root (the first by name), else whatever
     the root builds."""
+    if model.get("techStack"):
+        from app.engine.inputs import stack
+        return stack.commands(model)
     solution = (model.get("scope") or {}).get("build")
     if not solution:
         roots = sorted(f for f in model.get("files") or [] if "/" not in f and f.lower().endswith((".sln", ".slnx")))
@@ -1483,12 +1489,17 @@ def work_items(model: dict) -> list[dict]:
     (`follows`: on the same project or on a project it references, or by an ordering rule). The review's accepted
     moves (`model["reorders"]`, app.engine.inputs.reorder) are applied last, the same for both engines.
     [{name, item, title, phase, together_with, follows}]"""
+    if model.get("techStack"):
+        from app.engine.inputs import stack
+        return stack.work_items(model)
     return _plan(model)[0]
 
 
 def reorder_outcomes(model: dict) -> list[dict]:
     """Every move the review proposed (`model["reorders"]`), accepted or rejected with the rule (reorder.apply); [] when
-    it proposed none."""
+    it proposed none (and always for another tech stack, whose work items are not reordered)."""
+    if model.get("techStack"):
+        return []
     return _plan(model)[1]
 
 
@@ -1644,7 +1655,11 @@ def review_skill(engine: str) -> str:
 
 def render(model: dict, engine: str = engines.COPILOT) -> dict[str, str]:
     """{repository-relative path: text} for every generated input of `engine` except the manifest."""
-    files = _copilot(model)
+    if model.get("techStack"):
+        from app.engine.inputs import stack
+        files = stack.render(model)
+    else:
+        files = _copilot(model)
     if engines.check(engine) == engines.CLAUDE:
         from app.engine.inputs import claude
         return claude.render(model, files, work_items(model))
@@ -1652,6 +1667,7 @@ def render(model: dict, engine: str = engines.COPILOT) -> dict[str, str]:
 
 
 def _copilot(model: dict) -> dict[str, str]:
+    """The .NET model's GitHub Copilot inputs. A model with `techStack` set is rendered by stack.render instead."""
     files: dict[str, str] = {}
     by_id = {i["id"]: i for i in model["items"]}
     present = set(by_id)
@@ -1663,6 +1679,7 @@ def _copilot(model: dict) -> dict[str, str]:
             model, item, present, by_id, plan.get(item["id"]))
     for template in sorted((TEMPLATES / "skills").glob("*.md")):
         files[f"{paths.SKILLS_DIR}/{template.name}"] = template.read_text(encoding="utf-8")
+    # The review is .NET's; another tech stack's model never reaches here (render routes it to stack.render).
     files[f"{paths.SKILLS_DIR}/{paths.REVIEW_SKILL}.md"] = review_skill(engines.COPILOT)
     instructions = (TEMPLATES / "copilot-instructions.md").read_text(encoding="utf-8")
     # Before the attribution at the end: sections of this repository's rules, like the others.

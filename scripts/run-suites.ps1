@@ -178,6 +178,7 @@ function Get-Command-For([string]$name, [string[]]$modules) {
             return @{ Exe = 'dotnet'; Args = @('test', $project.FullName); Dir = $project.DirectoryName; Lane = 'C#' }
         }
         '^step (.+)$' { return @{ Exe = $python; Args = @('-m', 'unittest', 'discover', '-s', 'tests'); Dir = (Join-Path $root "steps\$($Matches[1])"); Lane = $name } }
+        '^techstack (.+)$' { return @{ Exe = $python; Args = @('-m', 'unittest', 'discover', '-s', 'tests', '-t', 'tests'); Dir = (Join-Path $root "techstacks\$($Matches[1])"); Lane = $name } }
         '^third_party code-modernization$' { return @{ Exe = $python; Args = @('-m', 'unittest', 'discover', '-s', 'scripts/tests'); Dir = (Join-Path $root 'third_party\code-modernization'); Lane = $name } }
     }
     return $null

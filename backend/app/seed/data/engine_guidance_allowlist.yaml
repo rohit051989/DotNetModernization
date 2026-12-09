@@ -9,6 +9,14 @@
 # The reason is for the reviewer and the operator; it never reaches a repository's branch.
 
 items:
+  react-cra-to-vite:
+    keep-cra: {reason: "Keeps Create React App as it is: there is nothing to change."}
+  react-deprecated-npm-packages:
+    accept-risk: {reason: "Accepts the deprecated packages as they are: there is nothing to change."}
+  react-javascript-to-typescript:
+    stay-javascript: {reason: "Keeps the project in JavaScript: there is nothing to change."}
+  react-legacy-redux:
+    keep-redux-core: {reason: "Keeps Redux's createStore as it is: there is nothing to change."}
   aspnet-webforms:
     aspnetcore-mvc-rewrite: {reason: "A UI rewrite: the steps depend on how pages, view state and controls map to the new UI; to be written with the client's subject-matter expert from a first pilot of it."}
     blazor-server-net10: {reason: "A UI rewrite into components: as for the MVC rewrite, to be written from a first pilot of it."}

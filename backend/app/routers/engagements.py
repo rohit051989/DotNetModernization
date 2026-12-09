@@ -1,5 +1,6 @@
 from typing import Annotated
 import datetime
+import re
 from collections import Counter
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -50,7 +51,25 @@ def list_engagements(
         422: {"model": ErrorResponse, "description": "The id, client name or target framework is not valid."},
     },
 )
+def _checked_runtimes(value: dict[str, str] | None) -> dict[str, str] | None:
+    """The engagement's target runtimes, refused (422) for a runtime no switched-on tech stack uses or a version that is
+    not one. Nothing is accepted for a stack that is not switched on, so a setting cannot outlive its switch unseen."""
+    if not value:
+        return None
+    from app.techstacks import registry as stack_registry
+    allowed = {s.runtime for s in stack_registry.registry().enabled if s.runtime and not s.built_in}
+    for runtime, version in value.items():
+        if runtime not in allowed:
+            raise error(422, f"'{runtime}' is not a runtime of a tech stack that is switched on (allowed: "
+                             f"{', '.join(sorted(allowed)) or 'none'}).", field="target_runtimes", code="INVALID_RUNTIME")
+        if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", version or ""):
+            raise error(422, f"'{version}' is not a version of {runtime}: use something like 22 or 22.4.",
+                        field="target_runtimes", code="INVALID_RUNTIME_VERSION")
+    return dict(sorted(value.items()))
+
+
 def create_engagement(payload: schemas.EngagementCreate, db: Session = Depends(get_db)):
+    runtimes = _checked_runtimes(payload.target_runtimes)
     try:
         engagement = engagement_service.create(
             db, payload.id, payload.client_name, payload.target_framework, description=payload.description,
@@ -58,6 +77,7 @@ def create_engagement(payload: schemas.EngagementCreate, db: Session = Depends(g
         )
     except engagement_service.EngagementError as e:
         raise error(e.status_code, str(e), field=e.field, code=e.code)
+    engagement.target_runtimes = runtimes
     db.commit()
     db.refresh(engagement)
     return engagement
@@ -104,6 +124,8 @@ def update_engagement(
     engagement.target_platform = payload.target_platform
     engagement.default_posture = payload.default_posture
     engagement.target_framework = payload.target_framework
+    if "target_runtimes" in payload.model_fields_set:
+        engagement.target_runtimes = _checked_runtimes(payload.target_runtimes)
     if payload.status is not None:
         engagement.status = payload.status
     engagement.version += 1
