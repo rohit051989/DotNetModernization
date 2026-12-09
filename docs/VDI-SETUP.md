@@ -1859,6 +1859,19 @@ hand. Everything else an update brings, bootstrap applies by itself. Apply every
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
 
+#### 2026-12-09, (commit "A catalog field added since an item's baseline, still empty, takes the default"): import the catalog
+
+Update, bootstrap and restart the backend, then import the catalog export
+(`cd backend; .venv\Scripts\python.exe -m app.items.catalog_export import`). No migration, no setting, and nothing new
+for the mirror.
+
+- An installation whose catalog items were edited before the seed recorded field baselines reported a conflict on the
+  items' `categories` (database null, seed `[]`) at every bootstrap and import, and so also kept `sensitive-config-key`
+  and `enterprise-vault-secret-reference` instead of retiring them (2026-12-03, below) and left the hardcoded path
+  categories out of `hardcoded-windows-path` (2026-11-24). A field added since an item's baseline that is still empty
+  now takes the default; a value an admin gave it is kept and reported as before. The import above applies all three.
+  `python -m app.seed.reproduce` then reports 0 differences.
+
 #### 2026-12-04, (commit of "Activity 9: LLM category mapping as a workflow step, run on a copy in the run folder"): rescan
 
 Update, bootstrap and restart the backend. Bootstrap adds the execution and step status `WAITING` (migration
@@ -1931,7 +1944,6 @@ again on the new items where the default is not wanted. Then **Rescan** each rep
 - the two retired items are no longer raised, and a conversion not yet run is prepared again: its secret and
   certificate work items move the values to HashiCorp Vault, through the repository's own vault delivery when it has
   one.
-No new setting, and no package is needed in the mirror.
 No new setting, and no package is needed in the mirror.
 
 #### 2026-12-01, (commit of "Added call method hiearchy", imported, and "Join the migration heads; WCF non-HTTP binding texts"): rescan

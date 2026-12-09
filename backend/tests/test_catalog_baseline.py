@@ -117,6 +117,29 @@ class BaselineTests(ItemCatalogTestCase):
         self.assertEqual(self.item().description, "Written before baselines existed.")
         self.assertIsNone(self.item().seeded_hash)
 
+    def test_an_optional_field_added_since_the_baseline_takes_the_default_even_on_an_edited_row(self):
+        """A field added to the catalog later (an item's categories) starts unset (NULL) on every existing row, and the
+        row's baseline has no entry for it. Still empty, nobody set it: it takes the default, with no conflict, and the
+        row's own edits stand. A value an admin gave it is never overwritten."""
+        categories = [{"id": "LOG", "name": "Log", "description": "A log file.", "recommendation": "Log to the console."}]
+        self.seed()
+        self.edit_item_in_ui(description="The team's wording.")
+        item = self.item()
+        item.categories = None
+        item.seeded_fields = {f: d for f, d in item.seeded_fields.items() if f != "categories"}
+        report = self.seed(self.changed(categories=categories))
+        self.assertEqual(report["conflicts"], [])
+        self.assertEqual([c["id"] for c in self.item().categories], ["LOG"])
+        self.assertEqual(self.item().description, "The team's wording.")
+        # Not empty, and no baseline for it: which side set it is unknown, so it is left and reported.
+        item = self.item()
+        item.categories = [{"id": "TEAM", "name": "The team's", "description": "Theirs.", "recommendation": "Keep it.",
+                            "resolutions": [], "decision_needed": False, "default_resolution": None}]
+        item.seeded_fields = {f: d for f, d in item.seeded_fields.items() if f != "categories"}
+        report = self.seed(self.changed(categories=categories))
+        self.assertEqual([list(c["fields"]) for c in report["conflicts"]], [["categories"]])
+        self.assertEqual(self.item().categories[0]["id"], "TEAM")
+
     def test_an_edited_derivation_is_never_overwritten_or_removed(self):
         self.seed()
         self.create_item("t-dependent", "application", {"match": {"any": [{"signal": {"name": "SVC_FILE"}}]}})

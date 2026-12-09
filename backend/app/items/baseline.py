@@ -256,9 +256,12 @@ def seed_row(db: Session, model: type, key: dict, desired: dict, report: dict) -
     recorded = dict(base)
     for field, value in want.items():
         have = current[field]
+        # An optional field added since the row's baseline (a catalog item's categories), still empty: its column
+        # starts unset (NULL) on every existing row, and no edit can have emptied it of a value the seed never wrote.
+        added_empty = field not in base and field in optional and (have is None or have == optional[field])
         if have == value:
             recorded[field] = field_digest(value)
-        elif base.get(field) == field_digest(have):
+        elif base.get(field) == field_digest(have) or added_empty:
             update[field] = value                               # nobody changed it: the new default
             recorded[field] = field_digest(value)
         elif base.get(field) == field_digest(value):

@@ -1330,7 +1330,9 @@ Rule 20, for each engine:
   (`baseline.seed_row`). A field nobody changed takes the new default, even on a row with other edited fields; a field
   an admin changed is kept, and reported as a conflict only when the default changed too. For a row seeded before
   field baselines, an optional field still at its empty value (a resolution's phase) counts as never set: an edited
-  resolution with no phase gets its phase and keeps its edited text, which is reported.
+  resolution with no phase gets its phase and keeps its edited text, which is reported. The same holds for an optional
+  field added since a row's field baselines were recorded (2026-12-09: an item's `categories`, NULL on every existing
+  row): still empty, it takes the default; with a value and no baseline for it, it is kept and reported.
 - **Phase not set**: a resolution without a phase shows "phase not set" on its card, and its work item says so in its
   Prerequisites, Claude Code's plan and the decision sheet; it is placed with phase 5, and preparation warns, until it
   is set.
