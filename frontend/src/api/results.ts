@@ -1,4 +1,4 @@
-import { api } from './client'
+import { api, apiUrl } from './client'
 import type { Page, PageLoader } from '../components/PagedList'
 import type { ContextMapArtifact, SoapBackendHost } from '../types/estate'
 import type { CompatibilityFinding, CompatibilitySummary } from '../types/compatibility'
@@ -54,6 +54,142 @@ export const dependencyUses = (artifactId: string, packageId: string, version: s
   pages(`${result(artifactId)}/dependencies/uses`, { package_id: packageId, version })
 export function getDependencyProject(artifactId: string, path: string) {
   return api.get<Record<string, unknown> | null>(`${result(artifactId)}/dependencies/project?${new URLSearchParams({ path })}`)
+}
+
+// ---------- stored results: unused code (unused-code-and-vulnerability-analysis) ----------
+
+export interface CodeCount {
+  key: string
+  count: number
+}
+/** The Unused code tab's header (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part J): bounded totals, whatever the repository's size. */
+export interface UnusedCodeOverview {
+  by_rule: CodeCount[]
+  by_signal: CodeCount[]
+  dropped_by_kind: CodeCount[]
+  projects_by_status: Record<string, number>
+  /** Public code with no reference in the solution (Part N), and of it, findings in a library. */
+  public?: number
+  library?: number
+  rules: string[]
+  analyzers: { name: string; version: string }[]
+  warnings: { code: string; message: string; severity: string }[]
+}
+export function getUnusedCodeOverview(artifactId: string) {
+  return api.get<UnusedCodeOverview>(`${result(artifactId)}/unused-code`)
+}
+export type UnusedCodeStatus = 'all' | 'checked' | 'checked_with_errors' | 'not_checked'
+export const unusedCodeProjects = (artifactId: string, status: UnusedCodeStatus) =>
+  pages<UnusedCodeProject>(`${result(artifactId)}/unused-code/projects`, { status })
+export const unusedCodeFindings = (artifactId: string, rule: string | null) =>
+  pages<UnusedCodeFinding>(`${result(artifactId)}/unused-code/findings`, { rule })
+export const unusedCodeDropped = (artifactId: string) => pages<UnusedCodeDropped>(`${result(artifactId)}/unused-code/dropped`)
+/** Part O: the Unused code section's findings grouped by file, most unused lines first. */
+export const unusedCodeFiles = (artifactId: string, hideLibrary: boolean) =>
+  pages<CodeFileFindings>(`${result(artifactId)}/unused-code/files`, { hide_library: hideLibrary })
+/** Part O: the Vulnerabilities section's findings grouped by file, most findings first. */
+export const securityFiles = (artifactId: string, signal: string | null) =>
+  pages<CodeFileFindings>(`${result(artifactId)}/security/files`, { signal })
+/** Part O: every kept finding of both sections, as CSV, for a download link. */
+export const codeAnalysisReportUrl = (artifactId: string) => apiUrl(`${result(artifactId)}/unused-code-and-vulnerability-analysis.csv`)
+
+/** One finding inside a file's group (Part O). endLine: the declaration's last line, for unused code. */
+export interface FileFinding {
+  line: number
+  endLine: number | null
+  column: number
+  member: string | null
+  ruleId: string
+  signal: string | null
+  severity: string
+  message: string
+  library: boolean
+}
+/** A file and its findings. codeLines and unusedLines: its lines of code and, of them, unused; null before 1.2.0, and
+ * absent in the Vulnerabilities section. */
+export interface CodeFileFindings {
+  project: string
+  path: string
+  codeLines?: number | null
+  unusedLines?: number | null
+  findings: FileFinding[]
+}
+
+export interface UnusedCodeProject {
+  path: string
+  language: string
+  status: 'checked' | 'checked_with_errors' | 'not_checked'
+  notCheckedReason: string | null
+  compileErrorCount: number
+  compileErrors: { id: string; count: number; example: string }[]
+  findings: number
+  /** Part N and O (1.2.0): public code with no reference, security findings, and the size of the code (null before). */
+  publicFindings?: number
+  securityFindings?: number
+  codeFileCount?: number | null
+  codeLineCount?: number | null
+  unusedLineCount?: number | null
+  securityNotCheckedReason?: string | null
+  publicNotCheckedReason?: string | null
+  dropped: number
+  timedOutFiles: string[]
+}
+export interface UnusedCodeFinding {
+  project: string
+  path: string
+  line: number
+  column: number
+  member: string | null
+  ruleId: string
+  signal: string | null
+  message: string
+}
+export interface UnusedCodeDropped {
+  project: string
+  path: string
+  line: number
+  member: string | null
+  ruleId: string
+  reason: string
+  kind: string
+  detail: string
+}
+
+// ---------- stored results: security (unused-code-and-vulnerability-analysis's security pass) ----------
+
+/** The Code analysis tab's Security section header (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part J): bounded totals. */
+export interface SecurityOverview {
+  by_signal: CodeCount[]
+  by_rule: CodeCount[]
+  /** Files with at least one finding: the "Security issue in code" item's occurrences. */
+  files: number
+  already_reported: number
+  /** Dropped as not the issue they name: input written to a control that HTML-encodes it. */
+  false_alarms: number
+  not_finished: number
+  rules: string[]
+}
+export function getSecurityOverview(artifactId: string) {
+  return api.get<SecurityOverview>(`${result(artifactId)}/security`)
+}
+export const securityFindings = (artifactId: string, signal: string | null) =>
+  pages<SecurityFinding>(`${result(artifactId)}/security/findings`, { signal })
+export const securityDropped = (artifactId: string) => pages<SecurityDropped>(`${result(artifactId)}/security/dropped`)
+export const securityNotFinished = (artifactId: string) => pages<SecurityNotFinished>(`${result(artifactId)}/security/not-finished`)
+
+export type SecurityFinding = UnusedCodeFinding
+export interface SecurityDropped {
+  project: string
+  path: string
+  line: number
+  member: string | null
+  ruleId: string
+  reason: 'already_reported' | 'false_alarm'
+  detail: string
+}
+export interface SecurityNotFinished {
+  path: string
+  reason: string
 }
 
 export function getWorkItemTotals(artifactId: string) {

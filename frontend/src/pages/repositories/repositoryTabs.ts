@@ -10,6 +10,7 @@ export const TABS = [
   { slug: 'compatibility', label: 'Compatibility', group: 'discovery' },
   { slug: 'projects', label: 'Projects & fingerprint', group: 'discovery' },
   { slug: 'dependencies', label: 'Dependencies', group: 'discovery' },
+  { slug: 'unused-code-and-vulnerability-analysis', label: 'Unused code & vulnerabilities', group: 'discovery' },
   { slug: 'dependency-graph', label: 'Dependency graph', group: 'discovery' },
   { slug: 'impact', label: 'Impact', group: 'discovery' },
   { slug: 'tests', label: 'Tests', group: 'discovery' },
@@ -102,7 +103,8 @@ function storage(kind: 'local' | 'session'): Storage | null {
 /** Each repository's last tab, across visits. */
 export function rememberedTab(repositoryId: string): TabSlug | null {
   const value = storage('local')?.getItem(`repo-tab:${repositoryId}`)
-  return isTab(value) ? value : null
+  if (isTab(value)) return value
+  return value && RENAMED_TABS[value] ? RENAMED_TABS[value] : null
 }
 
 export function rememberTab(repositoryId: string, tab: TabSlug): void {
@@ -127,7 +129,16 @@ export function rememberScroll(repositoryId: string, tab: TabSlug, top: number):
 }
 
 /** The tab to open: the one the address names; else an old section anchor's; else the repository's last tab; else Overview. */
+/** Tabs that were renamed, by their old address, and the tab each now is: a link or bookmark to the old address opens
+ * the new tab (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part J). */
+export const RENAMED_TABS: Record<string, TabSlug> = {
+  'unused-code': 'unused-code-and-vulnerability-analysis',
+  // Named after the step, which was renamed in 17-LIFECYCLE-STEPS.md v2.7.
+  'code-analysis': 'unused-code-and-vulnerability-analysis',
+}
+
 export function initialTab(repositoryId: string, pathTab: string | null, hash: string): TabSlug {
   if (isTab(pathTab)) return pathTab
+  if (pathTab && RENAMED_TABS[pathTab]) return RENAMED_TABS[pathTab]
   return tabForLegacyHash(hash) ?? rememberedTab(repositoryId) ?? DEFAULT_TAB
 }

@@ -27,6 +27,7 @@ ItemCategory = Literal[
     "packaging",
     "dependencies",
     "framework",
+    "code-quality",
 ]
 ItemStatus = Literal["active", "deprecated"]
 # Part D "Project role is computed, not catalogued" — the values step 7

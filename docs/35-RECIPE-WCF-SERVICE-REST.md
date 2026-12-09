@@ -114,6 +114,12 @@ by `item-detection` and take their decision from the parent (34 C2).
 | `webdeploy-parameters` | application | `Parameters.xml` plus `SetParam.xml` files that target the project's config | `WEBDEPLOY_PARAMETERS` | 1 (6 files) |
 | `dead-code` | occurrence | Unreachable members, write-only fields, config keys nothing reads, unbuilt folders | `UNREACHABLE_MEMBER`, `WRITE_ONLY_MEMBER`, `UNREAD_CONFIG_KEY`, `UNBUILT_SOURCE_FOLDER` | 12 findings (X1–X12) |
 
+**`dead-code` and the master catalog.** The `unused-code-and-vulnerability-analysis` step (`38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md`) already emits
+`UNUSED_PRIVATE_MEMBER` for unreachable private members and write-only private fields, matched by the master item
+`unused-code-and-vulnerabilities`. When `dead-code` is built, it reuses that signal for those two shapes rather than adding
+`UNREACHABLE_MEMBER` and `WRITE_ONLY_MEMBER`; only config keys nothing reads and unbuilt folders need signals of their
+own.
+
 **Readiness today: all `not_ready`.** None of these signals exists in the registry. Only
 `EXPOSES_WCF_SERVICE` and `WCF_SERVICE_HOSTING`, used by `wcf-service` itself, do.
 `WCF_SERVICE_CONTRACT_DECL` may duplicate an existing `application-fingerprinting`/`entry-point-inventory` signal under another name;

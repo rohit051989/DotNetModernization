@@ -1,0 +1,61 @@
+category: code-quality
+deleted: true
+deleted_by: 'architecture-items: merged into unused-code-and-vulnerabilities'
+description: 'Code nothing uses. Private members nothing in the project uses: methods, properties and fields never referenced (IDE0051, CS0169, CA1823), or fields assigned and never read (IDE0052, CS0414), from Roslyn''s semantic model of the compiled project (code-analysis, 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md). Findings in generated files and designer classes, designer serialization methods, members carrying a serialization attribute, and members named in markup, configuration or a string in the code are dropped as false alarms and shown separately. Only private code is called unused: a public member may be called from outside the solution. Also a ShouldSerialize<Name>() method whose type has no property <Name>: .NET never calls it, so it is dead code too, usually left behind when the property was renamed or removed (its evidence names SERIALIZATION_METHOD_WITHOUT_PROPERTY). And public methods and types with no reference found in the solution (MPU001, MPU002; its evidence names UNREFERENCED_PUBLIC_CODE, 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part N): code outside the repository, reflection or a framework may still call them, so a file with only these is a possible occurrence, not counted as work; in a library project the finding says so. Converting code nobody runs is wasted effort, so it is worth knowing before a conversion. One occurrence per file, the members in its evidence.'
+detection:
+  match:
+    all: []
+    any:
+    - id: unused-private-member
+      signal:
+        name: UNUSED_PRIVATE_MEMBER
+    - id: serialization-method-without-property
+      signal:
+        name: SERIALIZATION_METHOD_WITHOUT_PROPERTY
+    - id: unreferenced-public-code
+      signal:
+        name: UNREFERENCED_PUBLIC_CODE
+    atLeast: []
+    metadata: []
+    none: []
+  occurrence_source:
+    also:
+    - SERIALIZATION_METHOD_WITHOUT_PROPERTY
+    - UNREFERENCED_PUBLIC_CODE
+    group_by: source_path
+    signal: UNUSED_PRIVATE_MEMBER
+excluded_roles: []
+id: unused-private-code
+name: Unused code
+owner_team: null
+resolutions:
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: 'Delete the unused private members: private, unreferenced, outside designer classes. Runs before other conversions, so nothing converts code that is about to go.'
+  effort: low
+  id: unused-private-code-remove
+  is_default: false
+  linux_compatible: true
+  name: Remove as dead code
+  notes: 'Private members only: nothing outside the type can call them. Public code with no reference found in the solution is never removed this way: code outside the repository may call it. A ShouldSerialize method without its property is removed too, or renamed to the property where that was renamed. Not built: code analysis reports only and changes no code. Removal with a build check is the last phase of 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md, outside the current scope.'
+  phase: 6
+  status: active
+  target_description: The members removed; the project still builds
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: List the unused members for the team to review; change nothing.
+  effort: low
+  id: unused-private-code-report-only
+  is_default: true
+  linux_compatible: true
+  name: Report only, keep the code
+  notes: null
+  phase: 6
+  status: active
+  target_description: Unchanged code; the members are listed in the work list
+scope: occurrence
+status: active

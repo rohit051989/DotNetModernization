@@ -1859,6 +1859,26 @@ hand. Everything else an update brings, bootstrap applies by itself. Apply every
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
 
+#### 2026-12-09, (commit "Merge origin/main: unused-code-and-vulnerability-analysis becomes step 9, discovery job v24"): rescan
+
+Update, bootstrap and restart the backend. This brings the unused-code-and-vulnerability-analysis step
+(`38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md`) to main; the dated notes below that name its own commits (2026-11-26
+and 2026-11-30) describe it in parts and need nothing more. Bootstrap:
+
+- builds and publishes its step program (`publish\unused-code-and-vulnerability-analysis`) and registers the step as
+  step 9, after `path-classification` and before `item-detection` (`17-LIFECYCLE-STEPS.md` v2.8: the steps after it
+  one higher, 42 steps), and the discovery job version 24, which runs it;
+- applies its migrations (`c8e4a1f7d3b9`, `f3b7c2e59a41`, `a7d2e8c41b93`) and the joins of the migration heads, the
+  last `721715bf31fb`;
+- seeds signal registry 1.19.0 (its fourteen signals, producer `UnusedCodeAndVulnerabilityAnalysis`) and the catalog
+  item "Unused code & vulnerabilities" (code-quality), where it is missing, without touching an item an admin edited.
+
+No setting is required: the step is on by default, and `UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_ENABLED`,
+`_FILE_SECONDS`, `_SECURITY` and `_PUBLIC` in `backend\.env` change that ("backend\.env"). Nothing new for the mirror:
+the step program uses the packages the other step programs already use. Then **Rescan** each repository: the
+repository tab shows the Unused code and Security sections, and the work list the new item, on Report only by default,
+which changes no code.
+
 #### 2026-12-09, (commit "A catalog field added since an item's baseline, still empty, takes the default"): import the catalog
 
 Update, bootstrap and restart the backend, then import the catalog export
@@ -1971,6 +1991,24 @@ service exposed over a non-HTTP binding", where they are missing, without touchi
 
 No new setting, and no package is needed in the mirror.
 
+#### 2026-11-30, (commit of "Unused code: test classes and startup methods are not unused"): rescan
+
+Bootstrap publishes the step program again and registers `unused-code-and-vulnerability-analysis` 1.2.2. Public code
+with no reference no longer includes test classes (a type with, or inheriting, a member carrying an xUnit, NUnit, MSTest
+or TUnit attribute) or the startup methods a host calls by name (ASP.NET Core's `ConfigureServices` and `Configure`,
+OWIN's `Configuration`): the test runner and the host call them. **Rescan** a repository to drop them from its tab, its
+% unused and its work items; until then the earlier scan shows them. Nothing else to do.
+
+#### 2026-11-30, (commit of "nuget.org answers a package no private artifactory holds"): rescan
+
+Update, bootstrap (it registers dependency-assessment 1.12.0) and restart the backend. Then **Rescan** each repository
+whose packages read `unknown` / "not found on the artifactories consulted" although nuget.org has them: with every
+private artifactory answering and none holding the package, nuget.org now answers it, as `nuget_org_fallback`, with a
+note naming the artifactories tried. The same rescan corrects the label of packages a nuget.org declared in
+`NuGet.config` beside a private artifactory answered: they read "public artifactory (nuget.org)", where they read
+"private artifactory" before. A package on none of them stays `unknown`, and so does one whose private artifactory
+could not be reached or refused the login: nuget.org never steps in for a failing artifactory. Nothing to set: the
+existing `compare_public_nuget_feed` setting (default on) governs it, and no package is needed in the mirror.
 #### 2026-11-27, (commit of "Review and external preparation stages before a conversion"): rescan for the review skill; optional settings
 
 Update, bootstrap and restart the backend. Bootstrap adds the table that holds each conversion's stages. Every
@@ -1981,6 +2019,49 @@ the repository: that prepares it again with the review skill (`reviewing-the-pre
 To add the external preparation stage, set the optional `EXTERNAL_PREPARATION_*` keys in
 `backend\.env` ("backend\.env"; "Stages before the conversion") and restart; nothing is needed otherwise. Verify, which
 failed to start from the Conversion tab since 2026-11-23, starts again.
+
+#### 2026-11-26, (commit of "Rename code-analysis step and merge its catalog items into one"): two items become one
+
+Everything this step reports for a file is now one catalog item, `unused-code-and-vulnerabilities`
+(*Unused code & vulnerabilities*, category code-quality), over all fourteen of its signals.
+`unused-private-code` and `security-issue-in-code` are **retired, not deleted**: they stay in the catalog
+soft-deleted, so anything that referred to them still resolves, and bootstrap repoints any decision on them onto
+the merged item with its resolution mapped (Report only stays Report only; Remove as dead code and Fix the issue
+both become Act on the findings).
+
+Two things to do. (1) **The admin** merges the change into the database:
+`cd backend; .venv\Scripts\python.exe -m app.items.catalog_export import`. (2) **Rescan** each repository:
+occurrences already recorded point at the retired items, so until a repository is rescanned its work list shows
+nothing for the merged item. The repository tab is unaffected either way, because its counts come from the stored
+result rather than from the catalog.
+
+Two behaviour changes worth knowing. Test projects are now excluded from the whole item, as they already were for
+vulnerabilities, so unused code in a test project is no longer raised as work. And the merged item is
+code-quality, so the eleven vulnerability signals are no longer found by filtering the catalog on security.
+
+#### 2026-11-26, (commit of "Rename code-analysis step and merge its catalog items into one"): step 8 is renamed (step 9 from 2026-12-09)
+
+Bootstrap registers the step under its new name, `unused-code-and-vulnerability-analysis` 1.2.1 (display name *Unused
+code & vulnerability analysis*, `17-LIFECYCLE-STEPS.md` v2.7 on its branch; step 9 in v2.8), activates `phase0-repository-discovery` v23 (v24 once merged with main), and the migration
+renames the artifact it produces to match. **Nothing to do beyond the usual update**: every stored scan is moved to the
+new artifact name in place, so the repository tab keeps showing it; the tab's address is unchanged, so saved links keep
+working; and every `CODE_ANALYSIS_` setting in `backend/.env` is still read under that name, so no `.env` needs
+editing. The settings are now also called `UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_...`; the backend logs, once at
+start-up, which old names a machine still uses, so `.env` can be tidied whenever it suits.
+
+Everything that carried the old name follows it: the artifact, the settings, the signal producer
+(`CodeAnalysis` becomes `UnusedCodeAndVulnerabilityAnalysis`, signal registry 1.19.0), the tab's address and the
+step program (`publish\unused-code-and-vulnerability-analysis\UnusedCodeAndVulnerabilityAnalysis.Cli.exe`). The
+migrations move every row already recorded under the old names, so no repository has to be rescanned.
+
+Three things keep working on their own. The `CODE_ANALYSIS_` settings are still read, so no `.env` needs editing.
+Both addresses the tab has had still open it, so no saved link breaks. And the old slug `code-analysis` is retired
+rather than deleted: it still resolves, so earlier runs stay readable in the Executions tab under the name they ran
+as, and it names the new step as its successor.
+
+Two leftovers are harmless. The previous `publish\code-analysis` folder is no longer used; bootstrap writes the new
+one beside it, and the old one can be deleted whenever it suits. And a result stored before this update still says
+`"artifactType": "code-analysis"` inside its own JSON — that is the file as it was written, and no view reads it.
 
 #### 2026-11-26, hardcoded paths: a default for every category
 
@@ -2122,6 +2203,43 @@ application-fingerprinting 1.10.0 and impact-analysis 2.4.0. **Rescan** each rep
 host-local time now detected (`DateTime.Today`, `DateTimeOffset.Now`, `ToLocalTime()`, `TimeZoneInfo.Local`,
 `DateTimeKind.Local`); until then the item's places are those of the last scan. An item an engagement does not want is
 now decided "not applicable" on its decision (the Catalog's decision form), never deleted from the catalog.
+#### 2026-11-23, (commit of "Code analysis: public code, size of unused code, reviewed tab"): unused public code and the % unused
+
+Bootstrap publishes the step program again, registers `code-analysis` 1.2.0 and activates `phase0-repository-discovery`
+v21. The step now also reports public methods and types with no reference found in the solution (on by default,
+`CODE_ANALYSIS_PUBLIC`, optional) and measures the lines of code and how many of them are unused
+(`38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md` Parts N and O). The repository tab is renamed *Unused code & vulnerabilities*, and the Overview
+gains an *Unused code* card. Two catalog items are renamed (*Unused code*, *Code vulnerability*) and *Unused code*
+also detects the new signal. Two things to do: (1) **the admin** brings the item changes from the export into the
+database: `cd backend; .venv\Scripts\python.exe -m app.items.catalog_export import`. A row edited in the UI since it
+was imported is left as it is and reported as a conflict. (2) **Rescan** a repository to see the % unused; until then
+its tab and card say "rescan to measure".
+
+#### 2026-11-23, (commit of "Code analysis: security pass in discovery"): code-analysis also reports security issues
+
+Bootstrap publishes the step program again, registers `code-analysis` 1.1.0 (it now also reads
+`outbound-invocation-inventory`, optionally) and activates `phase0-repository-discovery` v20. The step's security pass
+is on by default: Microsoft's security rules and the platform's own checks of pages and `web.config`
+(`38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md` Part E). It reports only and changes no code. Two things to do: (1) **the admin** brings the new
+catalog item, *Security issue in code*, from the export into the database:
+`cd backend; .venv\Scripts\python.exe -m app.items.catalog_export import`. It only adds rows and never overwrites an
+edited one. (2) **Rescan** a repository to see its security issues. Until then the item reads *not checked* for it
+("fingerprint registry 1.15.0 predates", or the security pass not having run), never absent. `CODE_ANALYSIS_SECURITY=false`
+in `backend/.env` turns the pass off; it is optional.
+
+#### 2026-11-20, (commit of "Code analysis: unused private code in discovery"): a new discovery step, code-analysis
+
+Bootstrap publishes the new step program (`publish\code-analysis\CodeAnalysis.Cli.exe`), widens three constraints
+(signal type `DIAGNOSTIC`, catalog category `code-quality`), registers the step and activates
+`phase0-repository-discovery` v19. Steps from `item-detection` on are numbered one higher (`17-LIFECYCLE-STEPS.md`
+v2.6); slugs are unchanged. Two things to do: (1) **the admin** brings the new catalog item, *Unused private code*
+(`38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md` Part I), from the export into the database:
+`cd backend; .venv\Scripts\python.exe -m app.items.catalog_export import`. It only adds rows and never overwrites an
+edited one. (2) **Rescan** a repository to see its unused code. Until then the item reads *not checked* for it
+("fingerprint registry 1.14.0 predates" or "code-analysis has not run"), never absent. The
+step is on by default; `CODE_ANALYSIS_ENABLED=false` and `CODE_ANALYSIS_FILE_SECONDS` in `backend/.env` are optional.
+It restores each repository in a scratch copy under `%LOCALAPPDATA%\ModernizationPlatform\code-analysis-scratch`,
+deleted after the run, and downloads no package itself.
 
 #### 2026-11-20, (commit of "Dependency assessment: unlisted versions are looked up"): rescan
 

@@ -317,7 +317,7 @@ Rules:
 ### Signal types
 
 Every signal has one `type`. It tells a consumer what the signal's `value` holds and
-what its evidence entries carry. Twelve types:
+what its evidence entries carry. Thirteen types:
 
 | Type | Signal `value` | Evidence entries carry | Example |
 |---|---|---|---|
@@ -333,12 +333,17 @@ what its evidence entries carry. Twelve types:
 | `INVOCATION` | — | — | *(none registered; see below)* |
 | **`API_INVOCATION`** | **Fully qualified member used**, e.g. `System.DateTime.Now` | line span, declaring type and member **of the caller** | `DATETIME_NOW_USAGE`, `ENCODING_DEFAULT_USAGE` |
 | **`LITERAL`** | **The matched value**, e.g. `G:\Logs\App\` | line span, **plus `matchedValue`** | `WINDOWS_PATH_LITERAL` |
+| `DIAGNOSTIC` | The member the finding is about, e.g. `Shop.Orders.Recalculate()` | line, member | `UNUSED_PRIVATE_MEMBER` |
 
 `API_INVOCATION` and `LITERAL` were added with `application-fingerprint@1.2.0`, for the
 findings like the client's: API usages and literals whose behaviour changes on Linux. Since
 signal registry 1.4.0 they are emitted by `ApiUsageExtractor` and `PathLiteralExtractor`
 (see "Extractor batch 2" below). An artifact containing either declares
 `artifactVersion: 1.2.0`, which `application-fingerprinting` now always emits.
+
+`DIAGNOSTIC` (signal registry 1.15.0) is never in this step's artifact: it is the type of the findings the
+`unused-code-and-vulnerability-analysis` step writes into `fingerprint_signals` under its own extractor name (`38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md` Part F), a
+compiler or analyzer rule over the compiled code.
 
 **`API_INVOCATION`** — one use of one specific member: a property access, method call
 or constructor. Distinct from `ENTRY_POINT`, which also matches named invocations but

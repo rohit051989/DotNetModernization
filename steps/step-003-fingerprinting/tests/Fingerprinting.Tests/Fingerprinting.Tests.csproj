@@ -25,6 +25,9 @@
     <ProjectReference Include="..\..\src\Fingerprinting.TestCoverage\Fingerprinting.TestCoverage.csproj" />
     <ProjectReference Include="..\..\src\Fingerprinting.Impact\Fingerprinting.Impact.csproj" />
     <ProjectReference Include="..\..\src\Fingerprinting.Impact.Cli\Fingerprinting.Impact.Cli.csproj" />
+    <!-- unused-code-and-vulnerability-analysis loads MSBuild through MSBuildLocator, as the steps above, so its tests live here. -->
+    <ProjectReference Include="..\..\src\Fingerprinting.UnusedCodeAndVulnerabilityAnalysis\Fingerprinting.UnusedCodeAndVulnerabilityAnalysis.csproj" />
+    <ProjectReference Include="..\..\src\Fingerprinting.UnusedCodeAndVulnerabilityAnalysis.Cli\Fingerprinting.UnusedCodeAndVulnerabilityAnalysis.Cli.csproj" />
   </ItemGroup>
 
 </Project>

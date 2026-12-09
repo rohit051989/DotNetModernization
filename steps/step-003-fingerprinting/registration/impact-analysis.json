@@ -1,6 +1,6 @@
 {
   "step_name": "impact-analysis",
-  "lifecycle_step_no": 12,
+  "lifecycle_step_no": 13,
   "display_name": "Impact analysis",
   "owner_code": "P",
   "version": "2.4.0",

@@ -26,6 +26,7 @@ REPOSITORY_TYPES = (
     "outbound-invocation-inventory",
     "dependency-assessment",
     "dependency-hierarchy",
+    "unused-code-and-vulnerability-analysis",
     "item-occurrences",
     "test-coverage",
     "impact-analysis",

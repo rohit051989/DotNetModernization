@@ -1,6 +1,6 @@
 {
   "step_name": "path-category-llm",
-  "lifecycle_step_no": 11,
+  "lifecycle_step_no": 12,
   "display_name": "LLM category mapping of hardcoded paths",
   "owner_code": "P",
   "version": "1.0.0",

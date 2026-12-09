@@ -13,6 +13,7 @@ import type { Criticality, HostingOs, RepositoryDetail, RetirementStatus } from 
 import { HOSTING_LABEL, showsLinux } from './hosting'
 import type { JobExecution } from '../../types/workflow'
 import { ApiError } from '../../api/client'
+import { CollapsibleSection, SectionGroup } from '../../components/CollapsibleSection'
 import { EmptyState } from '../../components/EmptyState'
 import { LimitedList } from '../../components/LimitedList'
 import { Field, inputClass } from '../../components/FormField'
@@ -22,6 +23,9 @@ import { CriticalityBadge, CloneUrlVerificationBadge, IngestStatusBadge, Retirem
 import { BatchStatusBadge, ExitStatusBadge } from '../../components/WorkflowBadges'
 import { formatBytes } from '../workflow/artifacts/renderers'
 import { StoredDependenciesView, StoredFingerprintView, StoredWorkListView } from './StoredResultViews'
+import { unusedCounts } from './codeAnalysisCounts'
+import { UnusedCodeView } from './UnusedCodeView'
+import { SecurityView } from './SecurityView'
 import { RepositoryFiles, useAskForClone } from './SourceLink'
 import { num, obj } from '../workflow/artifacts/adapters'
 import { RepositoryScopeSection } from './RepositoryScopeSection'
@@ -351,6 +355,12 @@ export function RepositoryDetailPage({
   const dependencies = artifacts['dependency-assessment']
   const dependencySummary = obj(dependencies?.data.summary)
   const dependencyOutcomes = obj(dependencySummary.countByOutcome)
+  const codeAnalysis = artifacts['unused-code-and-vulnerability-analysis']
+  const codeAnalysisSummary = obj(codeAnalysis?.data.summary)
+  const codeAnalysisOn = obj(codeAnalysis?.data.passes).unusedCode !== false
+  const unused = unusedCounts(codeAnalysisSummary)
+  const securityRan = obj(codeAnalysis?.data.passes).security === true
+  const securityFindings = num(codeAnalysisSummary.securityFindingCount)
   const dash = <span className="text-neutral-300">—</span>
   const topLanguage = repo.primary_languages?.[0]
 
@@ -364,6 +374,12 @@ export function RepositoryDetailPage({
   const badge: Partial<Record<TabSlug, string>> = {
     projects: summary.projects !== undefined ? counted(summary.projects, 'project') : undefined,
     dependencies: summary.dependenciesNeedingChange ? `${summary.dependenciesNeedingChange.value} packages to change` : undefined,
+    'unused-code-and-vulnerability-analysis':
+      codeAnalysis && codeAnalysisOn
+        ? securityRan
+          ? `${unused.findings} unused · ${securityFindings} vulnerabilit${securityFindings === 1 ? 'y' : 'ies'}`
+          : counted(unused.findings, 'unused finding')
+        : undefined,
     'work-list': summary.workItems ? counted(Number(summary.workItems.value), 'work item') : undefined,
     conversion: summary.conversion ? String(summary.conversion.value) : undefined,
     executions: summary.executions !== undefined ? counted(summary.executions, 'run') : undefined,
@@ -474,6 +490,56 @@ export function RepositoryDetailPage({
           </div>
         ) : (
           <p className="text-sm text-neutral-400">Dependency assessment (dependency-assessment) hasn't run for this repository yet.</p>
+        )}
+      </Panel>
+    ),
+    'unused-code-and-vulnerability-analysis': () => (
+      <Panel
+        summary={
+          codeAnalysis
+            ? `${num(codeAnalysisSummary.projectCount)} projects analysed · ${num(codeAnalysisSummary.notCheckedCount)} not checked · ${unused.findings} unused code findings` +
+              (securityRan ? ` · ${securityFindings} vulnerabilities` : '')
+            : undefined
+        }
+      >
+        {codeAnalysis ? (
+          <div className="space-y-3">
+            <Provenance artifact={codeAnalysis} onNavigateToExecution={onNavigateToExecution} />
+            {/* Side by side where the page is wide enough, as Surface's Inbound and Outbound (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part O). */}
+            <SectionGroup label="Unused code and vulnerabilities sections" barClassName="top-[var(--repo-header,0px)]"
+              order={[`unused-code-and-vulnerability-analysis:${repo.id}:unused`, `unused-code-and-vulnerability-analysis:${repo.id}:vulnerabilities`]}>
+              <div className="grid items-start gap-4 xl:grid-cols-2">
+                <div className="min-w-0">
+                  <CollapsibleSection
+                    id={`unused-code-and-vulnerability-analysis:${repo.id}:unused`}
+                    title="Unused code"
+                    count={codeAnalysisOn ? counted(unused.findings, 'finding') : undefined}
+                    summary="Code nothing in the repository uses"
+                    persist="browser"
+                    variant="nested"
+                  >
+                    <UnusedCodeView artifactId={codeAnalysis.artifactId} head={codeAnalysis.data} localPath={repo.local_path} />
+                  </CollapsibleSection>
+                </div>
+                <div className="min-w-0">
+                  <CollapsibleSection
+                    id={`unused-code-and-vulnerability-analysis:${repo.id}:vulnerabilities`}
+                    title="Vulnerabilities"
+                    count={securityRan ? counted(securityFindings, 'finding') : undefined}
+                    summary="Security issues no other platform item reports"
+                    persist="browser"
+                    variant="nested"
+                  >
+                    <SecurityView artifactId={codeAnalysis.artifactId} head={codeAnalysis.data} localPath={repo.local_path} />
+                  </CollapsibleSection>
+                </div>
+              </div>
+            </SectionGroup>
+          </div>
+        ) : (
+          <p className="text-sm text-neutral-400">
+            Unused code & vulnerability analysis (unused-code-and-vulnerability-analysis) hasn't run for this repository yet: rescan it to see its unused code and vulnerabilities.
+          </p>
         )}
       </Panel>
     ),

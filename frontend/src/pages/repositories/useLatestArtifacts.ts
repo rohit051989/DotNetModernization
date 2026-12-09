@@ -10,6 +10,7 @@ export const PAGE_ARTIFACT_TYPES = [
   'entry-point-inventory',
   'outbound-invocation-inventory',
   'dependency-assessment',
+  'unused-code-and-vulnerability-analysis',
   'item-occurrences',
 ] as const
 

@@ -1,0 +1,94 @@
+category: security
+deleted: true
+deleted_by: 'architecture-items: merged into unused-code-and-vulnerabilities'
+description: 'Code and settings open to attack that no other platform item reports, from code-analysis''s security pass (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part E): SQL built from input, input written to a page or used as a file path, unsafe XML, error details shown to users, System.Random where randomness may matter, Web Forms pages without CSRF protection (Microsoft''s own analyzers over the compiled code), and request validation turned off, view state unprotected, debugging left on and database logins written in code (the platform''s own checks of pages, web.config and outbound-invocation-inventory). What another item already reports at the same place (secrets in configuration, Windows authentication, vulnerable packages, Active Directory, hardcoded paths and hosts) is dropped, not repeated. Each occurrence''s evidence names its signal, so the kinds can be told apart. Test projects are excluded. Report only: the platform changes no code. One occurrence per file.'
+detection:
+  match:
+    all: []
+    any:
+    - id: sql-injection
+      signal:
+        name: SQL_INJECTION
+    - id: cross-site-scripting
+      signal:
+        name: CROSS_SITE_SCRIPTING
+    - id: path-traversal
+      signal:
+        name: PATH_TRAVERSAL
+    - id: unsafe-xml
+      signal:
+        name: UNSAFE_XML
+    - id: error-details-exposed
+      signal:
+        name: ERROR_DETAILS_EXPOSED
+    - id: weak-random
+      signal:
+        name: WEAK_RANDOM
+    - id: webforms-csrf
+      signal:
+        name: WEBFORMS_CSRF
+    - id: request-validation-disabled
+      signal:
+        name: REQUEST_VALIDATION_DISABLED
+    - id: viewstate-unprotected
+      signal:
+        name: VIEWSTATE_UNPROTECTED
+    - id: debug-enabled
+      signal:
+        name: DEBUG_ENABLED
+    - id: hardcoded-credential-in-code
+      signal:
+        name: HARDCODED_CREDENTIAL_IN_CODE
+    atLeast: []
+    metadata: []
+    none: []
+  occurrence_source:
+    also:
+    - CROSS_SITE_SCRIPTING
+    - PATH_TRAVERSAL
+    - UNSAFE_XML
+    - ERROR_DETAILS_EXPOSED
+    - WEAK_RANDOM
+    - WEBFORMS_CSRF
+    - REQUEST_VALIDATION_DISABLED
+    - VIEWSTATE_UNPROTECTED
+    - DEBUG_ENABLED
+    - HARDCODED_CREDENTIAL_IN_CODE
+    group_by: source_path
+    signal: SQL_INJECTION
+excluded_roles:
+- TEST
+id: security-issue-in-code
+name: Code vulnerability
+owner_team: null
+resolutions:
+- consumer_impact: low
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: 'Change the code or setting so the issue is gone, as its signal says: parameterise the query, encode the output, turn debugging off, and so on.'
+  effort: medium
+  id: security-issue-in-code-fix
+  is_default: false
+  linux_compatible: true
+  name: Fix the issue
+  notes: 'Not built: code analysis reports only and changes no code; remediation is the last phase of 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md, outside the current scope. The fix depends on the signal: SQL_INJECTION parameterise the query; CROSS_SITE_SCRIPTING encode the output; PATH_TRAVERSAL validate and confine the path; UNSAFE_XML disable DTD processing, use a safe resolver; REQUEST_VALIDATION_DISABLED, VIEWSTATE_UNPROTECTED, WEBFORMS_CSRF restore the protection (gone after conversion to ASP.NET Core, verified there); DEBUG_ENABLED turn debugging off; HARDCODED_CREDENTIAL_IN_CODE move to configuration, then a Secret; WEAK_RANDOM use a cryptographic generator; ERROR_DETAILS_EXPOSED show a generic error.'
+  phase: 6
+  status: active
+  target_description: The issue fixed; the code still builds and behaves the same for valid input
+- consumer_impact: none
+  container_ready: true
+  deleted: false
+  derivations: []
+  description: List the issues for the team to review; change nothing.
+  effort: low
+  id: security-issue-in-code-report-only
+  is_default: true
+  linux_compatible: true
+  name: Report only, change nothing
+  notes: null
+  phase: 6
+  status: active
+  target_description: Unchanged code; the issues are listed in the work list
+scope: occurrence
+status: active

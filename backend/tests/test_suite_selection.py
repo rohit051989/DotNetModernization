@@ -312,13 +312,13 @@ class StepPrograms(unittest.TestCase):
 
     def test_missing_then_current_then_out_of_date(self):
         missing = self.stale()
-        self.assertEqual(len(missing), 7, missing)
+        self.assertEqual(len(missing), 8, missing)
         self.assertIn("Fingerprinting.Cli|not built: publish\\Fingerprinting.Cli.exe does not exist", missing)
         self.publish_all()
         self.assertEqual(self.stale(), [])
         (self.steps / "src" / "Fingerprinting.Cli" / "Program.cs").write_text("class P { int x; }\n")
         changed = self.stale()
-        self.assertEqual(len(changed), 7, changed)
+        self.assertEqual(len(changed), 8, changed)
         self.assertTrue(all("out of date" in line for line in changed), changed)
 
     def test_run_suites_runs_no_backend_test_on_stale_programs_and_says_how_to_build_them(self):
@@ -336,7 +336,7 @@ class StepPrograms(unittest.TestCase):
                                str(self.root / "scripts" / "run-suites.ps1"), "-Paths", "backend/tests/test_example.py"],
                               capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=self.root)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("The backend tests need the C# step programs built and current for this checkout; 7 are not:",
+        self.assertIn("The backend tests need the C# step programs built and current for this checkout; 8 are not:",
                       done.stdout)
         self.assertIn("  Fingerprinting.Cli: not built", done.stdout)
         self.assertIn("Build them, then run the suites again: .\\scripts\\bootstrap.ps1 -Stage 6", done.stdout)

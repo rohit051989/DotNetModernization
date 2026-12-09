@@ -751,9 +751,18 @@ public sealed class ExtractorBatch2Tests
         // + 1.17.0 the LINQ to SQL, WIF and Windows Workflow namespaces and assemblies, DATACONTEXT_BASE_CLASS, DBML_FILE,
         //   WIF_API_USAGE, WORKFLOW_XAML_FILE and CURRENT_USER_IDENTITY_CHECK.
         // + 1.18.0 the six CredentialExtractor signals (secrets and certificates not in a safe place).
-        Assert.Equal("1.18.0", registry.RegistryVersion);
-        Assert.Equal(174, registry.Entries.Count);
+        // + 1.19.0 the fourteen signals of unused-code-and-vulnerability-analysis (not step 3): UNUSED_PRIVATE_MEMBER,
+        //   SERIALIZATION_METHOD_WITHOUT_PROPERTY, UNREFERENCED_PUBLIC_CODE and the eleven of its security pass.
+        Assert.Equal("1.19.0", registry.RegistryVersion);
+        Assert.Equal(188, registry.Entries.Count);
         Assert.Equal(6, registry.Entries.Count(e => e.Extractor == CredentialExtractor.ExtractorName));
+        Assert.Equal(14, registry.Entries.Count(e => e.Extractor == "UnusedCodeAndVulnerabilityAnalysis"));
+        Assert.DoesNotContain(registry.Entries, e => e.Extractor == "CodeAnalysis");
+        Assert.Contains(registry.Entries, e => e.Name == "UNREFERENCED_PUBLIC_CODE" && e.Extractor == "UnusedCodeAndVulnerabilityAnalysis" && e.Type == "DIAGNOSTIC");
+        Assert.Contains(registry.Entries, e => e.Name == "SQL_INJECTION" && e.Extractor == "UnusedCodeAndVulnerabilityAnalysis" && e.Type == "DIAGNOSTIC");
+        Assert.Contains(registry.Entries, e => e.Name == "HARDCODED_CREDENTIAL_IN_CODE" && e.Extractor == "UnusedCodeAndVulnerabilityAnalysis");
+        Assert.Contains(registry.Entries, e => e.Name == "UNUSED_PRIVATE_MEMBER" && e.Extractor == "UnusedCodeAndVulnerabilityAnalysis");
+        Assert.Contains(registry.Entries, e => e.Name == "SERIALIZATION_METHOD_WITHOUT_PROPERTY" && e.Extractor == "UnusedCodeAndVulnerabilityAnalysis");
         Assert.Contains(registry.Entries, e => e.Name == ApiUsageExtractor.SerilogFileSinkUsage && e.Extractor == ApiUsageExtractor.ExtractorName);
         Assert.Contains(registry.Entries, e => e.Name == ApiUsageExtractor.SerilogConsoleSinkUsage && e.Extractor == ApiUsageExtractor.ExtractorName);
         Assert.Contains(registry.Entries, e => e.Name == "SERILOG_CONSOLE_SINK_CONFIG" && e.Extractor == ConfigurationExtractor.ExtractorName);

@@ -167,6 +167,8 @@ SIGNAL_TYPE = (
     # Windows path); its evidence carries matchedValue.
     "API_INVOCATION",
     "LITERAL",
+    # 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part F: a finding of a compiler or analyzer rule over the compiled code (code-analysis).
+    "DIAGNOSTIC",
 )
 
 # The nine source types from application-fingerprinting-v1.md section 18.
@@ -1438,6 +1440,8 @@ ITEM_CATEGORY = (
     "packaging",
     "dependencies",
     "framework",
+    # 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part I: unused code and other code-health findings.
+    "code-quality",
 )
 # Master catalog lifecycle, distinct from computed readiness `state` and from
 # soft delete — CLAUDE.md rule 7.
