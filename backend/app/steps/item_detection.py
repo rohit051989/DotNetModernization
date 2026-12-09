@@ -25,6 +25,14 @@ Per item per project, exactly one detection_state:
   for the project. Never reported as checked_absent: that would silently call
   unknown code clean.
 
+A signal another step produces is only as complete as that step's view of the
+project. unused-code-and-vulnerability-analysis (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md) records which projects it
+checked; where it did not check one (restore failed, the project did not
+load, it is turned off, it has not run), an item on its signals is
+`not_checked` with that reason rather than `checked_absent`. Its security
+pass is judged on its own: an item on the security signals is `not_checked`
+for a project the pass did not finish, or when the pass is turned off.
+
 A project step 3 deliberately skipped as out of scope (a .dcproj, a .sfproj,
 a Node.js project) is not a rescan case: no rescan will ever fingerprint it.
 Items that need its signals do not apply and write no row; items detected
@@ -58,11 +66,22 @@ from app.db import make_engine
 from app.items import evaluation, roles
 from app.items.detection import referenced_signal_names
 from app.items.registry import version_key
+from app.results import store as results_store
 from app.workflow import progress
 from app.workflow.adapters.base import compute_checksum
 from app.workflow.contract import StepContext, StepOutput, StepResult
 
 STEP_NAME = "item-detection"
+# The signal registry's producer name for unused-code-and-vulnerability-analysis's signals (registry 1.15.0). The extractor keeps the
+# name it writes on every stored signal row.
+CODE_ANALYSIS_PRODUCER = "UnusedCodeAndVulnerabilityAnalysis"
+# code-analysis's security pass emits these (registry 1.16.0, 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part F); its unused-code pass the rest.
+CODE_ANALYSIS_SECURITY_SIGNALS = frozenset({
+    "SQL_INJECTION", "CROSS_SITE_SCRIPTING", "PATH_TRAVERSAL", "UNSAFE_XML", "ERROR_DETAILS_EXPOSED", "WEAK_RANDOM",
+    "WEBFORMS_CSRF", "REQUEST_VALIDATION_DISABLED", "VIEWSTATE_UNPROTECTED", "DEBUG_ENABLED", "HARDCODED_CREDENTIAL_IN_CODE",
+})
+SECURITY_PASS_OFF = ("unused-code-and-vulnerability-analysis's security pass is turned off "
+                     "(UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_SECURITY=false)")
 ARTIFACT_TYPE = "item-occurrences"
 ARTIFACT_VERSION = "1.1.0"
 
@@ -169,7 +188,10 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
         .order_by(models.CatalogItem.id)
         .all()
     )
-    introduced = {s.name: s.signal_introduced_in_version for s in db.query(models.SignalRegistryEntry)}
+    registry_entries = db.query(models.SignalRegistryEntry).all()
+    introduced = {s.name: s.signal_introduced_in_version for s in registry_entries}
+    producers = {s.name: s.expected_extractor for s in registry_entries}
+    code_analysis = _code_analysis_coverage(db, repository.id)
 
     projects = (
         db.query(models.Project)
@@ -242,6 +264,10 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
                 continue
             state, reason, rows = _detect(item, referenced, fingerprinted, scan_version, introduced, visible, metadata,
                                           None if paths is None else paths.get(project.id, []))
+            if state == "checked_absent":
+                gap = _code_analysis_gap(referenced, producers, code_analysis, project.relative_path)
+                if gap:
+                    state, reason = "not_checked", gap
             counts[state] += 1
             if state == "found" and all(r.get("certainty") == "possible" for r in rows):
                 # Found only on ambiguous evidence: still found, but not work
@@ -300,6 +326,42 @@ def detect_repository(db: Session, repository: models.Repository, step_execution
         "summary": counts,
         "projects": results,
     }
+
+
+def _code_analysis_coverage(db: Session, repository_id) -> dict | None:
+    """Which projects unused-code-and-vulnerability-analysis checked, from its newest result in the database: {path: (status, reason,
+    security_reason)}, or None when it has never run on the repository. security_reason says why its security pass
+    did not check a project (turned off, or it did not finish there); None when it did. A 1.0.0 result had no
+    security pass."""
+    row = results_store.latest(db, repository_id, "unused-code-and-vulnerability-analysis")
+    if row is None:
+        return None
+    content = results_store.content(db, row.artifact_id) or {}
+    security_on = bool((content.get("passes") or {}).get("security"))
+    return {
+        p.get("path"): (p.get("status"), p.get("notCheckedReason"),
+                        p.get("securityNotCheckedReason") if security_on else SECURITY_PASS_OFF)
+        for p in content.get("projects") or []
+    }
+
+
+def _code_analysis_gap(referenced, producers: dict, coverage: dict | None, project_path: str) -> str | None:
+    """Why an absence of unused-code-and-vulnerability-analysis's signals says nothing about this project, or None when it does."""
+    if not any(producers.get(name) == CODE_ANALYSIS_PRODUCER for name in referenced):
+        return None
+    if coverage is None:
+        return "unused-code-and-vulnerability-analysis has not run on this repository"
+    status, reason, *rest = coverage.get(project_path, (None, None))
+    if status is None:
+        return "unused-code-and-vulnerability-analysis did not list this project"
+    if status == "not_checked":
+        return f"unused-code-and-vulnerability-analysis did not check this project: {reason}"
+    security_reason = rest[0] if rest else None
+    if security_reason and any(name in CODE_ANALYSIS_SECURITY_SIGNALS for name in referenced):
+        if security_reason == SECURITY_PASS_OFF:
+            return SECURITY_PASS_OFF
+        return f"unused-code-and-vulnerability-analysis's security pass did not finish for this project: {security_reason}"
+    return None
 
 
 def hardcoded_paths_by_project(db: Session, repository_id) -> dict | None:

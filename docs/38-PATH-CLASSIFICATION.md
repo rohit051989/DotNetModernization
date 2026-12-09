@@ -115,8 +115,8 @@ answer is read, a path is **"Not categorised yet"** (`PENDING`, method `pending`
 
 **The platform never calls an LLM itself** (27 Nov and 1 Dec reviews): it prepares a prompt and a runbook; a person
 runs them in **GitHub Copilot** (VS Code, Agent mode) or **Claude Code**; the agent writes `answers.json`; the
-platform reads it. This is a **workflow step**, `path-category-llm`, lifecycle step 11 (17-LIFECYCLE-STEPS.md v2.7):
-after test coverage (10) and before impact analysis (12); path-classification is step 8, in the same execution: the step creates the runbook and the execution **waits** there
+platform reads it. This is a **workflow step**, `path-category-llm`, lifecycle step 12 (17-LIFECYCLE-STEPS.md v2.8):
+after test coverage (11) and before impact analysis (13); path-classification is step 8, in the same execution: the step creates the runbook and the execution **waits** there
 (status `WAITING`) until the answers are imported, or until its wait runs out (`wait_days` in the job definition,
 default 3; `LLM_MAPPING_WAIT_DAYS`): then the step completes with an empty output and the execution continues
 without the categories. Step input and output are recorded like any step's (`inputs_resolved`, the
@@ -209,7 +209,7 @@ What the skill tells the agent:
 
 ## Part G — The step, data and API
 
-`path-classification` runs in `phase0-repository-discovery` (v22) **before `item-detection`**, deterministic (no
+`path-classification` runs in `phase0-repository-discovery` (v24) **before `item-detection`**, deterministic (no
 LLM: it leaves every path "Not categorised yet", keeping the LLM's earlier answers), then prepares the LLM pack
 (Part F), never failing for it. It replaces the repository's
 rows in `hardcoded_paths` and records the scan in `hardcoded_path_scans`. Artifact `path-classification` 1.0.0:

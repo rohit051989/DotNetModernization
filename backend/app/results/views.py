@@ -1,16 +1,19 @@
 """The repository page's views over its stored results (app.results): the Overview's figures and the lists of the
-fingerprint, dependencies and work list, served from the database a page at a time. Read-only.
+fingerprint, dependencies, unused code and work list, served from the database a page at a time. Read-only.
 
 A list reads the stored artifact the view names by id, so an execution's own artifact can be shown the same way. The
 items keep the artifact's own fields, so the views render them as they render the artifact; what the view used to
 compute over the whole artifact (groups, counts, the order) is computed here, by the database.
 """
+import csv
 import datetime
+import io
 import re
 import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -684,3 +687,460 @@ def list_work_item_files(artifact_id: uuid.UUID, project_id: str = Query(...), i
     # One row's occurrences, from one item of the stored content: sliced here.
     return PageOut(total=len(entries), matching=len(hit), offset=paging.offset,
                    items=hit[paging.offset:paging.offset + paging.limit])
+
+
+# ---------------------------------------------------------------- unused code: the Unused code section
+
+# 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Parts G and J. One row per project, per kept finding and per dropped finding of the stored
+# artifact; the lists grow with the repository, so each is paged. The Unused code lists hold the unused-code pass only:
+# a finding names its pass (a 1.0.0 result's have no security pass), and the security pass drops only what the
+# platform already reports, never a false alarm.
+_CA_UNUSED = "coalesce(f->>'pass', 'unused_code') = 'unused_code'"
+# A dropped finding names its pass; one stored before that did not, and then only the security pass's "already
+# reported" drops were security's.
+_CA_DROPPED_PASS = "coalesce(x->>'pass', case when x->>'reason' = 'already_reported' then 'security' else 'unused_code' end)"
+_CA_UNUSED_DROPPED = f"{_CA_DROPPED_PASS} = 'unused_code'"
+# The security pass's rules (Part E2): Microsoft's, and the platform's own MPS checks. The run's rule list holds both
+# passes'; each section names its own.
+_SECURITY_RULES = frozenset({"CA2100", "CA3001", "CA3002", "CA3003", "CA3004", "CA3075", "CA5368", "CA5369", "CA5394"})
+
+
+def _is_security_rule(rule: str) -> bool:
+    return rule in _SECURITY_RULES or rule.startswith("MPS")
+_CA_PROJECTS = f"""
+    select p from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p
+"""
+# Part N's signal: public code with no reference in the solution, inside the Unused code section.
+_PUBLIC_SIGNAL = "UNREFERENCED_PUBLIC_CODE"
+# A kept finding as the grouped lists and the report show it (Part O).
+_CA_FINDING_ITEM = """jsonb_build_object('line', (f->>'line')::int, 'endLine', (f->>'endLine')::int, 'column', (f->>'column')::int,
+                                     'member', f->>'member', 'ruleId', f->>'ruleId', 'signal', f->>'signal',
+                                     'severity', f->>'severity', 'message', f->>'message',
+                                     'library', coalesce((f->>'library')::boolean, false))"""
+# Each file's size, as the step measured it (Part O); none in a result before 1.2.0.
+_CA_FILE_SIZES = f"""
+    select p->>'path' as project, s->>'path' as path, (s->>'codeLines')::int as code_lines,
+           (s->>'unusedLines')::int as unused_lines
+    from ({_CA_PROJECTS}) x, jsonb_array_elements(coalesce(p->'files', '[]')) s
+"""
+_CA_FINDINGS = f"""
+    select p->>'path' as project, f
+    from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p,
+         jsonb_array_elements(coalesce(p->'findings', '[]')) f
+    where {_CA_UNUSED}
+"""
+_CA_DROPPED = f"""
+    select p->>'path' as project, x
+    from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p,
+         jsonb_array_elements(coalesce(p->'dropped', '[]')) x
+    where {_CA_UNUSED_DROPPED}
+"""
+# Why a finding was dropped, as the filter's rules say it (FalseAlarmFilter), from the start of its detail. The
+# wording was made plainer on 2026-11-22; results stored before that keep the first wording, so both are matched.
+_DROP_KIND = """case when x->>'detail' like 'Generated %' or x->>'detail' like 'in a generated file%' then 'generated file'
+                     when x->>'detail' like 'In a designer class%' or x->>'detail' like 'in a designer class%'
+                          then 'designer class'
+                     when x->>'detail' like 'Called by the designer''s serialization%'
+                          or x->>'detail' like 'designer serialization method%' then 'designer serialization method'
+                     when x->>'detail' like 'Read by a serializer%' or x->>'detail' like 'carries [%'
+                          then 'serialization attribute'
+                     when x->>'detail' like 'Its name appears as a string%' or x->>'detail' like 'named in a string%'
+                          then 'named in a string'
+                     when x->>'detail' like 'Used by name in %' or x->>'detail' like 'named in %'
+                          then 'named in markup or configuration'
+                     when x->>'reason' = 'already_reported' then 'already reported by the platform'
+                     else 'other' end"""
+# Projects needing attention first: not checked, then checked with errors, then checked.
+_CA_STATUS_RANK = "case p->>'status' when 'not_checked' then 0 when 'checked_with_errors' then 1 else 2 end"
+
+
+class CountOut(BaseModel):
+    key: str
+    count: int
+
+
+class UnusedCodeOverviewOut(BaseModel):
+    by_rule: list[CountOut] = Field(description="Kept findings per rule (IDE0051, CS0169, ...), most first.")
+    by_signal: list[CountOut] = Field(description="Kept findings per signal: UNUSED_PRIVATE_MEMBER and "
+                                                  "SERIALIZATION_METHOD_WITHOUT_PROPERTY.")
+    dropped_by_kind: list[CountOut] = Field(description="Dropped findings per reason kind (generated file, named in "
+                                                        "markup or configuration, ...), most first.")
+    projects_by_status: dict[str, int] = Field(description="Projects by status: checked, checked_with_errors, "
+                                                           "not_checked.")
+    public: int = Field(0, description="Kept findings of public code with no reference in the solution (Part N).")
+    library: int = Field(0, description="Of those, findings in a library, whose public code may be called from outside "
+                                        "the repository.")
+    rules: list[str] = Field(description="The unused-code rules the run checked; empty when it was turned off.")
+    analyzers: list[dict] = Field(description="The .NET SDK analyzer assemblies it ran, with their versions.")
+    warnings: list[dict] = Field(description="Run-wide warnings: analyzers not loaded, packages not found, files "
+                                             "not copied.")
+
+
+@router.get(
+    "/results/{artifact_id}/unused-code",
+    response_model=UnusedCodeOverviewOut,
+    summary="Get a stored code analysis's totals per rule, per drop reason and per project status",
+    operation_id="get_unused_code_overview",
+    responses={404: _NOT_STORED},
+)
+def get_unused_code_overview(artifact_id: uuid.UUID, db: Session = Depends(get_db)):
+    """The Unused code tab's header: bounded counts, whatever the repository's size, and the run's rules, analyzers
+    and warnings (lists, so not in the artifact's head). Its summary and passes are in the head
+    (GET /repositories/{id}/results)."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    params = {"a": artifact_id}
+    run = db.execute(text(f"""
+        select coalesce(d.content->'rules', '[]') as rules, coalesce(d.content->'analyzers', '[]') as analyzers,
+               coalesce(d.content->'warnings', '[]') as warnings
+        from ({_CONTENT}) d
+    """), params).one()
+    by_rule = db.execute(text(f"""
+        select coalesce(f->>'ruleId', '') as key, count(*) as n from ({_CA_FINDINGS}) x group by 1 order by 2 desc, 1
+    """), params).all()
+    by_signal = db.execute(text(f"""
+        select coalesce(f->>'signal', '') as key, count(*) as n from ({_CA_FINDINGS}) x group by 1 order by 2 desc, 1
+    """), params).all()
+    dropped = db.execute(text(f"""
+        select {_DROP_KIND} as key, count(*) as n from ({_CA_DROPPED}) y group by 1 order by 2 desc, 1
+    """), params).all()
+    statuses = db.execute(text(f"""
+        select coalesce(p->>'status', 'unknown') as key, count(*) as n from ({_CA_PROJECTS}) x group by 1 order by 1
+    """), params).all()
+    public = db.execute(text(f"""
+        select count(*) filter (where f->>'signal' = '{_PUBLIC_SIGNAL}') as public,
+               count(*) filter (where (f->>'library')::boolean) as library
+        from ({_CA_FINDINGS}) x
+    """), params).one()
+    return UnusedCodeOverviewOut(
+        public=public.public, library=public.library,
+        by_rule=[CountOut(key=r.key, count=r.n) for r in by_rule],
+        by_signal=[CountOut(key=r.key, count=r.n) for r in by_signal],
+        dropped_by_kind=[CountOut(key=r.key, count=r.n) for r in dropped],
+        projects_by_status={r.key: r.n for r in statuses},
+        rules=[r for r in run.rules if not _is_security_rule(r)], analyzers=list(run.analyzers), warnings=list(run.warnings))
+
+
+@router.get(
+    "/results/{artifact_id}/unused-code/projects",
+    response_model=PageOut,
+    summary="Get a page of the projects of a stored code analysis, with their status",
+    operation_id="list_unused_code_projects",
+    responses={404: _NOT_STORED},
+)
+def list_unused_code_projects(artifact_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db),
+                              status: Literal["all", "checked", "checked_with_errors", "not_checked"] = Query("all")):
+    """Items: path, language, status, notCheckedReason, compileErrorCount, compileErrors (the most frequent, with an
+    example), findings (unused code), publicFindings, securityFindings and dropped (counts), the size of the code
+    (codeFileCount, codeLineCount, unusedLineCount: null in a result before 1.2.0, Part O), the passes' own reasons for
+    not finishing, timedOutFiles. Not checked first, then checked with errors, then by
+    path. The filter matches the path and the reason."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    source = f"""
+        select jsonb_build_object('path', p->>'path', 'language', p->>'language', 'status', p->>'status',
+                                  'notCheckedReason', p->>'notCheckedReason',
+                                  'compileErrorCount', coalesce((p->>'compileErrorCount')::int, 0),
+                                  'compileErrors', coalesce(p->'compileErrors', '[]'),
+                                  'findings', (select count(*) from jsonb_array_elements(coalesce(p->'findings', '[]')) f
+                                               where {_CA_UNUSED}),
+                                  'publicFindings', (select count(*) from jsonb_array_elements(coalesce(p->'findings', '[]')) f
+                                                     where f->>'signal' = '{_PUBLIC_SIGNAL}'),
+                                  'securityFindings', (select count(*) from jsonb_array_elements(coalesce(p->'findings', '[]')) f
+                                                       where f->>'pass' = 'security'),
+                                  'codeFileCount', (p->>'codeFileCount')::int,
+                                  'codeLineCount', (p->>'codeLineCount')::int,
+                                  'unusedLineCount', (p->>'unusedLineCount')::int,
+                                  'securityNotCheckedReason', p->>'securityNotCheckedReason',
+                                  'publicNotCheckedReason', p->>'publicNotCheckedReason',
+                                  'dropped', (select count(*) from jsonb_array_elements(coalesce(p->'dropped', '[]')) x
+                                              where {_CA_UNUSED_DROPPED}),
+                                  'timedOutFiles', coalesce(p->'timedOutFiles', '[]')) as item,
+               lower(concat_ws(' ', p->>'path', p->>'notCheckedReason')) as search,
+               {_CA_STATUS_RANK} as rank, lower(p->>'path') as k, p->>'status' as status
+        from ({_CA_PROJECTS}) x
+    """
+    return page(db, source, {"a": artifact_id, "status": status}, paging, order="rank, k",
+                where="true" if status == "all" else "status = :status")
+
+
+@router.get(
+    "/results/{artifact_id}/unused-code/findings",
+    response_model=PageOut,
+    summary="Get a page of the findings a stored code analysis kept",
+    operation_id="list_unused_code_findings",
+    responses={404: _NOT_STORED},
+)
+def list_unused_code_findings(artifact_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db),
+                              rule: str | None = Query(None, description="One rule (IDE0051, CS0169, ...); none: all.")):
+    """Items: project, path, line, column, member, ruleId, signal and message; by file, then line. The filter
+    matches the file, the member, the rule and the project."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    source = f"""
+        select jsonb_build_object('project', project, 'path', f->>'path', 'line', (f->>'line')::int,
+                                  'column', (f->>'column')::int, 'member', f->>'member', 'ruleId', f->>'ruleId',
+                                  'signal', f->>'signal', 'message', f->>'message') as item,
+               lower(concat_ws(' ', f->>'path', f->>'member', f->>'ruleId', project)) as search,
+               lower(f->>'path') as k_path, (f->>'line')::int as k_line, f->>'ruleId' as rule
+        from ({_CA_FINDINGS}) x
+    """
+    return page(db, source, {"a": artifact_id, "rule": rule}, paging, order="k_path, k_line",
+                where="true" if not rule else "rule = :rule")
+
+
+@router.get(
+    "/results/{artifact_id}/unused-code/dropped",
+    response_model=PageOut,
+    summary="Get a page of the findings a stored code analysis dropped, with the reason",
+    operation_id="list_unused_code_dropped",
+    responses={404: _NOT_STORED},
+)
+def list_unused_code_dropped(artifact_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db)):
+    """Items: project, path, line, member, ruleId, reason (false_alarm or already_reported), kind and detail; by
+    file, then line. The filter matches the file, the member and the detail."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    source = f"""
+        select jsonb_build_object('project', project, 'path', x->>'path', 'line', (x->>'line')::int,
+                                  'member', x->>'member', 'ruleId', x->>'ruleId', 'reason', x->>'reason',
+                                  'kind', {_DROP_KIND}, 'detail', x->>'detail') as item,
+               lower(concat_ws(' ', x->>'path', x->>'member', x->>'detail')) as search,
+               lower(x->>'path') as k_path, (x->>'line')::int as k_line
+        from ({_CA_DROPPED}) y
+    """
+    return page(db, source, {"a": artifact_id}, paging, order="k_path, k_line")
+
+
+@router.get(
+    "/results/{artifact_id}/unused-code/files",
+    response_model=PageOut,
+    summary="Get a page of the files with unused code in a stored code analysis, each with its findings and size",
+    operation_id="list_unused_code_files",
+    responses={404: _NOT_STORED},
+)
+def list_unused_code_files(artifact_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db),
+                           hide_library: bool = Query(False, description="Leave out findings in a library (Part N): its "
+                                                                          "public code may be called from outside.")):
+    """38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part O: the Unused code section's findings grouped by file. Items: project, path,
+    codeLines and unusedLines (the file's lines of code and, of them, unused; null in a result before 1.2.0), and its
+    findings by line, each with line, endLine, member, ruleId, signal, message and library. Most unused lines first,
+    then by path. The filter matches the file, its members, their rules and the project."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    source = f"""
+        select jsonb_build_object('project', g.project, 'path', g.path, 'codeLines', z.code_lines,
+                                  'unusedLines', z.unused_lines, 'findings', g.findings) as item,
+               lower(concat_ws(' ', g.path, g.names, g.project)) as search,
+               coalesce(z.unused_lines, -1) as k_unused, lower(g.path) as k_path, g.project as k_project
+        from (select project, f->>'path' as path,
+                     jsonb_agg({_CA_FINDING_ITEM} order by (f->>'line')::int, f->>'ruleId', f->>'member') as findings,
+                     string_agg(concat_ws(' ', f->>'member', f->>'ruleId'), ' ') as names
+              from ({_CA_FINDINGS}) x
+              where not cast(:hide_library as boolean) or not coalesce((f->>'library')::boolean, false)
+              group by 1, 2) g
+        left join ({_CA_FILE_SIZES}) z on z.project = g.project and z.path = g.path
+    """
+    return page(db, source, {"a": artifact_id, "hide_library": hide_library}, paging,
+                order="k_unused desc, k_path, k_project")
+
+
+# ---------------------------------------------------------------- vulnerabilities: the Vulnerabilities section
+
+# 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Parts E and J: the security pass's findings, what it dropped as already reported by the platform,
+# and the projects it did not finish, from the same stored result. A result without a security pass has none.
+_CA_SECURITY_FINDINGS = f"""
+    select p->>'path' as project, f
+    from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p,
+         jsonb_array_elements(coalesce(p->'findings', '[]')) f
+    where f->>'pass' = 'security'
+"""
+_CA_SECURITY_DROPPED = f"""
+    select p->>'path' as project, x
+    from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p,
+         jsonb_array_elements(coalesce(p->'dropped', '[]')) x
+    where {_CA_DROPPED_PASS} = 'security'
+"""
+
+
+class SecurityOverviewOut(BaseModel):
+    by_signal: list[CountOut] = Field(description="Kept findings per signal (SQL_INJECTION, DEBUG_ENABLED, ...), most first.")
+    by_rule: list[CountOut] = Field(description="Kept findings per rule (CA2100, MPS006, ...), most first.")
+    files: int = Field(description="Files with at least one finding: the security item's occurrences.")
+    already_reported: int = Field(description="Findings dropped because another platform item reports the same place.")
+    false_alarms: int = Field(description="Findings dropped as not the issue they name (input written to a control that "
+                                          "HTML-encodes it).")
+    not_finished: int = Field(description="Projects analysed whose security pass did not finish (each listed with its reason).")
+    rules: list[str] = Field(description="The security rules the run checked; empty when the pass did not run.")
+
+
+@router.get(
+    "/results/{artifact_id}/security",
+    response_model=SecurityOverviewOut,
+    summary="Get a stored code analysis's security totals per signal and rule",
+    operation_id="get_security_overview",
+    responses={404: _NOT_STORED},
+)
+def get_security_overview(artifact_id: uuid.UUID, db: Session = Depends(get_db)):
+    """The Security section's header: bounded counts, whatever the repository's size. Whether the pass ran is in the
+    artifact's head (passes.security)."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    params = {"a": artifact_id}
+    rules = db.execute(text(f"select coalesce(d.content->'rules', '[]') as rules from ({_CONTENT}) d"), params).one().rules
+    by_signal = db.execute(text(f"""
+        select coalesce(f->>'signal', '') as key, count(*) as n from ({_CA_SECURITY_FINDINGS}) x group by 1 order by 2 desc, 1
+    """), params).all()
+    by_rule = db.execute(text(f"""
+        select coalesce(f->>'ruleId', '') as key, count(*) as n from ({_CA_SECURITY_FINDINGS}) x group by 1 order by 2 desc, 1
+    """), params).all()
+    files = db.execute(text(f"select count(distinct f->>'path') from ({_CA_SECURITY_FINDINGS}) x"), params).scalar_one()
+    drops = dict(db.execute(text(f"select x->>'reason', count(*) from ({_CA_SECURITY_DROPPED}) y group by 1"), params).all())
+    not_finished = db.execute(text(f"""
+        select count(*) from ({_CA_PROJECTS}) x where p->>'securityNotCheckedReason' is not null
+    """), params).scalar_one()
+    return SecurityOverviewOut(
+        by_signal=[CountOut(key=r.key, count=r.n) for r in by_signal],
+        by_rule=[CountOut(key=r.key, count=r.n) for r in by_rule],
+        files=files, already_reported=drops.get("already_reported", 0), false_alarms=drops.get("false_alarm", 0), not_finished=not_finished,
+        rules=[r for r in rules if _is_security_rule(r)])
+
+
+@router.get(
+    "/results/{artifact_id}/security/findings",
+    response_model=PageOut,
+    summary="Get a page of the security findings a stored code analysis kept",
+    operation_id="list_security_findings",
+    responses={404: _NOT_STORED},
+)
+def list_security_findings(artifact_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db),
+                           signal: str | None = Query(None, description="One signal (SQL_INJECTION, ...); none: all.")):
+    """Items: project, path, line, column, member, ruleId, signal and message; by file, then line. The filter matches
+    the file, the member, the rule, the message and the project."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    source = f"""
+        select jsonb_build_object('project', project, 'path', f->>'path', 'line', (f->>'line')::int,
+                                  'column', (f->>'column')::int, 'member', f->>'member', 'ruleId', f->>'ruleId',
+                                  'signal', f->>'signal', 'message', f->>'message') as item,
+               lower(concat_ws(' ', f->>'path', f->>'member', f->>'ruleId', f->>'message', project)) as search,
+               lower(f->>'path') as k_path, (f->>'line')::int as k_line, f->>'signal' as signal
+        from ({_CA_SECURITY_FINDINGS}) x
+    """
+    return page(db, source, {"a": artifact_id, "signal": signal}, paging, order="k_path, k_line",
+                where="true" if not signal else "signal = :signal")
+
+
+@router.get(
+    "/results/{artifact_id}/security/dropped",
+    response_model=PageOut,
+    summary="Get a page of the security findings a stored code analysis dropped, with the reason",
+    operation_id="list_security_dropped",
+    responses={404: _NOT_STORED},
+)
+def list_security_dropped(artifact_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db)):
+    """Items: project, path, line, member, ruleId, reason (already_reported or false_alarm) and detail (the platform item
+    that already reports it, or why it is not the issue); by file, then line. The filter matches the file and the
+    detail."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    source = f"""
+        select jsonb_build_object('project', project, 'path', x->>'path', 'line', (x->>'line')::int,
+                                  'member', x->>'member', 'ruleId', x->>'ruleId', 'reason', x->>'reason',
+                                  'detail', x->>'detail') as item,
+               lower(concat_ws(' ', x->>'path', x->>'detail')) as search,
+               lower(x->>'path') as k_path, (x->>'line')::int as k_line
+        from ({_CA_SECURITY_DROPPED}) y
+    """
+    return page(db, source, {"a": artifact_id}, paging, order="k_path, k_line")
+
+
+@router.get(
+    "/results/{artifact_id}/security/not-finished",
+    response_model=PageOut,
+    summary="Get a page of the projects whose security pass did not finish",
+    operation_id="list_security_not_finished",
+    responses={404: _NOT_STORED},
+)
+def list_security_not_finished(artifact_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db)):
+    """Items: path and reason, by path: projects analysed for unused code whose security pass ran out of time or had
+    no analyzer. Projects not analysed at all are listed with the Unused code section's projects."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    source = f"""
+        select jsonb_build_object('path', p->>'path', 'reason', p->>'securityNotCheckedReason') as item,
+               lower(concat_ws(' ', p->>'path', p->>'securityNotCheckedReason')) as search, lower(p->>'path') as k
+        from ({_CA_PROJECTS}) x
+        where p->>'securityNotCheckedReason' is not null
+    """
+    return page(db, source, {"a": artifact_id}, paging, order="k")
+
+
+@router.get(
+    "/results/{artifact_id}/security/files",
+    response_model=PageOut,
+    summary="Get a page of the files with a security finding in a stored code analysis, each with its findings",
+    operation_id="list_security_files",
+    responses={404: _NOT_STORED},
+)
+def list_security_files(artifact_id: uuid.UUID, paging: PageParams = Depends(), db: Session = Depends(get_db),
+                        signal: str | None = Query(None, description="One signal (SQL_INJECTION, ...); none: all.")):
+    """38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part O: the Vulnerabilities section's findings grouped by file. Items: project, path and
+    its findings by line, each with line, member, ruleId, signal, severity and message. Most findings first, then by
+    path. The filter matches the file, its members, rules and messages, and the project."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    source = f"""
+        select jsonb_build_object('project', project, 'path', path, 'findings', findings) as item,
+               lower(concat_ws(' ', path, names, project)) as search,
+               jsonb_array_length(findings) as k_count, lower(path) as k_path, project as k_project
+        from (select project, f->>'path' as path,
+                     jsonb_agg({_CA_FINDING_ITEM} order by (f->>'line')::int, f->>'ruleId', f->>'member') as findings,
+                     string_agg(concat_ws(' ', f->>'member', f->>'ruleId', f->>'message'), ' ') as names
+              from ({_CA_SECURITY_FINDINGS}) x
+              where cast(:signal as text) is null or f->>'signal' = cast(:signal as text)
+              group by 1, 2) g
+    """
+    return page(db, source, {"a": artifact_id, "signal": signal}, paging, order="k_count desc, k_path, k_project")
+
+
+# ---------------------------------------------------------------- the detailed report
+
+_REPORT_COLUMNS = ("project", "file", "line", "end_line", "section", "kind", "rule", "signal", "member", "library",
+                   "severity", "message", "file_lines_of_code", "file_unused_lines")
+
+
+def _safe_name(slug: str | None) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", slug or "").strip("-") or "repository"
+
+
+@router.get(
+    "/results/{artifact_id}/unused-code-and-vulnerability-analysis.csv",
+    response_class=Response,
+    summary="Download every finding a stored code analysis kept, as CSV",
+    operation_id="download_code_analysis_report",
+    responses={200: {"content": {"text/csv": {}}, "description": "One row per finding."}, 404: _NOT_STORED},
+)
+def download_code_analysis_report(artifact_id: uuid.UUID, db: Session = Depends(get_db)):
+    """38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part O: the detailed report for developers. One row per kept finding of both sections:
+    project, file, line, end line, section (unused code or vulnerabilities), kind (unused private, public no
+    reference, vulnerability), rule, signal, member, library, severity, message, and the file's lines of code and
+    unused lines (empty before 1.2.0). By project, file, line and rule, so two downloads of one result are the same.
+    Read from the database; UTF-8 with a byte order mark, so Excel opens it as such."""
+    _stored(db, artifact_id, "unused-code-and-vulnerability-analysis")
+    params = {"a": artifact_id}
+    slug = db.execute(text(f"select d.content->>'repositorySlug' from ({_CONTENT}) d"), params).scalar_one_or_none()
+    rows = db.execute(text(f"""
+        select x.project, f->>'path' as file, (f->>'line')::int as line, (f->>'endLine')::int as end_line,
+               case when f->>'pass' = 'security' then 'vulnerabilities' else 'unused code' end as section,
+               case when f->>'pass' = 'security' then 'vulnerability'
+                    when f->>'signal' = '{_PUBLIC_SIGNAL}' then 'public, no reference'
+                    else 'unused private' end as kind,
+               f->>'ruleId' as rule, f->>'signal' as signal, f->>'member' as member,
+               case when (f->>'library')::boolean then 'yes' else '' end as library,
+               f->>'severity' as severity, f->>'message' as message,
+               z.code_lines as file_lines_of_code, z.unused_lines as file_unused_lines
+        from (select p->>'path' as project, f
+              from ({_CONTENT}) d, jsonb_array_elements(coalesce(d.content->'projects', '[]')) p,
+                   jsonb_array_elements(coalesce(p->'findings', '[]')) f) x
+        left join ({_CA_FILE_SIZES}) z on z.project = x.project and z.path = f->>'path'
+        order by x.project, f->>'path', (f->>'line')::int, f->>'ruleId', f->>'member'
+    """), params).all()
+    out = io.StringIO()
+    out.write("\ufeff")
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(_REPORT_COLUMNS)
+    for row in rows:
+        writer.writerow(["" if v is None else v for v in row])
+    return Response(content=out.getvalue().encode("utf-8"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="unused-code-and-vulnerability-analysis-{_safe_name(slug)}.csv"'})

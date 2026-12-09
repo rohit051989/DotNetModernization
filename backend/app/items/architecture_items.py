@@ -79,6 +79,27 @@ NEW_RESOLUTIONS = {
 
 REPLACEMENTS = [
     {
+        "old": "unused-private-code",
+        "new": "unused-code-and-vulnerabilities",
+        "resolutions": {
+            "unused-private-code-report-only": "unused-code-and-vulnerabilities-report-only",
+            "unused-private-code-remove": "unused-code-and-vulnerabilities-act",
+        },
+        "reason": "One item over everything the unused-code-and-vulnerability-analysis step reports for a file, "
+                  "decided 2026-11-26: unused code and the vulnerabilities no other item reports came from one "
+                  "compile and were two items only because they were built in two phases.",
+    },
+    {
+        "old": "security-issue-in-code",
+        "new": "unused-code-and-vulnerabilities",
+        "resolutions": {
+            "security-issue-in-code-report-only": "unused-code-and-vulnerabilities-report-only",
+            "security-issue-in-code-fix": "unused-code-and-vulnerabilities-act",
+        },
+        "reason": "One item over everything the unused-code-and-vulnerability-analysis step reports for a file, "
+                  "decided 2026-11-26. Its excluded role TEST carries over to the merged item.",
+    },
+    {
         "old": "wcf-iis-servicemodel",
         "new": "wcf-service",
         "resolutions": {

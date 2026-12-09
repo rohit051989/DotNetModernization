@@ -1,5 +1,5 @@
 job_name: phase0-repository-discovery
-version: 22
+version: 24
 description: "Per-repository discovery and analysis, repository-ingest through risk-scoring-tier-assignment, then conversion-preparation (17-LIFECYCLE-STEPS.md)."
 
 parameters:
@@ -110,6 +110,33 @@ flow:
   # is the LLM's, from the step a person runs (python -m app.paths.llm). v20: before item-detection, whose
   # hardcoded-windows-path occurrences are these paths, one per path.
   - step: path-classification
+  # unused-code-and-vulnerability-analysis (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md). On its branch it came as
+  # v19 to v23, numbered apart from main's v19 to v22; v24 is both together, and the step runs here, after
+  # path-classification and before item-detection (17-LIFECYCLE-STEPS.md v2.8, step 9). Its branch's versions:
+  # v19: code-analysis, unused private code from Roslyn's semantic model over a restored scratch copy. After
+  # dependency-assessment, whose package set it restores, and before item-detection, which matches its signals
+  # (UNUSED_PRIVATE_MEMBER, SERIALIZATION_METHOD_WITHOUT_PROPERTY) and reads which projects it checked. Both inputs
+  # required. ..._ENABLED off: it completes, every project not checked with that reason. ..._FILE_SECONDS: the
+  # per-file time limit.
+  # v20: its security pass (Part E), on unless ..._SECURITY=false: Microsoft's security rules and the platform's own
+  # checks, which read outbound-invocation-inventory for database logins written in code (optional input; without it
+  # that one check does not run). Emits the eleven security signals.
+  # v21: its public-code pass (Part N), on unless ..._PUBLIC=false: public code with no reference in the solution
+  # (UNREFERENCED_PUBLIC_CODE), and the size of the code and of its unused part (Part O).
+  # v22: the step and its artifact are renamed unused-code-and-vulnerability-analysis; code-analysis is retired, and
+  # names this step as its successor.
+  # v23: the settings follow the step name too (UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_*); the CODE_ANALYSIS_ names
+  # still work (CLAUDE.md rule 15). Its signals are in signal registry 1.19.0.
+  - step: unused-code-and-vulnerability-analysis
+    inputs:
+      solution-project-inventory: "${artifacts.solution-project-inventory}"
+      dependency-assessment: "${artifacts.dependency-assessment}"
+      outbound-invocation-inventory: "${artifacts.outbound-invocation-inventory}"
+    config:
+      enabled: "${settings.unused_code_and_vulnerability_analysis_enabled}"
+      file_seconds: "${settings.unused_code_and_vulnerability_analysis_file_seconds}"
+      security: "${settings.unused_code_and_vulnerability_analysis_security}"
+      public: "${settings.unused_code_and_vulnerability_analysis_public}"
   # item-detection replaces pattern-classification: it matches catalog items
   # against the fingerprint's signals (application-fingerprinting's and
   # dependency-assessment's) and emits occurrences, not a classification.

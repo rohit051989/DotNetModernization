@@ -410,7 +410,7 @@ only jumped down to it.
   | Group | Tabs (address) |
   |---|---|
   | Overview | Overview (`overview`) |
-  | Discovery | Surface (`surface`), Compatibility (`compatibility`), Projects & fingerprint (`projects`), Dependencies (`dependencies`), Dependency graph (`dependency-graph`), Impact (`impact`), Tests (`tests`) |
+  | Discovery | Surface (`surface`), Compatibility (`compatibility`), Projects & fingerprint (`projects`), Dependencies (`dependencies`), Unused code & vulnerabilities (`unused-code-and-vulnerability-analysis`, its sections Unused code and Vulnerabilities, each a small dashboard and its findings grouped by file, with the detailed report to download; the older addresses `unused-code` and `code-analysis` open it; `38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md` Parts J and O; the Overview's Unused code card opens it), Dependency graph (`dependency-graph`), Impact (`impact`), Tests (`tests`) |
   | Modernization | Scope (`scope`), Work list (`work-list`), Conversion (`conversion`) |
   | Activity | Executions (`executions`), Details (`details`) |
 

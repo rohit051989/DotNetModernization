@@ -18,6 +18,7 @@ export function RepositoryOverview({ repo, summary, tiles, onOpenTab }: Overview
     { label: 'Request entry points', tab: 'surface', figure: summary.requestEntryPoints, awaiting: 'entry-point-inventory has not run' },
     { label: 'Dependencies needing change', tab: 'dependencies', figure: summary.dependenciesNeedingChange, awaiting: 'dependency-assessment has not run' },
     { label: 'Compatibility issues', tab: 'compatibility', figure: summary.compatibilityIssues, awaiting: 'the repository has not been scanned yet' },
+    { label: 'Unused code', tab: 'unused-code-and-vulnerability-analysis', figure: summary.unusedCode, awaiting: 'unused-code-and-vulnerability-analysis has not run' },
     { label: 'Conversion', tab: 'conversion', figure: summary.conversion, awaiting: 'no conversion yet' },
     { label: 'Latest execution', tab: 'executions', figure: summary.latestExecution, awaiting: 'discovery has not run' },
   ]
@@ -76,5 +77,15 @@ export function RepositoryOverview({ repo, summary, tiles, onOpenTab }: Overview
 }
 
 function tabLabel(tab: TabSlug): string {
-  return { 'work-list': 'Work list', surface: 'Surface', compatibility: 'Compatibility', dependencies: 'Dependencies', conversion: 'Conversion', executions: 'Executions' }[tab as string] ?? tab
+  return (
+    {
+      'work-list': 'Work list',
+      surface: 'Surface',
+      compatibility: 'Compatibility',
+      dependencies: 'Dependencies',
+      'unused-code-and-vulnerability-analysis': 'Unused code & vulnerabilities',
+      conversion: 'Conversion',
+      executions: 'Executions',
+    }[tab as string] ?? tab
+  )
 }

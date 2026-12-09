@@ -8,7 +8,7 @@ Writes, into an empty folder:
 
     Core/       old-style class library on .NET Framework 4.7, packages.config: the occurrence items of plain code, one
                 file each (local time, the default encoding, the registry, the Event Log, paths, System.Drawing, a
-                Serilog file sink, a file logger, an unqualified host, MSMQ), and a Windows-only database provider by path (not the SSIS
+                Serilog file sink, a file logger, an unqualified host, MSMQ, a private method nothing calls), and a Windows-only database provider by path (not the SSIS
                 runtime, which the SSIS item's C# rewrite replaces)
     Data/, WebKit/, Identity/, Flow/
                 old-style libraries using APIs only .NET Framework has (tests/fixtures/framework_only_repository.py):
@@ -112,7 +112,7 @@ CORE_FILES = {
         '<Reference Include="Sybase.AdoNet4.AseClient, Version=4.157.0.0"><HintPath>..\\lib\\Sybase.AdoNet4.AseClient.dll</HintPath></Reference>',
         '<Reference Include="Newtonsoft.Json, Version=13.0.0.0"><HintPath>..\\packages\\Newtonsoft.Json.13.0.1\\lib\\net45\\Newtonsoft.Json.dll</HintPath></Reference>',
     ], ["Clock.cs", "Text.cs", "Settings.cs", "Audit.cs", "Paths.cs", "Thumbnails.cs", "Logging.cs", "FileLogger.cs",
-        "Pricing.cs", "Queue.cs"]),
+        "Pricing.cs", "Queue.cs", "Leftovers.cs"]),
     "Core/packages.config": '<?xml version="1.0" encoding="utf-8"?>\n<packages>\n'
                             '  <package id="Newtonsoft.Json" version="13.0.1" targetFramework="net47" />\n</packages>\n',
     "Core/Clock.cs": """using System;
@@ -122,6 +122,17 @@ namespace Core
     public static class Clock
     {
         public static string Stamp() => DateTime.Now.ToString("yyyyMMdd");
+    }
+}
+""",
+    # A private method nothing calls: unused-code-and-vulnerability-analysis's unused-code pass (IDE0051).
+    "Core/Leftovers.cs": """namespace Core
+{
+    public static class Leftovers
+    {
+        public static int Total(int a, int b) => a + b;
+
+        private static int OldTotal(int a, int b) => a + b + 0;
     }
 }
 """,
@@ -520,6 +531,7 @@ EXPECTED: dict[str, set[tuple[str, str | None]]] = {
     "serilog-file-sink": {("Core/Core.csproj", "Core/Logging.cs")},
     "custom-file-logger-provider": {("Core/Core.csproj", "Core/FileLogger.cs")},
     "unqualified-hostname": {("Core/Core.csproj", "Core/Pricing.cs")},
+    "unused-code-and-vulnerabilities": {("Core/Core.csproj", "Core/Leftovers.cs")},
     "linq-to-sql-usage": {("Data/Data.csproj", "Data/OrdersContext.cs")},
     "system-web-in-library": {("WebKit/WebKit.csproj", "WebKit/AuditModule.cs")},
     "wif-usage": {("Identity/Identity.csproj", "Identity/SignIn.cs")},

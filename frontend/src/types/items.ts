@@ -28,6 +28,7 @@ export const ITEM_CATEGORIES = [
   'packaging',
   'dependencies',
   'framework',
+  'code-quality',
 ] as const
 export type ItemCategory = (typeof ITEM_CATEGORIES)[number]
 

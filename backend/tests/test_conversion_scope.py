@@ -54,6 +54,7 @@ from app.toolchain import service as toolchain
 from app.workflow.runtime import service as runtime
 from tests.asgi_client import Client
 from tests.fixtures import synthetic_repository as synth
+from tests.limits import time_limit
 from tests.tiers import slow
 
 ENGAGEMENT = "t-engagement-scope"
@@ -500,6 +501,9 @@ class ConversionScopeAtScale(unittest.TestCase):
         self.assertIn("## Conversion scope", md)
         self.assertIn(f"{len(left)} project(s) were left out of this conversion's scope", md)
 
+    # A full rescan of the 170 projects, unused-code-and-vulnerability-analysis (step 9) included: past 10 minutes on a
+    # slower machine (2026-12-09: stopped at 10 minutes inside that step; the first discovery took about 45 minutes).
+    @time_limit(minutes=60)
     def test_9_a_rescan_keeps_the_scope_flags_a_new_project_and_drops_one_that_is_gone(self):
         before = {p["path"] for p in self.tree()["projects"] if p["excluded"]}
         gone = path(synth.LEGACY_APPS[9])                                     # excluded, and nothing depends on it

@@ -581,6 +581,11 @@ class AuthoredItemTests(unittest.TestCase):
     # OpenShift-ready — presence is not readiness.
     READINESS = {"aspnetcore-iis-hosting", "container-runs-as-root", "container-privileged-port", "container-fixed-user-writable-path",
                  "windows-build-pipeline"}
+    # Everything the unused-code-and-vulnerability-analysis step reports, one item over all fourteen signals
+    # (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part I). The two it was merged from are retired, never deleted:
+    # they stay authored, soft-deleted, so decisions on them still resolve.
+    CODE_QUALITY = {"unused-code-and-vulnerabilities"}
+    RETIRED_INTO_CODE_QUALITY = {"unused-private-code", "security-issue-in-code"}
     # Hard Linux blockers: "stay on Windows" is a legitimate answer and must
     # be on the menu, Linux-incompatible, so the decision warning fires.
     LINUX_BLOCKERS = {"registry-access", "directory-services-usage", "msmq-usage"}
@@ -606,7 +611,7 @@ class AuthoredItemTests(unittest.TestCase):
     def test_every_authored_item_has_a_menu_and_no_computed_state(self):
         items = self._items()
         self.assertEqual(set(items), self.OCCURRENCE | self.ABSENCE | self.HOSTING | self.APPLICATION_WORK | self.PACKAGE | self.FRAMEWORK | self.READINESS
-                         | self.ASSEMBLY | self.PROJECT_FILE)
+                         | self.ASSEMBLY | self.PROJECT_FILE | self.CODE_QUALITY | self.RETIRED_INTO_CODE_QUALITY)
         for item_id, data in items.items():
             with self.subTest(item=item_id):
                 self.assertNotIn("state", data)
@@ -681,6 +686,68 @@ class AuthoredItemTests(unittest.TestCase):
         self.assertEqual([o["value"] for o in occurrences], ["Old.Lib 2.0.0: replacement New.Lib", "Owin 1.0.0"])
         owin = occurrences[1]
         self.assertEqual({e["signal_name"] for e in owin["evidence"]}, {"PACKAGE_NO_COMPATIBLE_VERSION", "PACKAGE_DEPRECATED"})
+
+    def test_also_signals_in_one_file_are_one_occurrence_when_grouped_by_file(self):
+        """The security item (registry 1.16.0) groups by file: a web.config with debugging on, request validation in the
+        old mode and view state unprotected, on three lines, is one occurrence with all three in its evidence. Three
+        would break uq_item_occurrences_located (one row per project, item, file and value)."""
+        from app.items.evaluation import project_occurrences
+
+        def row(name, path, line):
+            return {"signal_category": "SOURCE_CONSTRUCT", "signal_type": "DIAGNOSTIC", "value": None, "source_type": "SOURCE_CODE",
+                    "source_path": path, "occurrence_count": 1, "extraction_confidence": 0.9,
+                    "evidence": [{"lineStart": line, "lineEnd": line}], "repository_level": False}
+
+        names = ["SQL_INJECTION", "REQUEST_VALIDATION_DISABLED", "VIEWSTATE_UNPROTECTED", "DEBUG_ENABLED"]
+        detection = {
+            "match": {"any": [{"id": n.lower(), "signal": {"name": n}} for n in names]},
+            "occurrence_source": {"signal": names[0], "also": names[1:], "group_by": "source_path"},
+        }
+        signals = {
+            "SQL_INJECTION": [row("SQL_INJECTION", "Data.cs", 40)],
+            "REQUEST_VALIDATION_DISABLED": [row("REQUEST_VALIDATION_DISABLED", "Web.config", 29),
+                                            row("REQUEST_VALIDATION_DISABLED", "Edit.aspx", 1)],
+            "VIEWSTATE_UNPROTECTED": [row("VIEWSTATE_UNPROTECTED", "Web.config", 30)],
+            "DEBUG_ENABLED": [row("DEBUG_ENABLED", "Web.config", 28), row("DEBUG_ENABLED", "Edit.aspx", 1)],
+        }
+        occurrences = project_occurrences(detection, signals)
+        self.assertEqual([o["file_path"] for o in occurrences], ["Data.cs", "Edit.aspx", "Web.config"])
+        web = occurrences[2]
+        self.assertEqual([(e["line_start"], e["signal_name"]) for e in web["evidence"]],
+                         [(28, "DEBUG_ENABLED"), (29, "REQUEST_VALIDATION_DISABLED"), (30, "VIEWSTATE_UNPROTECTED")])
+        self.assertEqual({e["signal_name"] for e in occurrences[1]["evidence"]}, {"DEBUG_ENABLED", "REQUEST_VALIDATION_DISABLED"})
+
+    def test_public_code_with_no_reference_joins_the_unused_code_item_as_possible(self):
+        """Registry 1.17.0 (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part N): the Unused code item locates UNREFERENCED_PUBLIC_CODE beside the
+        private findings. A file with both is one confirmed occurrence; a file with only public code is possible, since
+        code outside the repository may still call it."""
+        from app.items.evaluation import project_occurrences
+
+        items = self._items()
+        item = items["unused-code-and-vulnerabilities"]
+        self.assertEqual(item["name"], "Unused code & vulnerabilities")
+        # The two it replaces are retired in their factory defaults, so architecture_items can repoint decisions.
+        for retired in self.RETIRED_INTO_CODE_QUALITY:
+            self.assertTrue(items[retired]["deleted"], f"{retired} must be soft-deleted, never removed")
+        detection = item["detection"]
+        self.assertIn("UNREFERENCED_PUBLIC_CODE", detection["occurrence_source"]["also"])
+
+        def row(name, path, member, line, end, certainty=None):
+            entry = {"lineStart": line, "lineEnd": end, "member": member}
+            if certainty:
+                entry["certainty"] = certainty
+            return {"signal_category": "SOURCE_CONSTRUCT", "signal_type": "DIAGNOSTIC", "value": member, "source_type": "SOURCE_CODE",
+                    "source_path": path, "occurrence_count": 1, "extraction_confidence": 0.9,
+                    "evidence": [entry], "repository_level": False}
+
+        signals = {
+            "UNUSED_PRIVATE_MEMBER": [row("UNUSED_PRIVATE_MEMBER", "Orders.cs", "Shop.Orders._spare", 5, 5)],
+            "UNREFERENCED_PUBLIC_CODE": [row("UNREFERENCED_PUBLIC_CODE", "Orders.cs", "Shop.Orders.NeverCalled()", 16, 16, "ambiguous"),
+                                         row("UNREFERENCED_PUBLIC_CODE", "Ghost.cs", "Shop.Ghost", 3, 9, "ambiguous")],
+        }
+        occurrences = project_occurrences(detection, signals)
+        self.assertEqual([(o["file_path"], o["certainty"]) for o in occurrences], [("Ghost.cs", "possible"), ("Orders.cs", "confirmed")])
+        self.assertEqual({e["signal_name"] for e in occurrences[1]["evidence"]}, {"UNUSED_PRIVATE_MEMBER", "UNREFERENCED_PUBLIC_CODE"})
 
     def test_an_occurrence_whose_evidence_is_all_ambiguous_is_possible(self):
         from app.items.evaluation import project_occurrences

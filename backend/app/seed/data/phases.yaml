@@ -85,6 +85,13 @@ items:
   container-runs-as-root: 5
   windows-build-pipeline: 5
 
+  # unused-code-and-vulnerability-analysis reports only and changes no code (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md):
+  # its findings are left unchanged until a person decides. Where it sits in a conversion is the lead's checklist
+  # item 5 (a post-conversion second phase); 6 until then. The two items it replaced keep the same phase.
+  unused-code-and-vulnerabilities: 6
+  unused-private-code: 6
+  security-issue-in-code: 6
+
 resolutions:
   # Current EF Core runs only on the target framework: the rewrite is one task with the library's direct retarget
   # (render.TOGETHER), in the libraries phase.

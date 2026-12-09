@@ -44,6 +44,12 @@
 # (ApiUsageExtractor), ASPNETCORE_HOSTING_MODEL (IisHostingExtractor, new) and the
 # three CONTAINER_* OpenShift-compliance signals (FileIndicatorExtractor; step 3
 # scanner 1.5.0).
+# Registry 1.15.0 added UNUSED_PRIVATE_MEMBER and SERIALIZATION_METHOD_WITHOUT_PROPERTY. Their producer is
+# CodeAnalysis — the code-analysis step (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md), which writes into fingerprint_signals under its own
+# extractor name — with a new signal type, DIAGNOSTIC. Registry 1.16.0 added its security pass's eleven signals, and
+# 1.17.0 its public-code pass's UNREFERENCED_PUBLIC_CODE. In 1.18.0 the producer follows the step's own rename:
+# CodeAnalysis became UnusedCodeAndVulnerabilityAnalysis. Those were this step's branch numbers: on main the
+# versions went to other signals, and the fourteen arrive together in 1.19.0 (1.18.0 is CredentialExtractor's).
 # Nothing is planned at the moment.
 
 extractors:
@@ -157,6 +163,25 @@ extractors:
       # dependency-assessment knows the engagement's target framework and each
       # project's, so the comparison lands here (registry 1.11.0).
       - TARGET_FRAMEWORK_BELOW_ENGAGEMENT_TARGET
+  - name: UnusedCodeAndVulnerabilityAnalysis
+    status: implemented
+    owner_team: platform
+    description: "The code-analysis step, not a step 3 extractor: Roslyn's semantic model over a restored scratch copy, the .NET SDK's analyzers, and a false-alarm filter (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md, registry 1.15.0); its security pass adds Microsoft's security rules and the platform's own checks of pages, web.config and outbound-invocation-inventory (registry 1.16.0); its public-code pass reports public code with no reference in the solution (registry 1.17.0)."
+    emits:
+      - CROSS_SITE_SCRIPTING
+      - DEBUG_ENABLED
+      - ERROR_DETAILS_EXPOSED
+      - HARDCODED_CREDENTIAL_IN_CODE
+      - PATH_TRAVERSAL
+      - REQUEST_VALIDATION_DISABLED
+      - SERIALIZATION_METHOD_WITHOUT_PROPERTY
+      - SQL_INJECTION
+      - UNREFERENCED_PUBLIC_CODE
+      - UNSAFE_XML
+      - UNUSED_PRIVATE_MEMBER
+      - VIEWSTATE_UNPROTECTED
+      - WEAK_RANDOM
+      - WEBFORMS_CSRF
   - name: EntryPointInventory
     status: implemented
     owner_team: platform

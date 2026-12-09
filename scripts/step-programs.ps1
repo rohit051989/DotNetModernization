@@ -21,7 +21,8 @@ $StepPrograms = @(
     @('Fingerprinting.Dependencies.Cli', 'publish\dependency-assessment', 'DependencyAssessment.Cli.exe'),
     @('Fingerprinting.Hierarchy.Cli', 'publish\dependency-hierarchy', 'DependencyHierarchy.Cli.exe'),
     @('Fingerprinting.Outbound.Cli', 'publish\outbound-invocation-inventory', 'OutboundInvocationInventory.Cli.exe'),
-    @('Fingerprinting.TestCoverage.Cli', 'publish\test-coverage-assessment', 'TestCoverageAssessment.Cli.exe')
+    @('Fingerprinting.TestCoverage.Cli', 'publish\test-coverage-assessment', 'TestCoverageAssessment.Cli.exe'),
+    @('Fingerprinting.UnusedCodeAndVulnerabilityAnalysis.Cli', 'publish\unused-code-and-vulnerability-analysis', 'UnusedCodeAndVulnerabilityAnalysis.Cli.exe')
 )
 $StepProgramsFolder = 'steps\step-003-fingerprinting'
 

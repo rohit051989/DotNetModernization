@@ -370,7 +370,11 @@ def authored_item_content(data: dict, registered: dict[str, str]) -> dict:
     return {
         "name": data["name"], "description": data.get("description"), "scope": data["scope"], "category": data["category"],
         "detection": detection, "excluded_roles": sorted(set(data.get("excluded_roles", []))),
-        "owner_team": data.get("owner_team"), "status": data.get("status", "active"), "deleted": False,
+        "owner_team": data.get("owner_team"), "status": data.get("status", "active"),
+        # An authored item replaced by another is retired in its factory default, never hard-deleted
+        # (CLAUDE.md rule 7); architecture_items then repoints the decisions on it.
+        "deleted": bool(data.get("deleted", False)),
+        **({"_deleted_by": data["deleted_by"]} if data.get("deleted_by") else {}),
         "categories": checked_categories(data.get("categories") or [],
                                          {r["id"] for r in data.get("resolutions", []) if r.get("status", "active") == "active"}),
     }

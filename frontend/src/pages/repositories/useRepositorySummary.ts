@@ -8,6 +8,7 @@ import type { Conversions } from '../../types/conversion'
 import type { SoapSummary } from '../../types/results'
 import type { JobExecution } from '../../types/workflow'
 import { num, obj } from '../workflow/artifacts/adapters'
+import { unusedCodeFigure } from './codeAnalysisCounts'
 import type { LatestArtifact, PageArtifactType } from './useLatestArtifacts'
 
 /** One key figure: a number or word, what it is, and whether it calls for attention. Undefined while unknown. */
@@ -30,6 +31,8 @@ export interface RepositorySummary {
   dependenciesNeedingChange?: KeyFigure
   /** SOAP calls needing change, plus the Linux findings: the Compatibility tab's total. */
   compatibilityIssues?: KeyFigure
+  /** The % of the lines of code that is unused (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part O): the Unused code & vulnerabilities tab's. */
+  unusedCode?: KeyFigure
   conversion?: KeyFigure
   latestExecution?: KeyFigure & { executionId: string }
   executions?: number
@@ -72,6 +75,8 @@ export function useRepositorySummary(
     const found = num(s.found) - num(s.possible_only_found)
     summary.workItems = { value: found, detail: num(s.not_checked) > 0 ? `${num(s.not_checked)} not checked` : undefined }
   }
+  const codeAnalysis = artifacts['unused-code-and-vulnerability-analysis']
+  if (codeAnalysis) summary.unusedCode = unusedCodeFigure(codeAnalysis.data)
   const inbound = artifacts['entry-point-inventory']
   if (inbound) summary.requestEntryPoints = { value: num(obj(inbound.data.summary).requestEntryPointCount) }
   const dependencies = artifacts['dependency-assessment']

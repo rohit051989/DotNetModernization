@@ -35,6 +35,8 @@ vi.mock('./RepositoryScopeSection', () => ({
     )
   },
 }))
+vi.mock('./UnusedCodeView', () => ({ UnusedCodeView: standIn('unused-code') }))
+vi.mock('./SecurityView', () => ({ SecurityView: standIn('security') }))
 vi.mock('./structure/StructureSection', () => ({ StructureSection: standIn('dependency-graph') }))
 vi.mock('./StoredResultViews', () => ({
   StoredDependenciesView: standIn('dependencies'),
@@ -188,7 +190,8 @@ describe('RepositoryDetailPage tabs', () => {
     await click(groups().getByRole('tab', { name: 'Discovery' }))
     // A count says what it counts, or does not appear: Surface counts several things, so its label has none.
     expect(tabs().getAllByRole('tab').map((t) => t.textContent)).toEqual([
-      'Surface', 'Compatibility', 'Projects & fingerprint', 'Dependencies · 63 packages to change', 'Dependency graph', 'Impact', 'Tests',
+      'Surface', 'Compatibility', 'Projects & fingerprint', 'Dependencies · 63 packages to change', 'Unused code & vulnerabilities', 'Dependency graph', 'Impact',
+      'Tests',
     ])
     expect(shown()).toEqual(['Surface'])
     expect(window.location.pathname).toBe('/repositories/r/surface')

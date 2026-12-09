@@ -19,6 +19,13 @@
 #
 # The last five are the generic package items (30-DEPENDENCY-ASSESSMENT.md Part D2), detected on the signals lifecycle step 6 emits.
 #
+# The last three are unused-code-and-vulnerability-analysis's (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Parts I
+# and P). One live item, unused-code-and-vulnerabilities, over all fourteen of its signals: the two its unused-code
+# pass emits (registry 1.15.0), its public-code pass's one (1.17.0) and its security pass's eleven (1.16.0). The two
+# it was merged from are kept, soft-deleted, so decisions on them still resolve (CLAUDE.md rule 7); architecture_items
+# repoints those decisions. Code analysis reports only and changes no code; remediation is its last phase,
+# outside the current scope.
+#
 # `state` is computed and must not appear in this file.
 
 items:
@@ -2269,6 +2276,263 @@ items:
         impact:
         - {id: version, from: seed, traverse: version_declaration, action: update, reason: "The version is edited where it is declared: the project file, Directory.Packages.props, or the property it names"}
 
+  - id: unused-private-code
+    deleted: true
+    deleted_by: "architecture-items: merged into unused-code-and-vulnerabilities"
+    name: "Unused code"
+    scope: occurrence
+    category: code-quality
+    description: >-
+      Code nothing uses. Private members nothing in the project uses: methods, properties and
+      fields never referenced (IDE0051, CS0169, CA1823), or fields assigned and
+      never read (IDE0052, CS0414), from Roslyn's semantic model of the
+      compiled project (code-analysis, 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md). Findings in
+      generated files and designer classes, designer serialization methods,
+      members carrying a serialization attribute, and members named in
+      markup, configuration or a string in the code are dropped as false
+      alarms and shown separately. Only private code is called unused: a
+      public member may be called from outside the solution. Also a
+      ShouldSerialize<Name>() method whose type has no property <Name>: .NET
+      never calls it, so it is dead code too, usually left behind when the
+      property was renamed or removed (its evidence names
+      SERIALIZATION_METHOD_WITHOUT_PROPERTY). And public methods and types
+      with no reference found in the solution (MPU001, MPU002; its evidence
+      names UNREFERENCED_PUBLIC_CODE, 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part N): code
+      outside the repository, reflection or a framework may still call
+      them, so a file with only these is a possible occurrence, not counted
+      as work; in a library project the finding says so. Converting code
+      nobody runs is wasted effort, so it is worth knowing before a
+      conversion. One occurrence per file, the members in its evidence.
+    detection:
+      match:
+        any:
+          - id: unused-private-member
+            signal:
+              name: UNUSED_PRIVATE_MEMBER
+          - id: serialization-method-without-property
+            signal:
+              name: SERIALIZATION_METHOD_WITHOUT_PROPERTY
+          - id: unreferenced-public-code
+            signal:
+              name: UNREFERENCED_PUBLIC_CODE
+      occurrence_source:
+        signal: UNUSED_PRIVATE_MEMBER
+        also:
+          - SERIALIZATION_METHOD_WITHOUT_PROPERTY
+          - UNREFERENCED_PUBLIC_CODE
+        group_by: source_path
+    resolutions:
+      - id: unused-private-code-report-only
+        name: "Report only, keep the code"
+        description: "List the unused members for the team to review; change nothing."
+        target_description: "Unchanged code; the members are listed in the work list"
+        consumer_impact: none
+        effort: low
+        is_default: true
+      - id: unused-private-code-remove
+        name: "Remove as dead code"
+        description: "Delete the unused private members: private, unreferenced, outside designer classes. Runs before other conversions, so nothing converts code that is about to go."
+        target_description: "The members removed; the project still builds"
+        consumer_impact: none
+        effort: low
+        notes: "Private members only: nothing outside the type can call them. Public code with no reference found in the solution is never removed this way: code outside the repository may call it. A ShouldSerialize method without its property is removed too, or renamed to the property where that was renamed. Not built: code analysis reports only and changes no code. Removal with a build check is the last phase of 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md, outside the current scope."
+  - id: security-issue-in-code
+    deleted: true
+    deleted_by: "architecture-items: merged into unused-code-and-vulnerabilities"
+    name: "Code vulnerability"
+    scope: occurrence
+    category: security
+    description: >-
+      Code and settings open to attack that no other platform item
+      reports, from code-analysis's security pass (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md
+      Part E): SQL built from input, input written to a page or used as
+      a file path, unsafe XML, error details shown to users,
+      System.Random where randomness may matter, Web Forms pages without
+      CSRF protection (Microsoft's own analyzers over the compiled
+      code), and request validation turned off, view state unprotected,
+      debugging left on and database logins written in code (the
+      platform's own checks of pages, web.config and
+      outbound-invocation-inventory). What another item already reports
+      at the same place (secrets in configuration, Windows
+      authentication, vulnerable packages, Active Directory, hardcoded
+      paths and hosts) is dropped, not repeated. Each occurrence's
+      evidence names its signal, so the kinds can be told apart. Test
+      projects are excluded. Report only: the platform changes no code.
+      One occurrence per file.
+    detection:
+      match:
+        any:
+          - id: sql-injection
+            signal:
+              name: SQL_INJECTION
+          - id: cross-site-scripting
+            signal:
+              name: CROSS_SITE_SCRIPTING
+          - id: path-traversal
+            signal:
+              name: PATH_TRAVERSAL
+          - id: unsafe-xml
+            signal:
+              name: UNSAFE_XML
+          - id: error-details-exposed
+            signal:
+              name: ERROR_DETAILS_EXPOSED
+          - id: weak-random
+            signal:
+              name: WEAK_RANDOM
+          - id: webforms-csrf
+            signal:
+              name: WEBFORMS_CSRF
+          - id: request-validation-disabled
+            signal:
+              name: REQUEST_VALIDATION_DISABLED
+          - id: viewstate-unprotected
+            signal:
+              name: VIEWSTATE_UNPROTECTED
+          - id: debug-enabled
+            signal:
+              name: DEBUG_ENABLED
+          - id: hardcoded-credential-in-code
+            signal:
+              name: HARDCODED_CREDENTIAL_IN_CODE
+      occurrence_source:
+        signal: SQL_INJECTION
+        also:
+          - CROSS_SITE_SCRIPTING
+          - PATH_TRAVERSAL
+          - UNSAFE_XML
+          - ERROR_DETAILS_EXPOSED
+          - WEAK_RANDOM
+          - WEBFORMS_CSRF
+          - REQUEST_VALIDATION_DISABLED
+          - VIEWSTATE_UNPROTECTED
+          - DEBUG_ENABLED
+          - HARDCODED_CREDENTIAL_IN_CODE
+        group_by: source_path
+    excluded_roles:
+      - TEST
+    resolutions:
+      - id: security-issue-in-code-report-only
+        name: "Report only, change nothing"
+        description: "List the issues for the team to review; change nothing."
+        target_description: "Unchanged code; the issues are listed in the work list"
+        consumer_impact: none
+        effort: low
+        is_default: true
+      - id: security-issue-in-code-fix
+        name: "Fix the issue"
+        description: "Change the code or setting so the issue is gone, as its signal says: parameterise the query, encode the output, turn debugging off, and so on."
+        target_description: "The issue fixed; the code still builds and behaves the same for valid input"
+        consumer_impact: low
+        effort: medium
+        notes: "Not built: code analysis reports only and changes no code; remediation is the last phase of 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md, outside the current scope. The fix depends on the signal: SQL_INJECTION parameterise the query; CROSS_SITE_SCRIPTING encode the output; PATH_TRAVERSAL validate and confine the path; UNSAFE_XML disable DTD processing, use a safe resolver; REQUEST_VALIDATION_DISABLED, VIEWSTATE_UNPROTECTED, WEBFORMS_CSRF restore the protection (gone after conversion to ASP.NET Core, verified there); DEBUG_ENABLED turn debugging off; HARDCODED_CREDENTIAL_IN_CODE move to configuration, then a Secret; WEAK_RANDOM use a cryptographic generator; ERROR_DETAILS_EXPOSED show a generic error."
+
+  # The merged item (decided 2026-11-26): one item over everything
+  # unused-code-and-vulnerability-analysis reports, replacing the two above.
+  - id: unused-code-and-vulnerabilities
+    name: "Unused code & vulnerabilities"
+    scope: occurrence
+    category: code-quality
+    description: >-
+      Everything the unused-code-and-vulnerability-analysis step reports for
+      one file (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md). Two kinds, from
+      one compile of the project. Code nothing uses: private members nothing
+      in the project uses (IDE0051, CS0169, CA1823) or assigned and never read
+      (IDE0052, CS0414); a ShouldSerialize<Name>() method whose type has no
+      property <Name>, which .NET never calls; and public methods and types
+      with no reference found in the solution (MPU001, MPU002) — code outside
+      the repository, reflection or a framework may still call those, so a
+      file with only those is a possible occurrence, not counted as work.
+      And code or settings open to attack that no other platform item reports
+      (Part E): SQL built from input, input written to a page or used as a
+      file path, unsafe XML, error details shown to users, System.Random where
+      randomness may matter, Web Forms pages without CSRF protection, request
+      validation off, view state unprotected, debugging on, and database
+      logins written in code. Findings in generated files and designer
+      classes, and members named in markup, configuration or a string, are
+      dropped as false alarms and shown separately; a finding another platform
+      item already reports at the same place is dropped, never repeated. Test
+      projects are left out. One occurrence per file, the members and issues
+      in its evidence.
+    detection:
+      match:
+        any:
+          - id: unused-private-member
+            signal:
+              name: UNUSED_PRIVATE_MEMBER
+          - id: serialization-method-without-property
+            signal:
+              name: SERIALIZATION_METHOD_WITHOUT_PROPERTY
+          - id: unreferenced-public-code
+            signal:
+              name: UNREFERENCED_PUBLIC_CODE
+          - id: sql-injection
+            signal:
+              name: SQL_INJECTION
+          - id: cross-site-scripting
+            signal:
+              name: CROSS_SITE_SCRIPTING
+          - id: path-traversal
+            signal:
+              name: PATH_TRAVERSAL
+          - id: unsafe-xml
+            signal:
+              name: UNSAFE_XML
+          - id: error-details-exposed
+            signal:
+              name: ERROR_DETAILS_EXPOSED
+          - id: weak-random
+            signal:
+              name: WEAK_RANDOM
+          - id: webforms-csrf
+            signal:
+              name: WEBFORMS_CSRF
+          - id: request-validation-disabled
+            signal:
+              name: REQUEST_VALIDATION_DISABLED
+          - id: viewstate-unprotected
+            signal:
+              name: VIEWSTATE_UNPROTECTED
+          - id: debug-enabled
+            signal:
+              name: DEBUG_ENABLED
+          - id: hardcoded-credential-in-code
+            signal:
+              name: HARDCODED_CREDENTIAL_IN_CODE
+      occurrence_source:
+        signal: UNUSED_PRIVATE_MEMBER
+        also:
+          - SERIALIZATION_METHOD_WITHOUT_PROPERTY
+          - UNREFERENCED_PUBLIC_CODE
+          - SQL_INJECTION
+          - CROSS_SITE_SCRIPTING
+          - PATH_TRAVERSAL
+          - UNSAFE_XML
+          - ERROR_DETAILS_EXPOSED
+          - WEAK_RANDOM
+          - WEBFORMS_CSRF
+          - REQUEST_VALIDATION_DISABLED
+          - VIEWSTATE_UNPROTECTED
+          - DEBUG_ENABLED
+          - HARDCODED_CREDENTIAL_IN_CODE
+        group_by: source_path
+    excluded_roles:
+      - TEST
+    resolutions:
+      - id: unused-code-and-vulnerabilities-report-only
+        name: "Report only"
+        description: "List what was found for the team to review; change nothing."
+        target_description: "Unchanged code; the findings are listed in the work list"
+        consumer_impact: none
+        effort: low
+        is_default: true
+      - id: unused-code-and-vulnerabilities-act
+        name: "Act on the findings"
+        description: "Deal with each finding the way its kind calls for: remove the unused code, and fix the issue the signal names."
+        target_description: "The unused code removed and the issues fixed; the project still builds and behaves the same for valid input"
+        consumer_impact: low
+        effort: medium
+        notes: "Not built: this step reports only and changes no code; remediation is the last phase of 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md, outside the current scope. What to do depends on the finding. Unused private members are removed; a ShouldSerialize method without its property is removed, or renamed to the property where that was renamed. Public code with no reference found in the solution is never removed this way: code outside the repository may call it. For an issue: SQL_INJECTION parameterise the query; CROSS_SITE_SCRIPTING encode the output; PATH_TRAVERSAL validate and confine the path; UNSAFE_XML disable DTD processing, use a safe resolver; REQUEST_VALIDATION_DISABLED, VIEWSTATE_UNPROTECTED, WEBFORMS_CSRF restore the protection (gone after conversion to ASP.NET Core, verified there); DEBUG_ENABLED turn debugging off; HARDCODED_CREDENTIAL_IN_CODE move to configuration, then a Secret; WEAK_RANDOM use a cryptographic generator; ERROR_DETAILS_EXPOSED show a generic error."
   # Raised from dependency-hierarchy's assembly references, not a signal: a project that references by path (a HintPath,
   # or the GAC) an assembly that only loads on Windows (backend/app/compatibility/windows_only_assemblies.yaml). The
   # replacement is a person's decision, made before the conversion, never the engine's during it: the default is to

@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from app import platform_version
 from app.auth import machine
 from app.auth.http import guard
-from app.config import settings
+from app.config import settings, settings_under_their_old_name
 from app.heartbeat import AnotherPlatform, Heartbeat
 from app.results import views as results_views
 from app.routers import (
@@ -120,6 +120,14 @@ def _report_existing_data() -> None:
         logging.getLogger("app.upgrade").exception("could not check existing data")
 
 
+def _report_renamed_settings() -> None:
+    """A setting still set by the name it had before 17-LIFECYCLE-STEPS.md v2.7. It is read exactly as before; this
+    only says which line in .env now has a clearer name available."""
+    for old, new in settings_under_their_old_name().items():
+        logging.getLogger("app.config").info(
+            "%s in backend/.env is read as before; it is now also called %s", old, new)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # This copy must be at the database's version (app.platform_version): the admin updates the database first, then
@@ -147,6 +155,7 @@ async def lifespan(app: FastAPI):
     waiting = Watcher()
     waiting.start()
     _report_existing_data()
+    _report_renamed_settings()
     # No discovery run starts here: a conversion prepared for one engine gains the other's inputs at its next rescan
     # or prepare, and the Conversion tab says so until then (app.results.conversions).
     try:

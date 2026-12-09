@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -79,6 +79,27 @@ class Settings(BaseSettings):
     npm_registry: str = ""
     nuget_sources: str = ""              # comma-separated: feed URLs or local folders for the step programs' restore
     compare_public_nuget_feed: bool = True
+    # code-analysis (docs/38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part K): on by default; off, the step completes and every project is
+    # listed as not checked, with that reason. The per-file time limit, in seconds (applied per project as this
+    # times its file count). Its security pass (Part E) is on by default too; off, the Security section says so and
+    # the security item is not checked. Its public-code pass (Part N) is on by default as well: public code with no
+    # reference in the solution, reported as possible unused code; off, that part of the Unused code section says so.
+    #
+    # Named CODE_ANALYSIS_* until the step was renamed (17-LIFECYCLE-STEPS.md v2.7). Those names still work, so an
+    # upgrade never requires editing .env (CLAUDE.md rule 15); the backend logs which of them are still in use at
+    # start-up, and RENAMED_SETTINGS below is what it reads.
+    unused_code_and_vulnerability_analysis_enabled: bool = Field(
+        default=True, validation_alias=AliasChoices(
+            "UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_ENABLED", "CODE_ANALYSIS_ENABLED"))
+    unused_code_and_vulnerability_analysis_file_seconds: int = Field(
+        default=25, validation_alias=AliasChoices(
+            "UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_FILE_SECONDS", "CODE_ANALYSIS_FILE_SECONDS"))
+    unused_code_and_vulnerability_analysis_security: bool = Field(
+        default=True, validation_alias=AliasChoices(
+            "UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_SECURITY", "CODE_ANALYSIS_SECURITY"))
+    unused_code_and_vulnerability_analysis_public: bool = Field(
+        default=True, validation_alias=AliasChoices(
+            "UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_PUBLIC", "CODE_ANALYSIS_PUBLIC"))
     # One login for the feeds an engagement lists in its Artifactory tab that NuGet.config does not already
     # authenticate (docs/39-ARTIFACTORY.md): a token, or a username and password. Optional; environment or backend/.env
     # only, never the database. Like DB_PASSWORD they reach the step programs as ARTIFACTORY_TOKEN, ARTIFACTORY_USERNAME
@@ -258,6 +279,29 @@ def apply_dotnet_root(s: "Settings") -> None:
     os.environ["DOTNET_ROOT"] = str(root)
     path = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p and Path(p) != root]
     os.environ["PATH"] = os.pathsep.join([str(root), *path])
+
+
+# The settings the v2.7 rename gave a new name, old name -> new name (CLAUDE.md rule 15: both work).
+RENAMED_SETTINGS = {
+    "CODE_ANALYSIS_ENABLED": "UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_ENABLED",
+    "CODE_ANALYSIS_FILE_SECONDS": "UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_FILE_SECONDS",
+    "CODE_ANALYSIS_SECURITY": "UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_SECURITY",
+    "CODE_ANALYSIS_PUBLIC": "UNUSED_CODE_AND_VULNERABILITY_ANALYSIS_PUBLIC",
+}
+
+
+def settings_under_their_old_name() -> dict[str, str]:
+    """Which renamed settings this machine still sets by their old name, old -> new. They are read as before; the
+    backend says so once at start-up so a person can tidy .env when it suits them, never because it must."""
+    set_here = {k.upper() for k in os.environ}
+    try:
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                set_here.add(line.split("=", 1)[0].strip().upper())
+    except OSError:
+        pass
+    return {old: new for old, new in RENAMED_SETTINGS.items() if old in set_here and new not in set_here}
 
 
 settings = Settings()

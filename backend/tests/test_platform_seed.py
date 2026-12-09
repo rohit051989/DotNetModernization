@@ -13,6 +13,7 @@ repository alone, compared with this one).
 Run from backend/:  python -m unittest tests.test_platform_seed -v
 """
 
+import json
 import unittest
 
 from sqlalchemy.orm import Session
@@ -99,6 +100,34 @@ class JobDefinitionTests(PlatformSeedTestCase):
         self.db.flush()
         report = platform.seed_job_definitions(self.db)
         self.assertEqual(len(report["conflicts"]), 1)
+
+
+class StepRenameTests(PlatformSeedTestCase):
+    """17-LIFECYCLE-STEPS.md v2.7 (on its branch) and v2.8: step 9 is `unused-code-and-vulnerability-analysis`. A slug is never edited in
+    place, so the old one is soft-deleted and names the new one as its successor (migration f3b7c2e59a41)."""
+
+    OLD = "code-analysis"
+    NEW = "unused-code-and-vulnerability-analysis"
+
+    def test_the_renamed_step_is_registered_and_produces_the_renamed_artifact(self):
+        row = self.step(self.NEW)
+        self.assertIsNotNone(row, f"{self.NEW} is not registered")
+        self.assertEqual((row.lifecycle_step_no, row.implementation_status, row.deleted_at), (9, "implemented", None))
+        self.assertEqual([p["artifact_type"] for p in row.produces], [self.NEW])
+
+    def test_the_old_slug_is_retired_and_names_its_successor(self):
+        row = self.step(self.OLD)
+        if row is None:
+            # A database first seeded after the rename never held the old slug; there is nothing to retire.
+            self.skipTest("this database was seeded after the rename")
+        self.assertIsNotNone(row.deleted_at, "the old slug must leave the step list")
+        self.assertEqual((row.superseded_by, row.lifecycle_step_no), (self.NEW, None))
+
+    def test_the_active_job_binds_to_the_new_slug(self):
+        # Over the whole stored definition, so a step nested in a branch counts too.
+        flow = json.dumps(definitions.get_active_definition(self.db, "phase0-repository-discovery").definition)
+        self.assertIn(f'"step": "{self.NEW}"', flow)
+        self.assertNotIn(f'"step": "{self.OLD}"', flow)
 
 
 class CatalogSourceTests(PlatformSeedTestCase):

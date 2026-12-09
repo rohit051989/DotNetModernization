@@ -53,6 +53,57 @@ def cond(rule_id, name, **signal):
     return {"id": rule_id, "signal": {"name": name, **signal}}
 
 
+class CodeAnalysisGapTests(unittest.TestCase):
+    """An item on unused-code-and-vulnerability-analysis's signals is not_checked, never checked_absent, for a project it did not
+    check (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md Part A)."""
+
+    producers = {"UNUSED_PRIVATE_MEMBER": "UnusedCodeAndVulnerabilityAnalysis", "WINDOWS_PATH_LITERAL": "PathLiteralExtractor"}
+    coverage = {"src/App/App.csproj": ("checked", None), "src/Old/Old.csproj": ("not_checked", "restore failed: NU1101"),
+                "src/Lib/Lib.vbproj": ("checked_with_errors", None)}
+
+    def gap(self, referenced, path, coverage=coverage):
+        from app.steps.item_detection import _code_analysis_gap
+        return _code_analysis_gap(referenced, self.producers, coverage, path)
+
+    def test_items_on_other_signals_are_untouched(self):
+        self.assertIsNone(self.gap({"WINDOWS_PATH_LITERAL"}, "src/Old/Old.csproj"))
+
+    def test_a_checked_project_can_be_absent(self):
+        self.assertIsNone(self.gap({"UNUSED_PRIVATE_MEMBER"}, "src/App/App.csproj"))
+        self.assertIsNone(self.gap({"UNUSED_PRIVATE_MEMBER"}, "src/Lib/Lib.vbproj"))
+
+    def test_a_project_not_checked_says_why(self):
+        self.assertEqual(self.gap({"UNUSED_PRIVATE_MEMBER"}, "src/Old/Old.csproj"),
+                         "unused-code-and-vulnerability-analysis did not check this project: restore failed: NU1101")
+        self.assertEqual(self.gap({"UNUSED_PRIVATE_MEMBER"}, "src/New/New.csproj"), "unused-code-and-vulnerability-analysis did not list this project")
+
+    def test_a_repository_code_analysis_never_ran_on(self):
+        self.assertEqual(self.gap({"UNUSED_PRIVATE_MEMBER", "WINDOWS_PATH_LITERAL"}, "src/App/App.csproj", coverage=None),
+                         "unused-code-and-vulnerability-analysis has not run on this repository")
+
+    def test_the_security_pass_is_judged_on_its_own(self):
+        """Registry 1.16.0: an item on the security signals is not_checked where the security pass did not finish or
+        is turned off, while the unused-code item on the same project can still be absent."""
+        from app.steps.item_detection import SECURITY_PASS_OFF
+        producers = {**self.producers, "SQL_INJECTION": "UnusedCodeAndVulnerabilityAnalysis"}
+        coverage = {"src/App/App.csproj": ("checked", None, None),
+                    "src/Slow/Slow.csproj": ("checked", None, "Microsoft's security rules took longer than 250 s"),
+                    "src/Off/Off.csproj": ("checked", None, SECURITY_PASS_OFF),
+                    "src/Old/Old.csproj": ("not_checked", "restore failed: NU1101", None)}
+
+        def gap(referenced, path):
+            from app.steps.item_detection import _code_analysis_gap
+            return _code_analysis_gap(referenced, producers, coverage, path)
+
+        self.assertIsNone(gap({"SQL_INJECTION"}, "src/App/App.csproj"))
+        self.assertEqual(gap({"SQL_INJECTION"}, "src/Slow/Slow.csproj"),
+                         "unused-code-and-vulnerability-analysis's security pass did not finish for this project: Microsoft's security rules took longer than 250 s")
+        self.assertEqual(gap({"SQL_INJECTION"}, "src/Off/Off.csproj"), SECURITY_PASS_OFF)
+        self.assertIsNone(gap({"UNUSED_PRIVATE_MEMBER"}, "src/Slow/Slow.csproj"))
+        self.assertIsNone(gap({"UNUSED_PRIVATE_MEMBER"}, "src/Off/Off.csproj"))
+        self.assertEqual(gap({"SQL_INJECTION"}, "src/Old/Old.csproj"), "unused-code-and-vulnerability-analysis did not check this project: restore failed: NU1101")
+
+
 class EvaluationTests(unittest.TestCase):
     def test_groups_combine_all_any_none_and_metadata(self):
         match = {

@@ -1,7 +1,7 @@
-/** Phase boundaries by lifecycle_step_no — see 17-LIFECYCLE-STEPS.md's four
- * section headers. Static and fixed: renumbering the 51-step register is a
- * "changing this file" event per that doc, not something derived at
- * runtime. */
+/** Phase boundaries by lifecycle_step_no — 17-LIFECYCLE-STEPS.md v2.8's four
+ * section headers. Static and fixed: renumbering the register (42 steps since
+ * path-classification took 8, unused-code-and-vulnerability-analysis 9 and path-category-llm 12) is a
+ * "changing this file" event per that doc, not something derived at runtime. */
 export interface Phase {
   name: string
   min: number
@@ -9,10 +9,10 @@ export interface Phase {
 }
 
 export const PHASES: Phase[] = [
-  { name: 'Phase 0 — Estate discovery & inventory', min: 1, max: 14 },
-  { name: 'Phase 1 — Target state governance', min: 15, max: 16 },
-  { name: 'Track A — Dev track (per application)', min: 17, max: 40 },
-  { name: 'Track B — DevOps track (per wave)', min: 41, max: 51 },
+  { name: 'Phase 0 — Repository discovery', min: 1, max: 15 },
+  { name: 'Phase 0b — Estate consolidation', min: 16, max: 18 },
+  { name: 'Track A — Dev track (per application)', min: 19, max: 33 },
+  { name: 'Track B — DevOps track (per wave)', min: 34, max: 42 },
 ]
 
 export const UNASSIGNED_PHASE_NAME = 'Unassigned'

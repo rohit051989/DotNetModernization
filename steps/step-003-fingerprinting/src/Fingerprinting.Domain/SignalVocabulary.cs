@@ -27,7 +27,7 @@ public static class SignalCategories
 }
 
 /// <summary>
-/// The twelve <c>fingerprint_signals.signal_type</c> values from
+/// The <c>fingerprint_signals.signal_type</c> values from
 /// 21-APPLICATION-FINGERPRINTING.md Part D "Signal types". Mirrors the
 /// SIGNAL_TYPE tuple in backend/app/models.py — keep both in sync.
 /// <see cref="ApiInvocation"/> and <see cref="Literal"/> are part of the
@@ -56,6 +56,10 @@ public static class SignalTypes
     /// pattern, e.g. a Windows path. Signal <c>value</c> is the matched
     /// value; each evidence entry also carries <c>matchedValue</c>.</summary>
     public const string Literal = "LITERAL";
+
+    /// <summary>A finding of a compiler or analyzer rule over the compiled code (code-analysis,
+    /// 38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md): signal <c>value</c> is the member it is about; each evidence entry is its line.</summary>
+    public const string Diagnostic = "DIAGNOSTIC";
 }
 
 /// <summary>
