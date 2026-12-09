@@ -310,11 +310,19 @@ class InstallationTests(TempExportDirCase):
 
 
 class DevelopmentRepositoryTests(TempExportDirCase):
-    def test_our_repository_is_not_an_installation(self):
-        self.assertFalse((catalog_export.REPO_ROOT / catalog_export.SOURCE_FILE).exists())
+    def test_our_repository_is_not_an_installation_and_an_installation_is(self):
+        """Our repository has our delivery tooling (scripts/our-side-only.txt, never delivered) and never a
+        PLATFORM_SOURCE.json. An installation is the other way round: every delivery writes the file, and the status
+        says it is one. This module is delivered, so it holds in both."""
+        ours = (catalog_export.REPO_ROOT / "scripts" / "our-side-only.txt").is_file()
         status = catalog_export.status(self.db)
-        self.assertFalse(status["installation"])
-        self.assertEqual(status["command"], catalog_export.EXPORT_COMMAND)
+        if ours:
+            self.assertFalse((catalog_export.REPO_ROOT / catalog_export.SOURCE_FILE).exists())
+            self.assertFalse(status["installation"])
+            self.assertEqual(status["command"], catalog_export.EXPORT_COMMAND)
+        else:
+            self.assertTrue((catalog_export.REPO_ROOT / catalog_export.SOURCE_FILE).is_file())
+            self.assertTrue(status["installation"])
 
 
 class StatusCacheTests(TempExportDirCase):

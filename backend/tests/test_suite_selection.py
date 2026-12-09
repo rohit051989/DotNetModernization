@@ -17,6 +17,13 @@ ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("select_suites", ROOT / "scripts" / "select_suites.py")
 select_suites = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(select_suites)
+# scripts/our-side-only.txt, which an installation does not have: our delivery tooling and its tests, never delivered.
+# The test of SCRIPT_TESTS checks this against the list wherever the list is (our repository).
+OURS_ALONE = {
+    "scripts/update-platform.ps1", "scripts/import-client-changes.ps1", "scripts/write-platform-source.ps1",
+    "scripts/master-bundle.ps1", "scripts/our-side-only.txt",
+    "backend/tests/test_update_platform.py", "backend/tests/test_import_client_changes.py",
+}
 
 
 class Selection(unittest.TestCase):
@@ -101,10 +108,24 @@ class Selection(unittest.TestCase):
         self.assertIn("(the test modules named): scripts/run-suites.ps1", found[0]["why"])
 
     def test_every_test_module_named_for_a_script_exists_here(self):
+        """Every script SCRIPT_TESTS names, and each of its test modules, is here, except, on an installation, what is
+        ours alone and never delivered (scripts/our-side-only.txt, OURS_ALONE). Our repository is told by that list
+        itself, and OURS_ALONE must match it there."""
+        list_file = ROOT / "scripts" / "our-side-only.txt"
+        ours = list_file.is_file()
+        if ours:
+            listed = {line.strip() for line in list_file.read_text(encoding="utf-8").splitlines()
+                      if line.strip() and not line.strip().startswith("#")}
+            self.assertEqual(listed, OURS_ALONE, "OURS_ALONE in this test must match scripts/our-side-only.txt")
         for script, modules in select_suites.SCRIPT_TESTS.items():
+            if not ours and script in OURS_ALONE:
+                continue
             self.assertTrue((ROOT / script).is_file(), script)
             for module in modules:
-                self.assertTrue((ROOT / "backend" / (module.replace(".", "/") + ".py")).is_file(), module)
+                path = "backend/" + module.replace(".", "/") + ".py"
+                if not ours and path in OURS_ALONE:
+                    continue
+                self.assertTrue((ROOT / path).is_file(), module)
 
     def test_a_path_no_rule_knows_runs_everything(self):
         self.assertEqual(self.names(".gitignore"),
