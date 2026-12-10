@@ -327,12 +327,13 @@ gap in the preparation. Its record says `techStack: npm`, it has no package step
 runbook is for VS Code and Claude Code, and Verify is refused for it for now. A work item whose npm binding was soft-deleted
 in the catalog shows the item's own guidance, not the deleted binding's: that is expected.
 
-**A React work item's "Files this changes" comes from impact-analysis's React rules.** Each work item's instruction lists the
-files its conversion touches under the effective resolution, as for .NET: the files the occurrences were found in, the files
-that import them, the project's `package.json` and lock file, its tests, and the files the rules propose (`new: vite.config.js`).
-`review` means a person should check the file, not that it changes. Until the catalog has React rules for a resolution, its
-table is the evidence files alone, each `update`; that is the default rule, not a gap. A work item with no row has not been
-rescanned since React impact existed. Both engines render the same table.
+**A React work item's "Files this changes" comes from the React impact rules**, which impact-analysis applies. Each work
+item's instruction lists the files its conversion touches under the effective resolution, as for .NET: the files the
+occurrences were found in, the files that import them, the project's `package.json` and lock file, its tests, and the
+files the rules propose (`new: vite.config.js`). `review` means a person should check the file, not that it changes.
+Until the catalog has React rules for a resolution, its table is the evidence files alone, each `update`; that is the
+default rule, not a gap. A work item with no row has not been rescanned since React impact existed. Both engines
+render the same table.
 
 Also absent by design: no setting or secret value (each is named by its file, key and line); no platform document, path
 or term (the engine reads only the branch); no change to a project outside the scope.
