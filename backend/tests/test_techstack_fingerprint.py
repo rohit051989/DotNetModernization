@@ -103,13 +103,15 @@ class NpmFingerprint(unittest.TestCase):
             ("REACT_CRA_SCRIPTS", "4.0.3", "web/package.json", "NpmProjectExtractor"),
             ("REACT_JAVASCRIPT_PROJECT", "javascript", "web/package.json", "NpmProjectExtractor"),
             ("REACT_LEGACY_LIFECYCLE", "componentWillMount", "web/src/Counter.jsx", "ReactCodeExtractor"),
+            # A repository moves from Windows to Linux unless it says otherwise, and the project has no Dockerfile.
+            ("REACT_LINUX_DEPLOYMENT", "dockerfile-missing", "web/package.json", "NpmProjectExtractor"),
             ("REACT_NPM_PACKAGE_DEPRECATED", "enzyme", "web/package.json", "NpmProjectExtractor"),
             ("REACT_NPM_PACKAGE_DEPRECATED", "react-scripts", "web/package.json", "NpmProjectExtractor"),
             ("REACT_VERSION", "16.14.0", "web/package.json", "NpmProjectExtractor"),
         ])
         fingerprint_row = self.db.get(models.ProjectFingerprint, self.npm_project.id)
         self.assertEqual((fingerprint_row.fingerprint_status, fingerprint_row.signal_count, fingerprint_row.scanner_version),
-                         ("complete", 7, "npm-1.0.0"))
+                         ("complete", 8, "npm-1.0.0"))
         self.assertTrue(fingerprint_row.analysis_capabilities["typescriptCompilerApi"])
 
     @unittest.skipUnless(HAS_TYPESCRIPT, "Node.js and the typescript package are needed")
@@ -130,7 +132,8 @@ class NpmFingerprint(unittest.TestCase):
         self.assertEqual(len(done["warnings"]), 1)
         self.assertIn("React code constructs were not checked", done["warnings"][0])
         names = {name for name, _v, _p, _e in self.npm_signals()}
-        self.assertEqual(names, {"REACT_CRA_SCRIPTS", "REACT_JAVASCRIPT_PROJECT", "REACT_NPM_PACKAGE_DEPRECATED", "REACT_VERSION"})
+        self.assertEqual(names, {"REACT_CRA_SCRIPTS", "REACT_JAVASCRIPT_PROJECT", "REACT_LINUX_DEPLOYMENT",
+                                 "REACT_NPM_PACKAGE_DEPRECATED", "REACT_VERSION"})
         self.assertEqual(self.db.get(models.ProjectFingerprint, self.npm_project.id).fingerprint_status, "partial")
 
     def test_a_repository_that_is_not_there_is_an_error_not_a_silent_success(self):

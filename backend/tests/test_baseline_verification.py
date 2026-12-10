@@ -52,7 +52,11 @@ class Wiring(unittest.TestCase):
     def test_registration_matches_the_step(self):
         registration = json.loads((APP / "steps" / "baseline-verification.registration.json").read_text(encoding="utf-8"))
         self.assertEqual(registration["step_name"], "baseline-verification")
-        self.assertEqual(registration["lifecycle_step_no"], 17)
+        # The step's number is the one the lifecycle gives its slug, never a number written here: steps get renumbered
+        # whenever one is inserted before them (CLAUDE.md rule 12).
+        seeded = yaml.safe_load((APP / "seed" / "data" / "lifecycle_steps.yaml").read_text(encoding="utf-8"))["steps"]
+        number = next(s["lifecycle_step_no"] for s in seeded if s["step_name"] == "baseline-verification")
+        self.assertEqual(registration["lifecycle_step_no"], number)
         self.assertEqual(registration["adapter_config"]["entrypoint"], "app.steps.baseline_verification:run")
         self.assertEqual(registration["produces"], [{"artifact_type": step.ARTIFACT_TYPE, "artifact_version": step.ARTIFACT_VERSION}])
 

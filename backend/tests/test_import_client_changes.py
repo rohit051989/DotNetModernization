@@ -342,6 +342,27 @@ class ImportClientChanges(unittest.TestCase):
         self.assertIn("Building the C# step programs the merge left out of date (1: Fingerprinting.Cli)", done.stdout)
         self.assertLess(done.stdout.index("stand-in bootstrap: stage 6"), done.stdout.index("stand-in suites: passed"))
 
+    def test_a_merge_bringing_a_migration_brings_the_database_to_it_before_the_suites(self):
+        """A client's migration (or seed data, registration, job or catalog item) leaves this machine's database behind,
+        and tests that write to it fail on the older schema: the import runs bootstrap stages 7 and 8 first. A merge
+        that changes none of those leaves the database alone. Stand-in: bootstrap.ps1 says what it was asked."""
+        (self.work / "scripts" / "bootstrap.ps1").write_text(
+            "param([int]$Stage = 0)\nWrite-Host \"stand-in bootstrap: stage $Stage\"\n")
+        git(self.work, "add", "-A"); git(self.work, "commit", "-q", "-m", "ours: the bootstrap")
+        git(self.work, "push", "-q", "origin", "master")
+        self.client_commit("Client: a change", {"app.txt": "one\ntwo\nthree\nfour\n"})
+        done = self.import_()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("stand-in bootstrap", done.stdout)
+
+        self.client_commit("Client: a migration", {"backend/alembic/versions/a1_add_a_column.py": "revision = 'a1'\n"})
+        done = self.import_()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Bringing this machine's database to the merge (1 migration", done.stdout)
+        out = done.stdout
+        self.assertLess(out.index("stand-in bootstrap: stage 7"), out.index("stand-in bootstrap: stage 8"))
+        self.assertLess(out.index("stand-in bootstrap: stage 8"), out.index("stand-in suites: passed"))
+
     def test_all_suites_runs_every_suite(self):
         self.client_commit("Client: a change", {"app.txt": "one\ntwo\nthree\nfour\n"})
         done = self.import_("-AllSuites")

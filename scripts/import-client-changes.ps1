@@ -38,7 +38,9 @@
       8. The target branch in our working repository moves to the merge (fast-forward). For master, the suites the
          merge can affect run on the result (scripts\run-suites.ps1 -Since, which prints which and why, chosen from
          the paths the merge changed; -AllSuites runs every suite), after building the C# step programs the merge
-         left out of date (bootstrap stage 6, only those); with -Push, master is pushed only when they all
+         left out of date (bootstrap stage 6, only those) and, when the merge changed migrations, seed data, step
+         registrations, jobs or catalog items, bringing this machine's database to it (bootstrap stages 7 and 8, the
+         admin's); with -Push, master is pushed only when they all
          pass, and otherwise stays unpushed, saying why. -SkipSuites runs none: the merge stays local, and pushing
          it needs -Push with -SkipSuites and a -Reason, which the merge's commit message records with who skipped
          them. Any other branch is pushed once the scan passes.
@@ -639,6 +641,24 @@ if ($target -eq 'master' -and $SkipSuites) {
             & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Repository 'scripts\bootstrap.ps1') -Stage 6
             if ($LASTEXITCODE -ne 0) { Write-Host 'Building the step programs FAILED; the suites run anyway and say what that leaves untested.' -ForegroundColor Red }
         }
+    }
+    # The merge may bring migrations, seed data, step registrations, jobs or catalog items. Tests that write to this
+    # machine's database (step solution-discovery's, the backend's that read its seed) fail on an older schema, so it
+    # is brought to the merge first, as the admin's bootstrap stages 7 and 8 do: migrate, then seed.
+    $bootstrap = Join-Path $Repository 'scripts\bootstrap.ps1'
+    $databaseInputs = @(Invoke-Git $Repository @('-c', 'core.quotepath=false', 'diff', '--name-only', $start, 'HEAD', '--',
+        'backend/alembic/versions', 'backend/app/seed', 'backend/app/jobs', 'backend/app/steps/*.registration.json',
+        'steps/*/registration/*', 'catalog/items') 'Listing what the merge changed in the database''s inputs')
+    if ($databaseInputs.Count -gt 0 -and (Test-Path -LiteralPath $bootstrap)) {
+        Write-Host "Bringing this machine's database to the merge ($($databaseInputs.Count) migration, seed, registration, job or catalog file(s) changed), as bootstrap stages 7 and 8 do..."
+        foreach ($stage in 7, 8) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $bootstrap -Stage $stage
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "Bootstrap stage $stage FAILED; the suites run anyway, and tests that need the new schema or seed will fail." -ForegroundColor Red
+                break
+            }
+        }
+        Write-Host 'A backend running on this machine is now behind the database: restart it after the import.' -ForegroundColor Yellow
     }
     # @(...), not $(...): a one-element array would unwrap to a string, which splatting passes letter by letter.
     $selection = @(if ($AllSuites) { '-Full' } else { '-Since', $start, '-Tier', 'full' })

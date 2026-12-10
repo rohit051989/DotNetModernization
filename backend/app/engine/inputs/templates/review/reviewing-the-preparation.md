@@ -160,7 +160,7 @@ left out in the Scope tab. That is not a gap in the preparation. Its
 record says it is of the npm tech stack, it has no package step and no in-scope solution, and its runbook is for VS Code and
 Claude Code.
 
-**A React work item's "Files this changes" comes from impact-analysis's React rules.** Each work item's instruction lists the
+**A React work item's "Files this changes" comes from the React impact rules.** Each work item's instruction lists the
 files its conversion touches under the effective resolution, as for .NET: the files the occurrences were found in, the files
 that import them, the project's `package.json` and lock file, its tests, and the files the rules propose (`new: vite.config.js`).
 `review` means a person should check the file, not that it changes. Until the catalog has React rules for a resolution, its

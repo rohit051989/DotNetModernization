@@ -1,4 +1,4 @@
-"""Every active catalog item, on one generated repository (tests/fixtures/coverage_repository.py) scanned by the real
+"""Every active catalog item for .NET (an item bound only to another tech stack is its pack's to test), on one generated repository (tests/fixtures/coverage_repository.py) scanned by the real
 discovery job:
 
 1. every item is detected, at the places the fixture expects;
@@ -55,8 +55,14 @@ def _first_words(value: str) -> str:
 
 
 def active_items(db) -> list[models.CatalogItem]:
-    return (db.query(models.CatalogItem).filter(models.CatalogItem.status == "active", models.CatalogItem.deleted_at.is_(None))
-            .order_by(models.CatalogItem.id).all())
+    """The active items for .NET, which the fixture is. An item bound only to another tech stack (a React item, npm)
+    cannot occur in a .NET repository, nor be prepared through the .NET inputs; its pack's tests cover it."""
+    from app.techstacks.applicability import items_not_for_dotnet
+
+    other_stacks = items_not_for_dotnet(db)
+    return [i for i in (db.query(models.CatalogItem)
+                        .filter(models.CatalogItem.status == "active", models.CatalogItem.deleted_at.is_(None))
+                        .order_by(models.CatalogItem.id).all()) if i.id not in other_stacks]
 
 
 def guided_resolutions(db, item_id: str) -> list[models.ItemResolution]:

@@ -21,6 +21,8 @@ resolutions:
   - aspnetcore-mvc-net10                # fx-aspnet-mvc
   - winforms-ui-rewrite                 # winforms-desktop
   - wpf-ui-rewrite                      # wpf-desktop
+  - upgrade-to-react-19                 # react-version-upgrade: two majors of breaking React changes
+  - adopt-typescript-incrementally      # react-javascript-to-typescript: the code's language and types change
   # How the workload is hosted and run changes.
   - wcf-host-aspnetcore-web-host        # wcf-service-host
   - generic-host-cronjob                # windows-service-hosting

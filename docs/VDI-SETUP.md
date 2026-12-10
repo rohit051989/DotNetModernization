@@ -1217,7 +1217,10 @@ The commit message records each accepted line and who accepted it. Deny-list ter
 are never accepted.
 
 **master stays deployable.** When the target is master, the import first builds the C# step programs the merge left
-out of date (as `.\scripts\bootstrap.ps1 -Stage 6` does, only those), then runs the suites the merge can affect on the
+out of date (as `.\scripts\bootstrap.ps1 -Stage 6` does, only those). When the merge changed migrations, seed data,
+step registrations, jobs or catalog items, it then brings this machine's database to the merge, as the admin's
+bootstrap stages 7 and 8 do (migrate, then seed), because tests that write to that database fail on an older schema;
+restart a backend running on the machine afterwards. Then it runs the suites the merge can affect on the
 merged result, chosen from the paths it changed (`scripts\run-suites.ps1 -Since`, which prints which suites will run
 and why, before starting), and with `-Push` pushes master only when they all pass. The choice, by path:
 

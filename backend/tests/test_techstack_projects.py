@@ -240,8 +240,13 @@ class OtherStackProjectsInTheDatabase(unittest.TestCase):
         self.assertEqual(self.stacks_of_repository(), ["npm"])
 
         def found(stack):
-            return [r.id for r in repositories_service.list_repositories(
-                self.db, TEST_ENGAGEMENT_ID, tech_stack=stack)]
+            # The list hides a repository of a stack that is switched off: switch npm on here, whatever this machine's
+            # ENABLED_TECH_STACKS says, as the scan above did.
+            from app.techstacks import registry as stack_registry
+            on = stack_registry.load_registry(enabled_ids=["npm"])
+            with mock.patch.object(stack_registry, "registry", lambda: on):
+                return [r.id for r in repositories_service.list_repositories(
+                    self.db, TEST_ENGAGEMENT_ID, tech_stack=stack)]
         self.assertIn(self.repo.id, found("npm"))
         self.assertNotIn(self.repo.id, found("dotnet"))
         self.assertNotIn(self.repo.id, found("java"))
