@@ -39,18 +39,6 @@ def list_engagements(
     return query.order_by(models.Engagement.id).all()
 
 
-@router.post(
-    "",
-    response_model=schemas.Engagement,
-    status_code=201,
-    summary="Create an engagement",
-    response_description="The newly created engagement.",
-    operation_id="create_engagement",
-    responses={
-        409: {"model": ErrorResponse, "description": "An engagement with this id already exists."},
-        422: {"model": ErrorResponse, "description": "The id, client name or target framework is not valid."},
-    },
-)
 def _checked_runtimes(value: dict[str, str] | None) -> dict[str, str] | None:
     """The engagement's target runtimes, refused (422) for a runtime no switched-on tech stack uses or a version that is
     not one. Nothing is accepted for a stack that is not switched on, so a setting cannot outlive its switch unseen."""
@@ -68,6 +56,18 @@ def _checked_runtimes(value: dict[str, str] | None) -> dict[str, str] | None:
     return dict(sorted(value.items()))
 
 
+@router.post(
+    "",
+    response_model=schemas.Engagement,
+    status_code=201,
+    summary="Create an engagement",
+    response_description="The newly created engagement.",
+    operation_id="create_engagement",
+    responses={
+        409: {"model": ErrorResponse, "description": "An engagement with this id already exists."},
+        422: {"model": ErrorResponse, "description": "The id, client name or target framework is not valid."},
+    },
+)
 def create_engagement(payload: schemas.EngagementCreate, db: Session = Depends(get_db)):
     runtimes = _checked_runtimes(payload.target_runtimes)
     try:

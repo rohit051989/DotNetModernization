@@ -71,3 +71,12 @@ class CommandLineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CreateRouteTests(unittest.TestCase):
+    def test_the_create_route_takes_an_engagement_as_its_body(self):
+        """The route's decorator once landed on a helper function, so the body became a bare map and a form's null
+        description was refused with 422."""
+        from app.main import app
+        body = app.openapi()["paths"]["/api/engagements"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+        self.assertEqual(body, {"$ref": "#/components/schemas/EngagementCreate"})

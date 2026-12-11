@@ -91,7 +91,7 @@ export function NewEngagementDrawer({ onClose, onCreated }: NewEngagementDrawerP
           />
           <p className="mt-1 text-xs text-neutral-500">Lower-case letters, digits and hyphens. It cannot be changed later.</p>
         </Field>
-        <Field label="Target framework" error={errors.target_framework}>
+        <Field label=".NET: target framework" error={errors.target_framework}>
           <input
             className={`${inputClass(!!errors.target_framework)} font-mono`}
             value={targetFramework}
