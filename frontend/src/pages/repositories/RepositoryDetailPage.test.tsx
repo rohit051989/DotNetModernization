@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getRepository } from '../../api/repositories'
 import { ToastProvider } from '../../components/Toast'
 
 // Each tab's content is a stand-in that counts how often it is mounted: a tab's content must load only when its tab is
@@ -54,19 +55,28 @@ const artifacts = vi.hoisted(() => ({
     createdAt: '2026-10-23T00:00:00Z',
   },
 }))
-vi.mock('./useLatestArtifacts', () => ({ useLatestArtifacts: () => ({ artifacts, results: null, loading: false }) }))
+const artifactReads = vi.hoisted(() => ({ refreshToken: 0 }))
+vi.mock('./useLatestArtifacts', () => ({
+  useLatestArtifacts: (_id: string, refreshToken: number) => {
+    artifactReads.refreshToken = refreshToken
+    return { artifacts, results: null, loading: false }
+  },
+}))
 // What the backend says about ownership, for the signed-in person (app.auth.policy): set per test.
 const ownership = vi.hoisted(() => ({ current: {} as Record<string, unknown> }))
+const repositoryReads = vi.hoisted(() => ({ count: 0 }))
 vi.mock('../../api/repositories', () => ({
-  getRepository: () =>
-    Promise.resolve({
+  getRepository: vi.fn(() => {
+    repositoryReads.count += 1
+    return Promise.resolve({
       ...ownership.current,
       id: 'r', name: 'shop', engagement_id: 'e', local_path: 'D:\\repos\\shop', source_type: 'local_path', clone_url: null, ingest_status: 'scanned',
       criticality: 'medium', clone_url_verification: 'verified', retirement_status: 'active', current_hosting_os: 'windows', target_hosting_os: 'linux',
       warnings: [], deleted_at: null, size_bytes: 1, file_count: 1,
       primary_languages: [], last_scanned_at: null, tags: [], technical_owner: null,
       ...ownership.current,
-    }),
+    })
+  }),
   listRepositoryExecutions: () => Promise.resolve([{ id: 'x1', batch_status: 'COMPLETED', exit_status: 'COMPLETED', started_at: '2026-10-23T00:00:00Z', step_summary: { completed: 1, not_implemented: 0, total: 1 } }]),
   rescanRepository: vi.fn(),
   restoreRepository: vi.fn(),
@@ -150,10 +160,61 @@ beforeEach(() => {
   window.localStorage.clear()
   window.sessionStorage.clear()
   for (const key of Object.keys(mounts)) delete mounts[key]
+  repositoryReads.count = 0
 })
 afterEach(cleanup)
 
 describe('RepositoryDetailPage tabs', () => {
+  it('recovers from a failed status poll while the repository is still cloning', async () => {
+    ownership.current = { ingest_status: 'cloning' }
+    vi.useFakeTimers()
+    try {
+      window.history.replaceState({}, '', '/repositories/r')
+      await act(async () => {
+        render(<ToastProvider><RepositoryDetailPage repositoryId="r" refreshToken={0} onBack={() => {}} onChanged={() => {}}
+          onDeleted={() => {}} onNavigateToExecution={() => {}} /></ToastProvider>)
+      })
+      expect(screen.getByRole('heading', { name: 'shop' })).toBeTruthy()
+      vi.mocked(getRepository).mockRejectedValueOnce(new Error('Network unavailable'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(screen.getByText('Could not load this repository.')).toBeTruthy()
+      expect(screen.queryByRole('heading', { name: 'shop' })).toBeNull()
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(screen.getByRole('heading', { name: 'shop' })).toBeTruthy()
+      expect(screen.queryByText('Could not load this repository.')).toBeNull()
+      expect(artifactReads.refreshToken).toBe(0)
+    } finally {
+      vi.useRealTimers()
+      ownership.current = {}
+    }
+  })
+
+  it('polls only the repository while cloning and refreshes the other data once cloning ends', async () => {
+    ownership.current = { ingest_status: 'cloning' }
+    vi.useFakeTimers()
+    try {
+      window.history.replaceState({}, '', '/repositories/r')
+      await act(async () => {
+        render(<ToastProvider><RepositoryDetailPage repositoryId="r" refreshToken={0} onBack={() => {}} onChanged={() => {}}
+          onDeleted={() => {}} onNavigateToExecution={() => {}} /></ToastProvider>)
+      })
+      const before = repositoryReads.count
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(repositoryReads.count).toBe(before + 1)
+      expect(artifactReads.refreshToken).toBe(0)
+      ownership.current = { ingest_status: 'scanned' }
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+      expect(repositoryReads.count).toBe(before + 3)
+      expect(artifactReads.refreshToken).toBe(1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+      expect(repositoryReads.count).toBe(before + 3)
+    } finally {
+      vi.useRealTimers()
+      ownership.current = {}
+    }
+  })
+
   it('someone else\'s repository is read-only, and every action says why', async () => {
     const why = "Only this repository's owner, Alice, or an admin may do this."
     ownership.current = { owner_name: 'Alice', owner_user_id: 'u1', registered_host: 'DEVBOX-A', can_act: false, cannot_act_reason: why, cannot_edit_reason: why }

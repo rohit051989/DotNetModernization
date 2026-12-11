@@ -12,7 +12,7 @@ import uuid
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app import models
 from app.db import get_db
@@ -22,7 +22,6 @@ from app.items.schemas import CatalogExportSummary
 from app.routers.engagements import compute_coverage
 from app.structure import service as structure_service
 from app.techstacks.filters import on_enabled_stacks
-from app.workflow.runtime import service as runtime_service
 
 router = APIRouter(prefix="/api/engagements", tags=["Dashboard"])
 
@@ -274,12 +273,11 @@ def _iso_utc(dt: datetime.datetime) -> str:
     return dt.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _step_progress(db: Session, execution_id: uuid.UUID) -> tuple[int, int, int, int, int, str | None]:
+def _step_progress(steps: list[models.WfStepExecution]) -> tuple[int, int, int, int, int, str | None]:
     """(completed, not_implemented, skipped, failed, total, current_step).
     Buckets by exit_status, not batch_status — a NOT_IMPLEMENTED (or
     SKIPPED) step has batch_status COMPLETED in the engine's own
     bookkeeping, but neither is a real completion for dashboard purposes."""
-    steps = db.query(models.WfStepExecution).filter_by(job_execution_id=execution_id).all()
     completed = sum(1 for s in steps if s.exit_status == "COMPLETED")
     not_implemented = sum(1 for s in steps if s.exit_status == "NOT_IMPLEMENTED")
     skipped = sum(1 for s in steps if s.exit_status == "SKIPPED")
@@ -288,43 +286,40 @@ def _step_progress(db: Session, execution_id: uuid.UUID) -> tuple[int, int, int,
     return completed, not_implemented, skipped, failed, len(steps), current_step
 
 
-def _step_briefs(db: Session, execution_id: uuid.UUID) -> list[StepBrief]:
-    steps = (
-        db.query(models.WfStepExecution)
-        .filter_by(job_execution_id=execution_id)
-        .order_by(models.WfStepExecution.started_at)
-        .all()
-    )
-    registrations = {
-        row.step_name: row
-        for row in db.query(models.WfStepRegistration).filter(
-            models.WfStepRegistration.step_name.in_({s.step_name for s in steps})
-        )
-    }
-    return [
-        StepBrief(
-            step_name=s.step_name,
-            display_name=registrations[s.step_name].display_name if s.step_name in registrations else s.step_name,
-            batch_status=s.batch_status,
-            exit_status=s.exit_status,
-            skip_reason=s.skip_reason,
-        )
-        for s in steps
-    ]
+def _steps_by_execution(
+    db: Session, execution_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[models.WfStepExecution, str | None]]]:
+    if not execution_ids:
+        return {}
+    rows = (db.query(models.WfStepExecution, models.WfStepRegistration.display_name)
+            .outerjoin(models.WfStepRegistration, models.WfStepRegistration.step_name == models.WfStepExecution.step_name)
+            .filter(models.WfStepExecution.job_execution_id.in_(execution_ids))
+            .order_by(models.WfStepExecution.started_at).all())
+    grouped: dict[uuid.UUID, list[tuple[models.WfStepExecution, str | None]]] = {}
+    for step, display_name in rows:
+        grouped.setdefault(step.job_execution_id, []).append((step, display_name))
+    return grouped
+
+
+def _step_briefs(steps: list[tuple[models.WfStepExecution, str | None]]) -> list[StepBrief]:
+    return [StepBrief(step_name=s.step_name, display_name=display_name if display_name is not None else s.step_name,
+                      batch_status=s.batch_status, exit_status=s.exit_status, skip_reason=s.skip_reason)
+            for s, display_name in steps]
 
 
 def _latest_discovery_by_repository(db: Session, engagement_id: str) -> dict[str, models.WfJobExecution]:
     """The most recent phase0-repository-discovery execution per repository_id."""
-    executions = runtime_service.list_executions(
-        db, job_name=_DISCOVERY_JOB, engagement_id=engagement_id, limit=1000
-    )
-    latest: dict[str, models.WfJobExecution] = {}
-    for execution in executions:
-        instance = db.get(models.WfJobInstance, execution.job_instance_id)
-        repository_id = (instance.parameters or {}).get("repository_id") if instance else None
-        if repository_id and repository_id not in latest:
-            latest[repository_id] = execution
-    return latest
+    repository_id = models.WfJobInstance.parameters["repository_id"].astext
+    ranked = (db.query(models.WfJobExecution, repository_id.label("repository_id"),
+                       func.row_number().over(partition_by=repository_id,
+                                              order_by=models.WfJobExecution.created_at.desc()).label("rank"))
+              .join(models.WfJobInstance, models.WfJobExecution.job_instance_id == models.WfJobInstance.id)
+              .filter(models.WfJobInstance.job_name == _DISCOVERY_JOB,
+                      models.WfJobInstance.parameters["engagement_id"].astext == engagement_id,
+                      repository_id.isnot(None)).subquery())
+    execution = aliased(models.WfJobExecution, ranked)
+    return {repository: job for job, repository in db.query(execution, ranked.c.repository_id)
+            .filter(ranked.c.rank == 1).all()}
 
 
 def _discovery_bucket(execution: models.WfJobExecution | None) -> str:
@@ -490,15 +485,20 @@ def get_dashboard(
     item_counts = _item_counts(db, [r.id for r in repos], include_possible) if capabilities.item_detection else None
 
     slugs_by_id = {str(r.id): r.slug for r in repos}
+    recent = (db.query(models.WfJobExecution, models.WfJobInstance)
+              .join(models.WfJobInstance, models.WfJobInstance.id == models.WfJobExecution.job_instance_id)
+              .filter(models.WfJobInstance.parameters["engagement_id"].astext == engagement_id)
+              .order_by(models.WfJobExecution.created_at.desc()).limit(10).all())
+    recent_steps = _steps_by_execution(db, [execution.id for execution, _ in recent])
     recent_executions = []
-    for execution in runtime_service.list_executions(db, engagement_id=engagement_id, limit=10):
-        instance = db.get(models.WfJobInstance, execution.job_instance_id)
+    for execution, instance in recent:
         repository_id = (instance.parameters or {}).get("repository_id") if instance else None
-        completed, _not_impl, _skipped, _failed, total, _current = _step_progress(db, execution.id)
+        completed, _not_impl, _skipped, _failed, total, _current = _step_progress(
+            [step for step, _ in recent_steps.get(execution.id, [])])
         recent_executions.append(
             RecentExecution(
                 job_execution_id=str(execution.id),
-                job_name=runtime_service.get_job_name(db, execution),
+                job_name=instance.job_name,
                 repository_slug=slugs_by_id.get(repository_id),
                 batch_status=execution.batch_status,
                 exit_status=execution.exit_status,
@@ -579,6 +579,7 @@ def get_dashboard_repositories(
     repos.sort(key=sort_fns.get(sort_key, sort_fns["name"]), reverse=reverse)
 
     latest_by_repo = _latest_discovery_by_repository(db, engagement_id)
+    steps_by_execution = _steps_by_execution(db, [e.id for e in latest_by_repo.values()])
     structure_by_repo = {
         row.repository_id: row
         for row in db.query(models.RepositoryStructure).filter(
@@ -622,7 +623,8 @@ def get_dashboard_repositories(
 
         latest_execution = None
         if execution is not None:
-            completed, not_implemented, skipped, failed, total, current_step = _step_progress(db, execution.id)
+            step_rows = steps_by_execution.get(execution.id, [])
+            completed, not_implemented, skipped, failed, total, current_step = _step_progress([s for s, _ in step_rows])
             latest_execution = LatestExecutionInfo(
                 job_execution_id=str(execution.id),
                 batch_status=execution.batch_status,
@@ -633,7 +635,7 @@ def get_dashboard_repositories(
                 steps_failed=failed,
                 steps_total=total,
                 current_step=current_step,
-                steps=_step_briefs(db, execution.id),
+                steps=_step_briefs(step_rows),
                 started_at=execution.started_at,
                 ended_at=execution.ended_at,
             )

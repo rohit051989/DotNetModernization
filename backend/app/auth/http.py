@@ -11,9 +11,10 @@
    call recorded it itself, in its own words (app.auth.activity.record).
 
 An async dependency, so the actor it sets is the context the route runs in, even a synchronous route on the
-thread pool. Its database work is a few small queries on a session of its own.
+thread pool. Its database work runs on the thread pool with a session of its own.
 """
 from fastapi import Request
+from starlette.concurrency import run_in_threadpool
 
 from app import platform_version
 from app.auth import activity, machine, policy, service
@@ -36,6 +37,32 @@ def _route_path(request: Request) -> str:
     return getattr(route, "path", request.url.path)
 
 
+def _authorize(request: Request, host: str, method: str, path: str) -> actors.Actor:
+    with SessionLocal() as db:
+        found = service.resolve(db, request.cookies.get(service.COOKIE), host=host)
+        if db.new or db.dirty or db.deleted:
+            db.commit()
+        if found is None:
+            raise error(401, "Sign in first: there is no signed-in session, or it ended (signed out, or unused for "
+                             f"{service.settings.session_idle_minutes} minutes).", code="SIGNED_OUT")
+        user, _session = found
+        person = actors.of(user, host)
+        if user.must_change_password and path not in PASSWORD_CHANGE:
+            raise error(403, "Your password was set by an admin: choose a new one first.", code="PASSWORD_CHANGE_REQUIRED")
+        if why := policy.refusal(db, person, method, _route_path(request), dict(request.path_params)):
+            raise error(403, why, code="NOT_ALLOWED")
+        return person
+
+
+def _record(request: Request, person: actors.Actor, method: str, path: str, about: dict) -> None:
+    route = request.scope.get("route")
+    subject_type, subject_id = about.get("subject") or activity.subject_of(dict(request.path_params))
+    with SessionLocal() as db:
+        activity.record(db, getattr(route, "name", None) or path, subject_type, subject_id,
+                        getattr(route, "summary", None) or f"{method} {path}", actor=person)
+        db.commit()
+
+
 async def guard(request: Request):
     path = request.url.path
     # Once the admin has updated the database while this backend runs, it changes nothing until the person updates
@@ -48,30 +75,14 @@ async def guard(request: Request):
         return
     host = machine.hostname()
     method = request.method.upper()
-    with SessionLocal() as db:
-        found = service.resolve(db, request.cookies.get(service.COOKIE), host=host)
-        db.commit()
-        if found is None:
-            raise error(401, "Sign in first: there is no signed-in session, or it ended (signed out, or unused for "
-                             f"{service.settings.session_idle_minutes} minutes).", code="SIGNED_OUT")
-        user, _session = found
-        person = actors.of(user, host)
-        if user.must_change_password and path not in PASSWORD_CHANGE:
-            raise error(403, "Your password was set by an admin: choose a new one first.", code="PASSWORD_CHANGE_REQUIRED")
-        if why := policy.refusal(db, person, method, _route_path(request), dict(request.path_params)):
-            raise error(403, why, code="NOT_ALLOWED")
+    person = await run_in_threadpool(_authorize, request, host, method, path)
     token = actors.set_current(person)
     about, about_token = activity.collect()
     request.state.actor = person
     try:
         yield
         if method not in policy.READ_METHODS and path not in PASSWORD_CHANGE and not about.get("recorded"):
-            route = request.scope.get("route")
-            subject_type, subject_id = about.get("subject") or activity.subject_of(dict(request.path_params))
-            with SessionLocal() as db:
-                activity.record(db, getattr(route, "name", None) or path, subject_type, subject_id,
-                                getattr(route, "summary", None) or f"{method} {path}", actor=person)
-                db.commit()
+            await run_in_threadpool(_record, request, person, method, path, about)
     finally:
         activity.release(about_token)
         actors.reset(token)

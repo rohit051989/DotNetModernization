@@ -128,7 +128,7 @@ def list_executions(
         limit=limit,
         offset=offset,
     )
-    return [service.to_execution_out(db, e) for e in executions]
+    return service.to_execution_outs(db, executions)
 
 
 @router.get(

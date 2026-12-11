@@ -50,6 +50,7 @@ import { RepositoryOverview } from './RepositoryOverview'
 import { useRepositorySummary } from './useRepositorySummary'
 import { workItemFigures, workItemsLine } from './workItemFigures'
 import { parseRepositoryRoute, setRepositoryTabRoute } from '../../routing'
+import { usePolling } from '../../hooks/usePolling'
 import {
   GROUPS,
   REACT_HIDDEN_TABS,
@@ -163,13 +164,21 @@ export function RepositoryDetailPage({
     setLocalRefresh((token) => token + 1)
   }
 
-  // While git clones or fetches, follow its progress.
+  // While git clones or fetches, only reload the repository until its status changes.
   const cloning = repo?.ingest_status === 'cloning'
-  useEffect(() => {
-    if (!cloning) return
-    const timer = setTimeout(() => setLocalRefresh((token) => token + 1), 3000)
-    return () => clearTimeout(timer)
-  }, [cloning, localRefresh])
+  const currentRepository = useRef(repositoryId)
+  currentRepository.current = repositoryId
+  usePolling(async () => {
+    try {
+      const result = await getRepository(repositoryId)
+      if (currentRepository.current !== repositoryId) return
+      setRepo(result)
+      setError(null)
+      if (result.ingest_status !== 'cloning') refreshLocal()
+    } catch {
+      if (currentRepository.current === repositoryId) setError('Could not load this repository.')
+    }
+  }, 3000, cloning)
 
   async function handleRescan() {
     setBusy(true)

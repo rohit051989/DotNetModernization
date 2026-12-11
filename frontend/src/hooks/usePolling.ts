@@ -3,8 +3,9 @@ import { useEffect, useRef } from 'react'
 /** Calls `callback` every `intervalMs` while `enabled`. Pauses while the tab
  * is hidden and resumes on visibility (docs/20-WORKFLOW-OBSERVABILITY-UI.md
  * Part D) — never accumulates a background timer that fires while hidden. */
-export function usePolling(callback: () => void, intervalMs: number, enabled: boolean) {
+export function usePolling(callback: () => void | Promise<void>, intervalMs: number, enabled: boolean) {
   const savedCallback = useRef(callback)
+  const inFlight = useRef(false)
   savedCallback.current = callback
 
   useEffect(() => {
@@ -18,15 +19,29 @@ export function usePolling(callback: () => void, intervalMs: number, enabled: bo
       timer = setTimeout(tick, intervalMs)
     }
 
-    function tick() {
+    async function tick() {
       timer = null
       if (stopped || document.hidden) return
-      savedCallback.current()
-      schedule()
+      if (inFlight.current) {
+        schedule()
+        return
+      }
+      inFlight.current = true
+      try {
+        await savedCallback.current()
+      } catch (error) {
+        console.error('Polling failed', error)
+      } finally {
+        inFlight.current = false
+        schedule()
+      }
     }
 
     function handleVisibility() {
-      if (!document.hidden && !timer && !stopped) {
+      if (document.hidden && timer) {
+        clearTimeout(timer)
+        timer = null
+      } else if (!document.hidden && !timer && !inFlight.current && !stopped) {
         schedule()
       }
     }

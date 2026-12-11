@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -105,7 +106,7 @@ def _launch_discovery(
     return job_execution
 
 
-def _ownership(db: Session, repo: models.Repository) -> dict:
+def _ownership(db: Session, repo: models.Repository, *, clone_paths: dict[uuid.UUID, str] | None = None) -> dict:
     """The owner, and whether the signed-in person may act on it here (app.auth.policy), for the UI to show."""
     person = actors.current()
     reason = edit_reason = None
@@ -118,12 +119,13 @@ def _ownership(db: Session, repo: models.Repository) -> dict:
             "registered_host": repo.registered_host, "can_act": reason is None, "cannot_act_reason": reason,
             "cannot_edit_reason": edit_reason,
             "files_held_on": held.repository_where(db, repo) if held.elsewhere(repo.registered_host) else None,
-            "my_clone_path": clones.path_for(db, repo, person, machine.hostname()),
+            "my_clone_path": clones.path_for(db, repo, person, machine.hostname(), paths=clone_paths),
             "clone_command": clones.clone_command(repo)}
 
 
-def _repository_out(db: Session, repo: models.Repository, detail: bool = False):
-    summary = RepositorySummary.model_validate(repo).model_copy(update=_ownership(db, repo))
+def _repository_out(db: Session, repo: models.Repository, detail: bool = False, *,
+                    clone_paths: dict[uuid.UUID, str] | None = None):
+    summary = RepositorySummary.model_validate(repo).model_copy(update=_ownership(db, repo, clone_paths=clone_paths))
     if not detail:
         return summary
 
@@ -306,7 +308,19 @@ def list_repositories(
         q=q,
         tech_stack=tech_stack,
     )
-    return [_repository_out(db, r) for r in repos]
+    owner_ids = {repo.owner_user_id for repo in repos if repo.owner_user_id is not None}
+    owners = db.query(models.User).filter(models.User.id.in_(owner_ids)).all() if owner_ids else []
+    person = actors.current()
+    clone_paths = {}
+    if person is not None and person.user_id is not None and repos:
+        rows = (db.query(models.RepositoryClone.repository_id, models.RepositoryClone.local_path)
+                .filter(models.RepositoryClone.repository_id.in_([r.id for r in repos]),
+                        models.RepositoryClone.user_id == person.user_id,
+                        func.lower(models.RepositoryClone.hostname) == machine.hostname().strip().lower()).all())
+        clone_paths = dict(rows)
+    # Keep owners in the identity map for policy and file-location descriptions.
+    result = [_repository_out(db, r, clone_paths=clone_paths) for r in repos]
+    return result
 
 
 @router.get(
@@ -449,7 +463,7 @@ def list_repository_executions(
     executions = runtime_service.list_executions(
         db, repository_id=str(repo.id), limit=limit, offset=offset
     )
-    return [runtime_service.to_execution_out(db, e) for e in executions]
+    return runtime_service.to_execution_outs(db, executions)
 
 class CloneIn(BaseModel):
     local_path: str = Field(min_length=1, description="The full path of your clone's folder on this machine: the top of "

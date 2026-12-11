@@ -1,6 +1,12 @@
+import time
+
+# Taken before the imports below: the application's own loading is most of a backend's start (see `_startup_log`).
+_LOADING_BEGAN = time.perf_counter()
+
 import datetime
 import logging
-from contextlib import asynccontextmanager
+import threading
+from contextlib import asynccontextmanager, contextmanager
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -121,6 +127,37 @@ def _report_existing_data() -> None:
         logging.getLogger("app.upgrade").exception("could not check existing data")
 
 
+def _report_existing_data_in_background() -> threading.Thread:
+    """The same report, off the start: it runs one git command for every registered repository (about half a second
+    each on a machine that scans what it starts), and nothing waits for what it says. The warning reaches the log a
+    little later; the data is still only reported, never changed."""
+    thread = threading.Thread(target=_report_existing_data, name="report-existing-data", daemon=True)
+    thread.start()
+    return thread
+
+
+# Startup is timed, so a slow one can be explained (docs/VDI-SETUP.md, Troubleshooting). Logged through uvicorn's own
+# logger, which shows INFO by default; the application's loggers do not, as nothing configures them.
+_startup_steps: list[tuple[str, float]] = []
+
+
+@contextmanager
+def _timed(what: str):
+    began = time.perf_counter()
+    try:
+        yield
+    finally:
+        _startup_steps.append((what, time.perf_counter() - began))
+
+
+def _startup_log(loading: float, running: float) -> None:
+    """One line: the seconds of loading before the start (imports and building the application), the seconds the
+    start itself took with each of its steps, and the total."""
+    steps = ", ".join(f"{what} {seconds:.1f} s" for what, seconds in _startup_steps)
+    logging.getLogger("uvicorn.error").info(
+        "Startup took %.1f s: loading the application %.1f s; then %.1f s (%s)", loading + running, loading, running, steps)
+
+
 def _report_renamed_settings() -> None:
     """A setting still set by the name it had before 17-LIFECYCLE-STEPS.md v2.7. It is read exactly as before; this
     only says which line in .env now has a clearer name available."""
@@ -131,10 +168,14 @@ def _report_renamed_settings() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    began = time.perf_counter()
+    loading = began - _LOADING_BEGAN
+    _startup_steps.clear()
     # This copy must be at the database's version (app.platform_version): the admin updates the database first, then
     # every developer pulls the update and restarts. Checked before anything is touched.
     try:
-        running = platform_version.check_at_start()
+        with _timed("version check"):
+            running = platform_version.check_at_start()
     except platform_version.VersionMismatch as refused:
         logging.getLogger("app.platform_version").error(str(refused))
         raise
@@ -142,21 +183,24 @@ async def lifespan(app: FastAPI):
     # this machine's running jobs, and another backend's must not be among them.
     beat = Heartbeat()
     try:
-        beat.start()
+        with _timed("heartbeat"):
+            beat.start()
     except AnotherPlatform as refused:
         logging.getLogger("app.heartbeat").error(str(refused))
         raise
     # While it runs, the admin may update: from then on, this backend refuses changes, and the UI says so.
     watch = platform_version.Watch(running)
     watch.start()
-    _reconcile_orphaned_executions()
+    with _timed("orphaned jobs"):
+        _reconcile_orphaned_executions()
     # Executions paused at a step that waits for something outside the platform (the LLM category mapping): checked
     # every minute, and continued once resolved (app.workflow.waiting). A WAITING execution is not orphaned.
     from app.workflow.waiting import Watcher
     waiting = Watcher()
     waiting.start()
-    _report_existing_data()
+    _report_existing_data_in_background()
     _report_renamed_settings()
+    _startup_log(loading, time.perf_counter() - began)
     # No discovery run starts here: a conversion prepared for one engine gains the other's inputs at its next rescan
     # or prepare, and the Conversion tab says so until then (app.results.conversions).
     try:
