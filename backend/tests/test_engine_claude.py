@@ -87,6 +87,22 @@ class EngineParity(unittest.TestCase):
         copilot, claude_files = self.check(scoped())
         self.assertIn("## Conversion scope", claude_files[claude.INSTRUCTIONS])
 
+    def test_an_installation_specific_extension_present_is_in_parity_too(self):
+        """CLAUDE.md rule 20: with an extension present (app.extensions) whose input set is rendered from the same
+        model, that set says what GitHub Copilot's says, through its own mechanics: three renderers, one content."""
+        from unittest import mock
+
+        from app import extensions
+
+        present = [e for e in extensions.loaded() if callable(getattr(e, "parity", None))]
+        if not present:
+            self.skipTest("no installation-specific extension with an input set is present here")
+        for hooks in present:
+            for m in (model(), scoped()):
+                with mock.patch.object(type(hooks), "problems", lambda self: []):
+                    files = hooks.input_set(m, None, render.render(m, engines.COPILOT), render.work_items(m))
+                self.assertEqual(hooks.parity(render.render(m, engines.COPILOT), files), [], hooks.id)
+
     def test_both_carry_the_rules_the_task_names(self):
         for engine in engines.ENGINES:
             files = render.render(model(), engine)

@@ -373,6 +373,9 @@ class ConversionEntryOut(BaseModel):
     current_stage: str | None = None
     stage_runbooks: dict = {}           # {review: {engine: text}} or {external: text}, for the current stage only
     external_conversion: dict | None = None   # {name, runbook}: the external tool's conversion section, when current
+    # An installation-specific extension's path (app.extensions), when one is enabled: [{id, name, prepared, notPrepared,
+    # needsDecision, runbook, check}], offered straight after preparation, whatever the stage. [] without one.
+    extensions: list[dict] = []
 
 
 class InstructionOut(BaseModel):
@@ -700,6 +703,31 @@ def redact_external_output(repository_id: uuid.UUID, number: int, if_match: str 
     db.commit()
     listed = stages.listing(db, repo, number, stages.present(external.current(db).enabled))
     return StagesOut(stages=listed, current_stage=stages.current_stage(listed))
+
+
+@router.post(
+    "/repositories/{repository_id}/conversions/{number}/extensions/{extension_id}/check",
+    summary="Check result of an installation-specific extension's path: its post-check of the conversion's worktree, "
+            "recorded with the conversion",
+    operation_id="check_conversion_extension",
+    responses={404: {"model": ErrorResponse, "description": "Repository, conversion or extension not found."},
+               409: {"model": ErrorResponse, "description": "The conversion's worktree is not on this machine."}},
+)
+def check_conversion_extension(repository_id: uuid.UUID, number: int, extension_id: str, db: Session = Depends(get_db)):
+    from app import extensions
+
+    repo = _repository(db, repository_id)
+    rec = _record_or_404(repo, number)
+    hooks = next((e for e in extensions.enabled() if e.id == extension_id), None)
+    if hooks is None or not callable(getattr(hooks, "check", None)):
+        raise error(404, f"'{extension_id}' is not an extension enabled here", code="NOT_FOUND")
+    try:
+        result = hooks.check(db, repo, rec)
+    except LookupError as missing:
+        raise error(409, f"Not checked: {missing}.", code="CHECK_REFUSED") from None
+    shared.publish(db, repo)
+    db.commit()
+    return result
 
 
 @router.get(

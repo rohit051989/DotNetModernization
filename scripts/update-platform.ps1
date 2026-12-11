@@ -46,11 +46,15 @@
          anyway, after listing what will be lost. Then the source folder is brought to origin's master with
          git pull --ff-only (with -AllowDowngrade over a rewritten history, git reset --hard to it).
       4. The source is copied into the platform folder with robocopy, leaving out .git, .venv, node_modules, .env
-         files and every path ours alone (scripts\our-side-only.txt). robocopy's exit codes 0 to 7 mean success.
+         files, every path ours alone (scripts\our-side-only.txt) and every installation-specific extension folder
+         (backend\app\extensions\<package>\, with an extension.json) that -IncludeExtension does not name by its id.
+         The delivery lists the extensions it included and the ones it left out. robocopy's exit codes 0 to 7 mean
+         success.
       5. Files we deleted or renamed are removed: only files that were in the installed commit and are not in the
          new one, worked out in the source folder, which holds both (a rename deletes the old name). A file in
          the platform folder that is in neither commit is the client's own: it is kept, and listed as "not part of
-         the platform". Every path ours alone that an earlier delivery left there is removed, and listed.
+         the platform". Every path ours alone that an earlier delivery left there is removed, and listed, and so is
+         every file of an extension this delivery leaves out that an earlier delivery put there.
       6. PLATFORM_SOURCE.json is written (scripts\write-platform-source.ps1): the commit, and a tag only if one
          happens to point at it.
       7. Only the platform folder is staged and committed: git add -A -- <folder>, then git commit -- <folder>,
@@ -82,6 +86,11 @@
     Install master even when it does not descend from the installed commit, after listing what will be lost.
     Only when you know why our history changed.
 
+.PARAMETER IncludeExtension
+    The ids of the installation-specific extensions to deliver (each folder's extension.json names its id), for an
+    installation that uses them (docs\VDI-SETUP.md, "Installation-specific extensions"). Every other extension folder
+    is left out. An id master does not have stops the update.
+
 .PARAMETER Force
     Ignored. Kept so a command written for an earlier copy, which stopped for client commits not yet imported,
     still runs: those commits are now listed under a warning, and the delivery carries on.
@@ -96,6 +105,7 @@ param(
     [Parameter(Mandatory)][string]$Branch,
     [switch]$Push,
     [switch]$AllowDowngrade,
+    [string[]]$IncludeExtension = @(),
     [switch]$Force
 )
 
@@ -249,6 +259,34 @@ if ($LASTEXITCODE -eq 0) {
     }
 }
 
+# The installation-specific extensions master holds (backend/app/extensions/<package>/extension.json): delivered only
+# when -IncludeExtension names their id; every other one is left out, and removed where an earlier delivery put it.
+$extensionRoot = 'backend/app/extensions'
+$extensionsIncluded = @()
+$extensionsLeftOut = @()
+$leftOutPrefixes = @()
+$extensionIds = @{}
+foreach ($folder in @(& git -C $Source -c core.quotepath=false ls-tree -d --name-only "${new}:$extensionRoot" 2>$null)) {
+    $package = "$folder".Trim()
+    if (-not $package) { continue }
+    $described = & git -C $Source show "${new}:$extensionRoot/$package/extension.json" 2>$null
+    if ($LASTEXITCODE -ne 0) { continue }
+    try { $id = "$((($described | Out-String) | ConvertFrom-Json).id)".Trim() } catch { $id = '' }
+    if (-not $id) { continue }
+    $extensionIds[$id] = $package
+    if ($IncludeExtension -contains $id) { $extensionsIncluded += "$id ($extensionRoot/$package)" }
+    else { $extensionsLeftOut += "$id ($extensionRoot/$package)"; $leftOutPrefixes += "$extensionRoot/$package/" }
+}
+$unknown = @($IncludeExtension | Where-Object { $_ -and -not $extensionIds.ContainsKey($_) })
+if ($unknown.Count -gt 0) {
+    Stop-Update ("-IncludeExtension names $($unknown -join ', '), which master ($($new.Substring(0, 12))) does not have. " +
+        "Its extensions: $(if ($extensionIds.Count -gt 0) { ($extensionIds.Keys | Sort-Object) -join ', ' } else { 'none' }).")
+}
+function Test-LeftOut([string]$path) {
+    foreach ($p in $leftOutPrefixes) { if ($path.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    return $false
+}
+
 # ---- 2b. Changes on the client's branch that our repository has not imported
 # The client's commits in the platform folder, other than deliveries (a delivery writes PLATFORM_SOURCE.json), that no
 # import has taken: each import records the client commit it took in a Client-Commit trailer, on any of our branches
@@ -346,7 +384,7 @@ if (@(Invoke-Git $Source @('rev-parse', 'HEAD') 'Reading the source commit')[0] 
 $ourNew = @(Invoke-Git $Source @('-c', 'core.quotepath=false', 'ls-tree', '-r', $new) 'Listing our files')
 # What this delivery puts in the platform folder: every file of master but those ours alone, and PLATFORM_SOURCE.json.
 # Each must end up tracked in the client's repository and on disk (step 7).
-$delivered = @($ourNew | ForEach-Object { ("$_" -split "`t", 2)[1] } | Where-Object { -not $ourSideOnly.Contains($_) }) + @('PLATFORM_SOURCE.json')
+$delivered = @($ourNew | ForEach-Object { ("$_" -split "`t", 2)[1] } | Where-Object { -not $ourSideOnly.Contains($_) -and -not (Test-LeftOut $_) }) + @('PLATFORM_SOURCE.json')
 $wasOurs = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 if ($old) {
     foreach ($path in @(Invoke-Git $Source @('-c', 'core.quotepath=false', 'ls-tree', '-r', '--name-only', $old) 'Listing the installed files')) { [void]$wasOurs.Add($path) }
@@ -359,14 +397,16 @@ foreach ($entry in @(Invoke-Git $top @('-c', 'core.quotepath=false', 'ls-files',
 $replaced = @()
 foreach ($entry in $ourNew) {
     $info, $path = $entry -split "`t", 2
-    if ($ourSideOnly.Contains($path)) { continue }
+    if ($ourSideOnly.Contains($path) -or (Test-LeftOut $path)) { continue }
     $theirBlob = $theirBlobs[$path.ToLowerInvariant()]
     if ($theirBlob -and -not $wasOurs.Contains($path) -and $theirBlob -ne ($info -split ' ')[2]) { $replaced += $path }
 }
 
 # Never copied: the paths ours alone, named by their full path in the source folder (robocopy /XF takes full paths).
 $notCopied = @($ourSideOnly | ForEach-Object { Join-Path $Source ($_.Replace('/', '\')) })
-& robocopy $Source $Platform /E /XD .git .venv node_modules /XF .env @notCopied /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+# Never copied either: the extension folders this delivery leaves out, by their full path (robocopy /XD takes them).
+$foldersLeftOut = @($leftOutPrefixes | ForEach-Object { Join-Path $Source ($_.TrimEnd('/').Replace('/', '\')) })
+& robocopy $Source $Platform /E /XD .git .venv node_modules @foldersLeftOut /XF .env @notCopied /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
 $copied = $LASTEXITCODE
 if ($copied -ge 8) { Stop-Update "robocopy failed (exit code $copied): the platform folder may be partly copied. Fix the cause and run the update again." }
 Write-Host "Copied (robocopy exit code $copied)"
@@ -411,6 +451,27 @@ foreach ($path in @($ourSideOnly | Sort-Object)) {
 if ($ourSideRemoved.Count -gt 0) {
     Write-Host "Removed, ours alone and never delivered (scripts\our-side-only.txt) ($($ourSideRemoved.Count)):`n  $($ourSideRemoved -join "`n  ")"
 }
+
+# Files of an extension this delivery leaves out that an earlier delivery put there: removed, and listed. Only files
+# that were ours (in the installed commit): nothing of the client's own is ever touched.
+$extensionRemoved = @()
+foreach ($path in @($wasOurs | Where-Object { Test-LeftOut $_ } | Sort-Object)) {
+    $target = Join-Path $Platform ($path.Replace('/', '\'))
+    if (Test-Path -LiteralPath $target -PathType Leaf) {
+        Remove-Item -LiteralPath $target -Force
+        $extensionRemoved += $path
+        $parent = Split-Path -Parent $target
+        while ($parent.Length -gt $Platform.Length -and -not (Get-ChildItem -LiteralPath $parent -Force)) {
+            Remove-Item -LiteralPath $parent -Force
+            $parent = Split-Path -Parent $parent
+        }
+    }
+}
+if ($extensionRemoved.Count -gt 0) {
+    Write-Host "Removed, an extension this delivery leaves out ($($extensionRemoved.Count)):`n  $($extensionRemoved -join "`n  ")"
+}
+Write-Host "Extensions included: $(if ($extensionsIncluded.Count -gt 0) { $extensionsIncluded -join ', ' } else { 'none' })"
+Write-Host "Extensions left out: $(if ($extensionsLeftOut.Count -gt 0) { $extensionsLeftOut -join ', ' } else { 'none' })"
 
 # The client's own files: committed in the platform folder, in neither the installed commit nor the new one. Kept.
 $platformFiles = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)

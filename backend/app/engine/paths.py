@@ -65,8 +65,15 @@ WORK_ITEM_PREFIX = "applying-"
 
 # Excluded from the verifier's diff, impact comparison and re-discovery: inputs and records, not
 # conversion. The same list for every run of every arm, and for both engines.
+# An installation-specific extension's input paths (app.extensions, from its extension.json) too, when one is present.
+def _extension_input_paths() -> tuple[str, ...]:
+    from app import extensions
+
+    return extensions.input_paths()
+
+
 EXCLUDED_FROM_COMPARISON = (ENGINE_STATE_DIR + "/", COPILOT_INSTRUCTIONS, SKILLS_DIR + "/", PLATFORM_INPUTS_DIR + "/",
-                            CLAUDE_DIR + "/", DESIGN_DECISIONS, STAGES_DIR + "/")
+                            CLAUDE_DIR + "/", DESIGN_DECISIONS, STAGES_DIR + "/") + _extension_input_paths()
 
 
 def is_work_item(path: str) -> bool:

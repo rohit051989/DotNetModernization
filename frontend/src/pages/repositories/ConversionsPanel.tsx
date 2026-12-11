@@ -8,6 +8,7 @@ import { ENGINE_NAMES, type ConversionEngine } from '../../types/catalog'
 import type { ConversionEntry, ConversionInstruction, ConversionState, Conversions, JobRef, PlanRef } from '../../types/conversion'
 import type { Toolchain } from '../../types/toolchain'
 import { RepositoryConversionSection } from './RepositoryConversionSection'
+import { ExtensionsSection } from './ExtensionsSection'
 import { StagesSection } from './StagesSection'
 import { ToolchainNotice } from './ToolchainNotice'
 import { setEngineView, useEngineView } from './engineView'
@@ -371,6 +372,8 @@ function ConversionCard({
             </div>
           </details>
         )}
+
+        <ExtensionsSection repositoryId={repositoryId} entry={entry} refusal={refusal} onChanged={onChanged} />
 
         <Instructions repositoryId={repositoryId} number={entry.number} engine={viewed} />
 

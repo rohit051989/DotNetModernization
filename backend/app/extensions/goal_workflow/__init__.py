@@ -1,0 +1,204 @@
+"""The goal workflow: an installation-specific extension (app.extensions) that prepares every conversion a third time,
+as requirements a goal-based workflow plugin's create-goal step turns into goals and tasks itself, from our discovery.
+
+Off unless GOAL_WORKFLOW_ENABLED (settings.py). When on: preparation writes its input set (render.py) beside both
+engines', checked and committed with them; the runbook has its section straight after preparation, with no review stage
+before it; the Conversion tab shows it and its post-check (check.py), with the answers given for the work items that
+need a design decision; and Verify offers it as the assistant that did the conversion.
+
+    python -m app.extensions.goal_workflow check --engagement <id> --repository <slug> [--conversion <n>]
+"""
+import string
+from pathlib import Path
+
+from app.extensions.goal_workflow import render as goal_render
+from app.extensions.goal_workflow import settings as goal_settings
+
+ID = "goal-workflow"
+ASSISTANT = ID
+
+
+class _Hooks:
+    id = ID
+
+    def label(self) -> str:
+        return goal_settings.current().name.strip() or "Goal workflow"
+
+    def problems(self) -> list[str]:
+        """Why it cannot be used as configured; [] when it can."""
+        from app.config import settings
+
+        s = goal_settings.current()
+        if not s.enabled:
+            return []
+        out = []
+        if settings.external_preparation_enabled:
+            out.append("GOAL_WORKFLOW_ENABLED and EXTERNAL_PREPARATION_ENABLED are both true: they are two ways of "
+                       "preparing the same conversion, so enable only one")
+        if not s.name.strip():
+            out.append("GOAL_WORKFLOW_NAME is not set: give it a display name")
+        if not s.command.strip():
+            out.append("GOAL_WORKFLOW_COMMAND is not set: how the coding assistant invokes the plugin's create-goal step")
+        return out
+
+    def enabled(self) -> bool:
+        return goal_settings.current().enabled
+
+    def manifest_path(self) -> str:
+        return goal_render.MANIFEST
+
+    def input_set(self, model: dict, repository_root, copilot_files: dict[str, str], items: list[dict]) -> dict[str, str]:
+        from app.extensions import NotPrepared
+
+        problems = self.problems()
+        if problems:
+            raise NotPrepared("not available as configured: " + "; ".join(problems))
+        return goal_render.render(model, copilot_files, items)
+
+    def record_entry(self, files: dict[str, str]) -> dict:
+        """What the conversion's record keeps of the set: the work items that need a design decision."""
+        marker = f"> Status: {goal_render.NEEDS_DECISION}."
+        return {"needsDecision": sorted(Path(p).stem for p, t in files.items()
+                                        if p.startswith(goal_render.WORK_ITEMS_DIR + "/") and marker in t)}
+
+    def assistant(self) -> str:
+        return ASSISTANT
+
+    def parity(self, copilot_files: dict[str, str], files: dict[str, str]) -> list[str]:
+        """Where this set says something GitHub Copilot's rendering of the same model does not (CLAUDE.md rule 20): each
+        work item's instruction, the decision sheet, the addendum and every section of the rules, through MECHANICS.
+        [] when in parity."""
+        return goal_render.parity(copilot_files, files)
+
+    def runbook_section(self, record: dict) -> str | None:
+        return runbook_section(record)
+
+    def check(self, db, repository, record: dict) -> dict:
+        return check_conversion(db, repository, record)
+
+
+EXTENSION = _Hooks()
+
+
+# ---------------------------------------------------------------- the runbook section
+
+def create_goals_message() -> str:
+    command = goal_settings.current().command.strip()
+    return "\n".join([
+        f"For each file in `{goal_render.GOAL_TEXTS_DIR}/`, in name order:",
+        f"1. Run `{command}` with the file's full text as its argument, unchanged. Do not run a clarification step of "
+        "your own: the Clarification Record in the text is binding. Ask me only the questions it marks unresolved, "
+        "before writing those tasks, and write my answer, with my name, into that row's Resolution.",
+        f"2. Note the folder it creates for the goal under `{goal_settings.current().goals_dir.strip('/')}/`.",
+        f"When every goal is created, write `{_created()}` with the list "
+        "[{\"goalFile\": <the goal file>, \"directory\": <its folder>}], in order, and nothing else.",
+        "Do not edit the requirement files, the goal files or `.goal-workflow.md`, and commit nothing. Do not change any "
+        "decision, approach, file path or order the inputs give: if one looks wrong, tell me instead of changing it.",
+    ])
+
+
+def conversion_message(record: dict) -> str:
+    goals_dir = goal_settings.current().goals_dir.strip("/")
+    commands = (record.get("solution") or "in-scope.sln")
+    return "\n".join([
+        f"Work the goals in `{goals_dir}/`, in the order of `{goal_render.GOAL_PLAN}`, one task at a time, as each task "
+        "says. Each task's work item file is binding: apply it at its places, and only there.",
+        f"After each task, build with `dotnet build {commands}` and test with `dotnet test {commands}`: both must "
+        "succeed, and every test that passed before must still pass.",
+        f"Commit each task on its own, on the current branch, with a message that starts with its work item's id. Never "
+        f"commit `{goals_dir}/` or `.goal-workflow.md`. Never push, rebase or reset.",
+        "Skip a task whose work item needs a design decision and has no answer in its goal's Clarification Record, and "
+        "tell me which.",
+    ])
+
+
+def _created() -> str:
+    from app.extensions.goal_workflow import check
+
+    return check.CREATED
+
+
+def check_command(record: dict) -> str:
+    return (f"python -m app.extensions.goal_workflow check --engagement {record['engagement']} --repository "
+            f"{record['repository']} --conversion {record['number']}")
+
+
+def runbook_section(record: dict) -> str | None:
+    """Its section of the conversion runbook, or None when the conversion was not prepared for it."""
+    from app.engine import convert, stages
+    from app.extensions.goal_workflow import check
+
+    state = ((record.get("extensions") or {}).get(ID)) or {}
+    name = EXTENSION.label()
+    if record.get("techStack"):
+        return None
+    if not state.get("prepared"):
+        return (f"## C. {name}\n\nNot prepared for {name}: "
+                f"{state.get('notPrepared') or 'the conversion was prepared before it was enabled; prepare it again'}.\n")
+    sep = "\\" if "\\" in record["worktree"] else "/"
+    target = record["worktree"] + sep + check.MARKER.replace("/", sep)
+    decisions = state.get("needsDecision") or []
+    return string.Template((goal_render.TEMPLATES / "runbook.md").read_text(encoding="utf-8")).substitute(
+        name=name, worktree=record["worktree"], branch=record["branch"], assistant=ASSISTANT,
+        marker=f"New-Item -ItemType File -Force -Path '{target}' | Out-Null",
+        create_goals=create_goals_message(), conversion=conversion_message(record),
+        decisions=", ".join(f"`{d}`" for d in decisions) or "none in this conversion",
+        check_command=check_command(record), verify_command=convert.verify_command(record))
+
+
+# ---------------------------------------------------------------- the post-check, on the repository's machine
+
+def check_conversion(db, repository, record: dict) -> dict:
+    """Runs the post-check in the conversion's worktree and records its result in the conversion's record."""
+    import datetime
+
+    from app.engine import convert, stages
+    from app.engine.inputs import selfcontained
+    from app.extensions.goal_workflow import check
+
+    worktree = Path(record["worktree"])
+    if not worktree.exists():
+        raise LookupError(f"the worktree {worktree} is not on this machine")
+    result = check.check(worktree, stages._changed_outside(record), goal_settings.current().goals_dir,
+                         Path(repository.local_path) if repository.local_path else None, selfcontained.vocabulary(db))
+    result["at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    extensions = dict(record.get("extensions") or {})
+    extensions[ID] = {**(extensions.get(ID) or {}), "check": result}
+    convert._write_record({**record, "extensions": extensions})
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m app.extensions.goal_workflow")
+    parser.add_argument("command", choices=["check"])
+    parser.add_argument("--engagement", required=True)
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--conversion", type=int)
+    args = parser.parse_args(argv)
+    from app import models
+    from app.db import SessionLocal
+    from app.engine import convert
+
+    db = SessionLocal()
+    try:
+        repository = (db.query(models.Repository).filter_by(engagement_id=args.engagement, slug=args.repository)
+                      .filter(models.Repository.deleted_at.is_(None)).one())
+        known = convert.records(args.engagement, args.repository)
+        record = (convert.record(args.engagement, args.repository, args.conversion) if args.conversion
+                  else (known[-1] if known else None))
+        if record is None:
+            print("no such conversion")
+            return 1
+        result = check_conversion(db, repository, record)
+    finally:
+        db.close()
+    for goal in result["goals"]:
+        print(f"  goal {goal['file']} -> {goal['directory']}: {goal['tasks']} task(s)")
+    for answer in result["answers"]:
+        print(f"  answer for {answer['workItem']} ({answer['change']}): {answer['answer']}")
+    for problem in result["problems"]:
+        print(f"  PROBLEM  {problem}")
+    print("passed" if result["passed"] else f"{len(result['problems'])} problem(s)")
+    return 0 if result["passed"] else 1

@@ -422,6 +422,35 @@ class ImportClientChanges(unittest.TestCase):
         self.assertIn("Nothing new to import", done.stdout)
         self.assertEqual(git(self.ours, "rev-parse", "master"), self.ours_master)
 
+    def test_an_extension_the_client_was_never_delivered_is_never_taken_for_a_deletion(self):
+        """An installation-specific extension (backend/app/extensions/<package>/) the delivery left out: the client's
+        folder lacks it, the import says so and leaves ours as it is; the client's change comes in. One the client was
+        delivered (-IncludeExtension) is imported like any other folder."""
+        package = self.work / "backend" / "app" / "extensions" / "sample_ext"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("EXTENSION = None\n")
+        (package / "extension.json").write_text('{"id": "sample-ext", "inputPaths": []}\n')
+        git(self.work, "add", "-A"); git(self.work, "commit", "-q", "-m", "ours: an extension")
+        git(self.work, "push", "-q", "origin", "master")
+        self.deliver_and_check()
+        self.assertFalse((self.platform / "backend" / "app" / "extensions" / "sample_ext").exists())
+        self.client_commit("Client: tune the app", {"app.txt": "one\ntwo, tuned\nthree\n"})
+        done = self.import_()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Not touched, extensions the client's folder does not have (never delivered there): sample_ext",
+                      done.stdout)
+        self.assertEqual(self.ours_file("master", "app.txt"), "one\ntwo, tuned\nthree\n")
+        self.assertEqual(self.ours_file("master", "backend/app/extensions/sample_ext/__init__.py"), "EXTENSION = None\n")
+        # Delivered with it, then changed by the client: imported.
+        git(self.work, "pull", "-q", "origin", "master")
+        done = self.deliver("-IncludeExtension", "sample-ext")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.client_commit("Client: the extension's tweak", {"backend/app/extensions/sample_ext/__init__.py": "EXTENSION = 1\n"})
+        done = self.import_()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn("Not touched, extensions", done.stdout)
+        self.assertEqual(self.ours_file("master", "backend/app/extensions/sample_ext/__init__.py"), "EXTENSION = 1\n")
+
     def test_files_the_clients_ignore_rules_hid_are_never_taken_for_deletions(self):
         """An older delivery into a shared repository whose root .gitignore ignores artifacts/ never committed our file
         under an artifacts folder, so the client's branch lacks it. The import keeps it, says why, and takes the

@@ -1,6 +1,6 @@
 import { api, apiUrl } from './client'
 import type { ConversionEngine } from '../types/catalog'
-import type { ConversionInstruction, ConversionStage, Conversions, RepositoryConversion, StageName } from '../types/conversion'
+import type { ConversionInstruction, ConversionStage, Conversions, ExtensionCheck, RepositoryConversion, StageName } from '../types/conversion'
 
 /** The repository's conversion plan (the newest, or `planId`), its units in
  * order, and the test results before and after. 409 until a plan exists. */
@@ -45,6 +45,14 @@ export function verifyConversion(repositoryId: string, number: number, assistant
 export function checkConversionStages(repositoryId: string, number: number) {
   return api.post<{ stages: ConversionStage[]; current_stage: StageName | null }>(
     `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/stages/check`,
+  )
+}
+
+/** Check result of an installation-specific extension's path: its post-check of the conversion's worktree, recorded
+ * with the conversion. */
+export function checkConversionExtension(repositoryId: string, number: number, extensionId: string) {
+  return api.post<ExtensionCheck>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/extensions/${encodeURIComponent(extensionId)}/check`,
   )
 }
 

@@ -63,6 +63,8 @@ RULES: dict[tuple[str, str], str] = {
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip"): OWNER,
     # Redact and keep: an external preparation output refused for its secrets, redacted in its worktree and kept.
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/external/redact"): OWNER,
+    # An installation-specific extension's post-check (app.extensions): reads its worktree and records the result.
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/extensions/{extension_id}/check"): OWNER,
     # Which of its projects its conversions cover: saving prepares an unrun conversion again, on its machine.
     ("PUT", "/api/repositories/{repository_id}/scope"): OWNER,
     # The LLM category mapping (38-PATH-CLASSIFICATION.md Part F): reading the agent's answers file, and preparing the
@@ -88,6 +90,7 @@ ON_ITS_MACHINE = {
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/check"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/external/redact"),
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/extensions/{extension_id}/check"),
     ("PUT", "/api/repositories/{repository_id}/scope"),
     ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/sync"),
     ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/prepare"),

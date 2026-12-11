@@ -319,9 +319,10 @@ def files_in_the_way(db, engagement_id: str, slug: str, worktree: Path, scope: d
         return []
     tracked = set(gitops.git(worktree, "ls-files", "--", *present).splitlines())
     own: dict[str, str] = {}
-    for engine in engines.ENGINES:
-        manifest = worktree / manifest_path(engine)
-        if manifest.is_file():
+    for engine in [*engines.ENGINES, *(e for e in by_engine if e not in engines.ENGINES)]:
+        at = manifest_path(engine)
+        manifest = worktree / at if at else None
+        if manifest is not None and manifest.is_file():
             try:
                 own.update({f["path"]: f["sha256"] for f in json.loads(manifest.read_text(encoding="utf-8"))["files"]})
             except (ValueError, KeyError, TypeError):
@@ -384,6 +385,7 @@ def render_again(db, repository, rec: dict, *, reorders: list[dict] | None, mess
     hazards = ((rec.get("engines") or {}).get(engines.CLAUDE) or {}).get("hazards") or []
     rec = {**rec, "head": gitops.head(worktree), "secretReferences": secret_references,
            "engines": _engines_of(written, missing, hazards, worktree),
+           "extensions": _extensions_of(written, missing),
            "withoutGuidance": unguided, "incompleteInputs": rendering_incomplete(unguided)}
     _write_record(rec)
     Path(rec["runbook"]).write_text(render_runbook(rec), encoding="utf-8", newline="\n")
@@ -742,6 +744,8 @@ def _prepare_on(db, repository, engagement, root: Path, latest: dict | None, bas
         "number": number, "engagement": engagement_id, "repository": slug, "baseline": base, "branch": branch,
         # Both engines (Part Q): where each one's instructions and settings are, and whether it is usable here.
         "engines": _engines_of(written, missing, hazards or [], worktree),
+        # An installation-specific extension's input set (app.extensions), when one is enabled here: prepared, or why not.
+        "extensions": _extensions_of(written, missing),
         # Where the baseline came from: the commit discovery scanned, or the command line's --baseline.
         "baselineFrom": "the --baseline given" if baseline else "the commit discovery scanned"
                         if repository.ingest_commit_sha else "the checkout's HEAD",
@@ -803,6 +807,22 @@ def _engines_of(written: dict[str, dict[str, str]], missing: dict[str, str], haz
             if hazards:
                 entry.update(usable=False, unsafe=unsafe_text(hazards), hazards=hazards)
         out[engine] = entry
+    return out
+
+
+def _extensions_of(written: dict[str, dict[str, str]], missing: dict[str, str]) -> dict:
+    """{extension id: {prepared, notPrepared | manifest, ...}} for the enabled extensions with an input set (app.extensions):
+    {} on an installation without one."""
+    from app import extensions
+
+    out = {}
+    for hooks in extensions.enabled():
+        if hooks.id in written:
+            entry_of = getattr(hooks, "record_entry", None)
+            out[hooks.id] = {"prepared": True, "manifest": extensions.manifest_path(hooks.id),
+                             **(entry_of(written[hooks.id]) if callable(entry_of) else {})}
+        elif hooks.id in missing:
+            out[hooks.id] = {"prepared": False, "notPrepared": missing[hooks.id]}
     return out
 
 
@@ -990,11 +1010,15 @@ def stage_sections(record: dict) -> dict:
     "external": text or None, "externalConversion": text or None, "externalName": its display name or None}."""
     from app.engine import external, stages
 
+    from app import extensions
+
     config = external.current()
     return {"review": {e: stages.review_section(record, e) for e in engines.ENGINES},
             "external": stages.external_section(record, config) if config.enabled else None,
             "externalConversion": stages.external_conversion_section(record, config) if config.enabled else None,
-            "externalName": config.label if config.enabled else None}
+            "externalName": config.label if config.enabled else None,
+            # An enabled extension's section (app.extensions): offered straight after preparation, whatever the stage.
+            "extensions": extensions.runbook_sections(record)}
 
 
 def runbook_footer(record: dict) -> str:
@@ -1024,6 +1048,7 @@ def render_runbook(record: dict) -> str:
     conversion = "".join("\n" + runbook_section(record, e) for e in engines.ENGINES)
     if sections["externalConversion"]:
         conversion += "\n" + sections["externalConversion"]
+    conversion += "".join("\n" + x["runbook"] for x in sections["extensions"])
     return (runbook_header(record) + "\n# Before the conversion\n" + before + "\n# The conversion\n" + conversion
             + runbook_footer(record))
 
@@ -1061,10 +1086,13 @@ def assistants() -> dict[str, str]:
     external preparation is enabled (app.engine.external)."""
     from app.engine import external
 
+    from app import extensions
+
     out = dict(engines.NAMES)
     config = external.current()
     if config.enabled:
         out[external.ASSISTANT] = config.label
+    out.update(extensions.assistants())        # an installation-specific extension's (app.extensions), when enabled
     return out
 
 
@@ -1157,7 +1185,9 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--base", help="the baseline commit (default: the conversion record's)")
     v.add_argument("--label", help="names the verification folder (default: the branch, '/' as '-')")
     v.add_argument("--refresh-baseline", action="store_true", help="re-run discovery on the base commit")
-    v.add_argument("--assistant", choices=(*engines.ENGINES, "external"), help="which assistant did the conversion (recorded); external: the external preparation's tool, when enabled")
+    from app import extensions
+
+    v.add_argument("--assistant", choices=(*engines.ENGINES, "external", *extensions.ids()), help="which assistant did the conversion (recorded); external: the external preparation's tool, when enabled; an installation-specific extension's id, when enabled")
     a = sub.add_parser("approve-removal", help="approve, with a reason, the removal of tests from a branch")
     a.add_argument("--engagement", required=True)
     a.add_argument("--repository", required=True, help="repository slug")

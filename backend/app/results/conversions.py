@@ -61,6 +61,16 @@ def _engines(rec: dict) -> dict:
     return out
 
 
+def _extensions(rec: dict) -> list[dict]:
+    """[{id, name, prepared, notPrepared, needsDecision, runbook, check}] for each enabled extension with a runbook
+    section (app.extensions); [] on an installation without one."""
+    from app import extensions
+
+    recorded = rec.get("extensions") or {}
+    return [{**{k: v for k, v in (recorded.get(x["id"]) or {}).items() if k != "manifest"}, **x}
+            for x in extensions.runbook_sections(rec)]
+
+
 def _one_engine(rec: dict, s: dict) -> dict | None:
     """For a conversion prepared before every conversion got both engines' inputs: {engine, missing, how} — the engine
     it has, the one it lacks, and how to add it. None for one prepared for both. Nothing adds it on its own: an unrun
@@ -113,6 +123,9 @@ def local_snapshot(repo: models.Repository) -> dict:
             # runbook sections. Their status is in the database, the same on every machine.
             "stages_present": stages.present(external.current().enabled),
             "stage_runbooks": convert.stage_sections(rec),
+            # An installation-specific extension's path (app.extensions), when one is enabled: its runbook section,
+            # offered straight after preparation whatever the stage, and its post-check's last result.
+            "extensions": _extensions(rec),
             "package_step": rec.get("packageStep") or {}, "left_for_agent": rec.get("leftForAgent") or {},
             "verify_refusal": convert.verify_refusal(rec), "verification": _verification(rec, s),
             "plan_id": rec.get("planId"),

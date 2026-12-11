@@ -733,6 +733,35 @@ def external_preparation() -> None:
             note(m.group(2), m.group(3))
 
 
+def extensions(cfg: dict[str, str]) -> None:
+    """Each installation-specific extension present (backend/app/extensions/<package>/, docs/VDI-SETUP.md
+    "Installation-specific extensions") checks its own settings, from its preflight_check.py, loaded by path: a FAIL is
+    missing (bootstrap stops), a WARNING a warning. None present: nothing to check, and nothing is printed."""
+    import importlib.util
+
+    root = BACKEND / "app" / "extensions"
+    found = sorted(p for p in root.glob("*/preflight_check.py")) if root.is_dir() else []
+    if not found:
+        return
+    print("Installation-specific extensions")
+    for path in found:
+        spec = importlib.util.spec_from_file_location(f"preflight_extension_{path.parent.name}", path)
+        module = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(module)
+            results_of = module.check(cfg)
+        except Exception as error:  # noqa: BLE001 - a broken check is reported, never a crash of preflight
+            warn(f"extension {path.parent.name}", f"its preflight check failed: {type(error).__name__}: {error}")
+            continue
+        for level, what, detail in results_of:
+            if level == "FAIL":
+                check(False, what, detail)
+            elif level == "WARNING":
+                warn(what, detail)
+            else:
+                note(what, detail)
+
+
 HEARTBEAT_STALE_SECONDS = 90   # app.heartbeat.STALE
 CLEAR = r"cd backend; .venv\Scripts\python.exe -m app.heartbeat clear"
 
@@ -862,6 +891,7 @@ def main() -> int:
         runs_dir(cfg)
         long_paths()
         external_preparation()
+        extensions(cfg)
     if not args.no_database:
         database(cfg)
     missing = [what for ok, what, _ in results if not ok]

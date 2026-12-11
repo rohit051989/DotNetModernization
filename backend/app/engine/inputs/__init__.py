@@ -37,10 +37,14 @@ from app.engine.inputs.render import ADDENDUM_END, ADDENDUM_START, GENERATOR_VER
 MANIFEST = f"{paths.PLATFORM_INPUTS_DIR}/inputs-manifest.json"
 
 
-def manifest_path(engine: str = engines.COPILOT) -> str:
-    """Where an engine's inputs manifest goes (Part Q)."""
+def manifest_path(engine: str = engines.COPILOT) -> str | None:
+    """Where an engine's inputs manifest goes (Part Q), or an installation-specific extension's (app.extensions)."""
     from app.engine.inputs import claude
 
+    if engine not in engines.ENGINES:
+        from app import extensions
+
+        return extensions.manifest_path(engine)
     return MANIFEST if engine == engines.COPILOT else claude.MANIFEST
 
 
@@ -73,14 +77,21 @@ def build(model: dict, repository_root: Path | None, warnings: list | None = Non
     reference to where it is, and `warnings`, when given, receives [{file, references}] for each generated file that
     names one. Raises SecretFound (a secret still there after that) or NotSelfContained; either way nothing has been
     written."""
+    return _checked(model, rendering.render(secrets.redact(model, repository_root), engine), repository_root, warnings,
+                    manifest_path(engine))
+
+
+def _checked(model: dict, rendered: dict[str, str], repository_root: Path | None, warnings: list | None,
+             manifest_at: str) -> dict[str, str]:
+    """One input set, rendered: a secret it would quote replaced by where it is, checked, with its manifest."""
     paths = secrets.paths_of(model)            # a value inside one of these is a folder or file name, never a finding
-    files = secrets.redact_files(rendering.render(secrets.redact(model, repository_root), engine), repository_root, paths)
+    files = secrets.redact_files(rendered, repository_root, paths)
     findings = secrets.check(files, repository_root, paths)
     if findings:
         raise SecretFound(findings)
     if warnings is not None:
         warnings.extend(secrets.warnings(files))
-    files[manifest_path(engine)] = manifest(model, files)
+    files[manifest_at] = manifest(model, files)
     loose = selfcontained.check(files, model.get("vocabulary"), repository_root)
     if loose:
         raise NotSelfContained(loose)
@@ -178,7 +189,12 @@ def build_both(model: dict, repository_root: Path | None, warnings: list | None 
                ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
     """Both engines' inputs from the one model: ({engine: {path: text}}, {engine: why it has none}). GitHub Copilot's
     are always built (SecretFound and NotSelfContained raise, as in build). Claude Code's are not built when the
-    repository already has the files they would be written to (InputsCollide): that is said, and Copilot's stand."""
+    repository already has the files they would be written to (InputsCollide): that is said, and Copilot's stand.
+
+    An installation-specific extension's input set (app.extensions), when one is present and enabled, is built from the
+    same model and GitHub Copilot's rendering of it, under the extension's id, and checked the same way; one it does not
+    build says why under its id."""
+    from app import extensions
     from app.engine.inputs import claude
 
     files = {engines.COPILOT: build(model, repository_root, warnings, engines.COPILOT)}
@@ -187,6 +203,13 @@ def build_both(model: dict, repository_root: Path | None, warnings: list | None 
         files[engines.CLAUDE] = build(model, repository_root, None, engines.CLAUDE)
     except claude.InputsCollide as collision:
         missing[engines.CLAUDE] = str(collision)
+    if extensions.enabled():
+        redacted = secrets.redact(model, repository_root)
+        sets, why_not = extensions.input_sets(redacted, repository_root, rendering.render(redacted, engines.COPILOT),
+                                              rendering.work_items(redacted))
+        missing.update(why_not)
+        for extension_id, rendered in sets.items():
+            files[extension_id] = _checked(model, rendered, repository_root, None, extensions.manifest_path(extension_id))
     return files, missing
 
 

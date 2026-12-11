@@ -1736,3 +1736,50 @@ Rule 20, for each engine:
 - **GitHub Copilot**: applied. The identity work item lists the group check as its place and carries the added sentence;
   the other lookups are under "Leave unchanged".
 - **Claude Code**: applied. The same, from the one model through the mechanics table. The parity test passes.
+
+## Part Q addendum — A third input set for a goal workflow, as an installation-specific extension (2026-12-11)
+
+An installation may prepare every conversion a third time, for a goal-based workflow plugin whose create-goal step
+writes goals and tasks itself, from the platform's discovery instead of its own inference. It is an installation-specific
+extension (`app.extensions`; `docs/VDI-SETUP.md`, "Installation-specific extensions"): its own folder,
+`backend/app/extensions/goal_workflow/`, delivered only with `update-platform.ps1 -IncludeExtension goal-workflow`, off
+unless `GOAL_WORKFLOW_ENABLED`. No shared code, test or message names the plugin; its display name and the command that
+invokes its create-goal step come from the installation's settings.
+
+- **The extension mechanism.** `app.extensions` finds each folder with an `extension.json` and calls the hooks its
+  package offers: an input set built in `build_both` beside both engines' (the same secret and self-containedness
+  checks, its own manifest, committed in the same inputs commit), a record entry, a runbook section offered straight after
+  preparation, a post-check (`POST /api/repositories/{id}/conversions/{n}/extensions/{extension_id}/check`, the owner's,
+  on the repository's machine), an assistant for Verify, a parity check, a preflight check. Its input paths are excluded
+  from the verifier's comparison (`paths.EXCLUDED_FROM_COMPARISON`). Without a folder, nothing changes.
+- **The input set** (`render.py`). `docs/requirements/modernization/`: the README (the rules, the task template's
+  overrides for .NET, the work items in order), one requirement file per work item (GitHub Copilot's instruction between
+  markers, then the task's projects bottom-up, Key files in the plugin's gate format, dependencies and acceptance
+  criteria, each tagged with its source), the decision sheet and the addendum. `.conversion-goals/`: the goal plan, one
+  create-goal text per goal (title first, the work item files in order, what binds every task, and a Clarification
+  Record from the decision sheet), the manifest. `.goal-workflow.md`: no fetch or rebase before a task, the build and
+  test after it. A goal holds one phase's tasks, at most eight; work items that are one unit are one task. A change
+  with no instruction yet keeps a task: its file says it needs a design decision, with its places and the open
+  question, and its Clarification Record row is unresolved, for the developer to answer. A path the repository already
+  has refuses the set (both engines' inputs stand), saying why.
+- **The self-containedness check** allows a path of the inputs themselves (a file checked, or a folder holding one),
+  so a set written under the repository's `docs/` may name its own files. It changes nothing either engine is told.
+- **The post-check** (`check.py`) reads what the plugin created (`.conversion-stages/goal-workflow/created.json` and the
+  goal folders) and reports, never fixes: each goal created once, in order; each work item leading exactly one task in
+  its goal and order; Key files unchanged; every file to modify or read existing, every new production `.cs` file with
+  a test row; no default of another stack left unmarked; the Clarification Record unchanged but for the answers, which
+  it reads back; the verification flags false, fences balanced, nothing changed outside the goals' folder, and the
+  secret and self-containedness checks. Its result is recorded in the conversion's record and shown on the Conversion
+  tab.
+- **Stages.** This path has no review stage: its section is offered straight after preparation. GitHub Copilot's and
+  Claude Code's sections keep theirs. The external preparation stays as it is; both enabled is refused by preflight,
+  naming both settings, and the backend prepares no goal workflow inputs then.
+
+Rule 20, for each engine:
+
+- **GitHub Copilot**: not changed. Its rendering is the source the third set is made from; nothing it is told changes.
+- **Claude Code**: not changed, for the same reason. The parity test (`EngineParity`) now also checks, where an extension
+  with an input set is present, that the extension's set says what GitHub Copilot's says, through its own mechanics
+  (`goal_workflow.render.MECHANICS`).
+- **The goal workflow**: applied, from the one model; its own mechanics table holds only where things are.
+

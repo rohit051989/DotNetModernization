@@ -1508,6 +1508,42 @@ completed or skipped.
   its display name, and **Verify** offers it as the assistant. Preflight warns when a configured plugin or the skill is
   not found, or when it cannot tell; bootstrap never fails because of them.
 
+### Installation-specific extensions
+
+Some parts of the platform are for one installation only. Each is an **extension**: a folder of its own under
+`backend\app\extensions\<package>\`, with its code, templates and tests, and an `extension.json` naming its id. The
+shared code knows none by name; without any extension folder every installation behaves exactly as before.
+
+- **Delivery.** `update-platform.ps1` leaves every extension folder out unless `-IncludeExtension <id>` names it (more
+  than one: `-IncludeExtension a,b`). Every delivery prints `Extensions included:` and `Extensions left out:`. A
+  delivery that leaves out an extension an earlier one included removes its files from the platform folder, listing
+  them. An id master does not have stops the update, naming the ones it has.
+- **Imports.** `import-client-changes.ps1` never takes an extension folder the client's copy does not have for a
+  deletion, and never touches it: it says `Not touched, extensions the client's folder does not have`. One the client
+  has is imported like any other folder.
+- **Tests.** Each extension's tests run in our repository, from `backend\tests\test_extensions.py`; where no extension
+  is present that test is skipped, saying so.
+- **Preflight** runs each present extension's own check of its settings (`preflight_check.py`).
+
+**The goal workflow** (`goal-workflow`, `backend\app\extensions\goal_workflow\`): every conversion is prepared a third
+time, as requirements a goal-based workflow plugin's create-goal step turns into goals and tasks itself, from the
+platform's discovery (`docs\REVIEWING-A-PREPARATION.md`, "A third input set"). Its runbook section is offered straight
+after preparation, with no review stage; **Check result** under it on the Conversion tab runs its post-check and shows
+the answers given for the work items that needed a design decision; **Verify** offers it as the assistant. Its settings,
+in `backend\.env`, all optional, off by default:
+
+| Setting | What |
+|---|---|
+| `GOAL_WORKFLOW_ENABLED` | `true` prepares its inputs with every conversion. |
+| `GOAL_WORKFLOW_NAME` | Its display name, in the runbook, the Conversion tab and Verify. |
+| `GOAL_WORKFLOW_COMMAND` | How your coding assistant invokes the plugin's create-goal step, as the plugin names it there. |
+| `GOAL_WORKFLOW_GOALS_DIR` | Where the plugin writes its goals, relative to the worktree. Default `docs/implementation`. |
+
+It and the external preparation are two ways of preparing the same conversion: preflight refuses
+`GOAL_WORKFLOW_ENABLED` and `EXTERNAL_PREPARATION_ENABLED` both `true`, naming both, and the backend then prepares no goal
+workflow inputs, saying why. Restart the backend after changing them; a conversion prepared before it was enabled gets
+its inputs with its next preparation (a rescan).
+
 ### Deleting a repository or an engagement
 
 

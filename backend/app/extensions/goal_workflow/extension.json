@@ -1,0 +1,8 @@
+{
+  "id": "goal-workflow",
+  "inputPaths": [
+    ".conversion-goals/",
+    ".goal-workflow.md",
+    "docs/requirements/modernization/"
+  ]
+}

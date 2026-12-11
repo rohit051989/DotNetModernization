@@ -339,6 +339,47 @@ class UpdatePlatform(unittest.TestCase):
         for name in DELIVERED:
             self.assertTrue((self.platform / "scripts" / name).exists(), name)
 
+    def test_an_extension_is_delivered_only_when_named_and_removed_when_left_out_again(self):
+        """Installation-specific extensions (docs/VDI-SETUP.md): a folder under backend/app/extensions/ with an
+        extension.json is left out unless -IncludeExtension names its id; the delivery says which it included and which it
+        left out; a later delivery that leaves it out removes what an earlier one put there; an unknown id stops it."""
+        shared = self.work / "backend" / "app" / "extensions"
+        package = shared / "sample_ext"
+        package.mkdir(parents=True)
+        (shared / "__init__.py").write_text("# the shared loader\n")
+        (package / "__init__.py").write_text("EXTENSION = None\n")
+        (package / "extension.json").write_text('{"id": "sample-ext", "inputPaths": []}\n')
+        git(self.work, "add", "-A"); git(self.work, "commit", "-q", "-m", "an extension")
+        self.publish()
+        delivered = self.platform / "backend" / "app" / "extensions"
+        done = self.update()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Extensions included: none", done.stdout)
+        self.assertIn("Extensions left out: sample-ext (backend/app/extensions/sample_ext)", done.stdout)
+        self.assertTrue((delivered / "__init__.py").exists())
+        self.assertFalse((delivered / "sample_ext").exists())
+        self.assertFalse(git(self.client, "ls-files", "--", f"{FOLDER}/backend/app/extensions/sample_ext"))
+        # Named: delivered, committed and tracked.
+        done = self.update("-IncludeExtension", "sample-ext")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Extensions included: sample-ext (backend/app/extensions/sample_ext)", done.stdout)
+        self.assertIn("Extensions left out: none", done.stdout)
+        self.assertEqual(sorted(git(self.client, "ls-files", "--", f"{FOLDER}/backend/app/extensions/sample_ext").splitlines()),
+                         [f"{FOLDER}/backend/app/extensions/sample_ext/__init__.py",
+                          f"{FOLDER}/backend/app/extensions/sample_ext/extension.json"])
+        # Left out again by a later delivery: what the earlier one put there is removed, and listed.
+        self.commit_upstream("v3\n")
+        done = self.update()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Removed, an extension this delivery leaves out (2):", done.stdout)
+        self.assertFalse((delivered / "sample_ext").exists())
+        self.assertTrue((delivered / "__init__.py").exists())
+        # An id master does not have stops it, changing nothing.
+        done = self.update("-IncludeExtension", "no-such-ext")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("-IncludeExtension names no-such-ext, which master", done.stdout)
+        self.assertIn("Its extensions: sample-ext", done.stdout)
+
     def test_files_of_ours_the_clients_ignore_rules_match_are_delivered_and_tracked(self):
         """The shared repository's root .gitignore, like the Visual Studio template's, ignores artifacts/ and bin/, and
         applies to the platform folder. Our files under an artifacts folder are staged anyway, exactly those paths, and

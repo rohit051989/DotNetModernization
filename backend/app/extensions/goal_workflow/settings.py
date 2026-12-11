@@ -1,0 +1,31 @@
+"""The goal workflow's settings, from the environment and backend/.env, like the platform's own (app.config). All
+optional; the path is off unless GOAL_WORKFLOW_ENABLED is true (CLAUDE.md rule 15).
+
+| Setting | What |
+|---|---|
+| GOAL_WORKFLOW_ENABLED | Prepares the goal workflow's inputs with every conversion and offers its runbook section and Verify's assistant. |
+| GOAL_WORKFLOW_NAME | The display name: the runbook, the Conversion tab and Verify use it. Required when enabled. |
+| GOAL_WORKFLOW_COMMAND | How the coding assistant invokes the plugin's create-goal step, as the plugin names it there. Required when enabled. |
+| GOAL_WORKFLOW_GOALS_DIR | The folder the plugin writes its goals into, relative to the worktree. Default `docs/implementation`. |
+
+No setting names the plugin in this repository: an installation sets them in its own backend/.env. The goal workflow and
+the external preparation (EXTERNAL_PREPARATION_ENABLED) are two ways of preparing the same conversion: only one may be
+enabled, and preflight refuses both.
+"""
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.config import ENV_FILE
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ENV_FILE, env_prefix="GOAL_WORKFLOW_", extra="ignore")
+
+    enabled: bool = False
+    name: str = ""
+    command: str = ""
+    goals_dir: str = "docs/implementation"
+
+
+def current() -> Settings:
+    """Read each time: a test or a restarted backend sees what backend/.env holds now."""
+    return Settings()

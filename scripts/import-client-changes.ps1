@@ -45,6 +45,10 @@
          it needs -Push with -SkipSuites and a -Reason, which the merge's commit message records with who skipped
          them. Any other branch is pushed once the scan passes.
 
+    An installation-specific extension folder (backend\app\extensions\<package>\) the client's folder does not have
+    was never delivered there (update-platform.ps1 -IncludeExtension): it is never taken for a deletion and never
+    touched. One the client has is imported like any other folder.
+
     It is ours alone, like every path scripts\our-side-only.txt lists: it runs only from our working repository, never
     from a client's copy. A listed path missing from the client's folder is expected, never a deletion; a client's
     copy of one is never taken; and a client commit that only touches listed paths is nothing to import.
@@ -467,8 +471,22 @@ if ($notTaken.Count -gt 0) {
 $notCopied = @($script:ourSideOnly | ForEach-Object { Join-Path $extract ($_.Replace('/', '\')) })
 & robocopy $extract $worktree /E /XD @LocalOnlyDirs /XF PLATFORM_SOURCE.json .env *.pyc @notCopied /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { Stop-Import "copying the client's folder failed (robocopy exit code $LASTEXITCODE)." }
+# An installation-specific extension folder (backend/app/extensions/<package>/) the client's folder does not have was
+# never delivered there (update-platform.ps1 -IncludeExtension): it is ours, never a deletion, and never touched.
+$clientExtensions = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($path in $theirFiles) {
+    if ($path -match '^backend/app/extensions/([^/]+)/') { [void]$clientExtensions.Add($Matches[1]) }
+}
+function Test-AbsentExtension([string]$path) {
+    return ($path -match '^backend/app/extensions/([^/]+)/') -and -not $clientExtensions.Contains($Matches[1])
+}
 $gone = @(Invoke-Git $worktree @('-c', 'core.quotepath=false', 'ls-files') 'Listing our files' |
-    Where-Object { -not $theirFiles.Contains($_) -and -not (Test-LocalOnly $_) })
+    Where-Object { -not $theirFiles.Contains($_) -and -not (Test-LocalOnly $_) -and -not (Test-AbsentExtension $_) })
+$absentExtensions = @(Invoke-Git $worktree @('-c', 'core.quotepath=false', 'ls-files', '--', 'backend/app/extensions') 'Listing our extensions' |
+    Where-Object { Test-AbsentExtension $_ } | ForEach-Object { ($_ -split '/')[3] } | Select-Object -Unique)
+if ($absentExtensions.Count -gt 0) {
+    Write-Host "Not touched, extensions the client's folder does not have (never delivered there): $($absentExtensions -join ', ')"
+}
 # A file of ours the client's ignore rules match (a shared repository's .gitignore ignoring artifacts/, say) may never
 # have been committed there by an older delivery: hidden, not deleted. It stays ours, and is listed.
 $hiddenByClient = [ordered]@{}

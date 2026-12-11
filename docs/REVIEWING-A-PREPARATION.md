@@ -338,6 +338,40 @@ render the same table.
 Also absent by design: no setting or secret value (each is named by its file, key and line); no platform document, path
 or term (the engine reads only the branch); no change to a project outside the scope.
 
+## A third input set, on an installation with the goal workflow
+
+An installation may receive an installation-specific extension (`backend/app/extensions/<package>/`, delivered only
+when asked for: `docs/VDI-SETUP.md`, "Installation-specific extensions"). The goal workflow (`goal-workflow`) is one:
+where it is present and `GOAL_WORKFLOW_ENABLED` is true, every conversion is prepared a third time, for a goal-based
+workflow plugin whose create-goal step writes the goals and tasks itself. Where it is not, none of this exists, and
+that is not a gap. Judge it as follows.
+
+- **Where it is.** `docs/requirements/modernization/`: `README.md` (the rules, the task template's overrides for .NET,
+  the work items in order), one `work-items/WI-<nn>-<name>.md` per work item, `decision-sheet.md` and
+  `assessment-addendum.md`. `.conversion-goals/`: `goal-plan.md`, one `goals/<nn>-<title>.create-goal.md` per goal and
+  `inputs-manifest.json`. `.goal-workflow.md` at the root. All committed in the platform's inputs commit, beside both
+  engines' inputs; nothing of it under `.claude/` or `.github/`.
+- **The same content as both engines.** Each work item file carries GitHub Copilot's instruction for that work item
+  word for word, between two markers, with only the paths changed; the decision sheet and the addendum are the same;
+  the README holds every section of the rules. A difference is a gap.
+- **What the task takes.** After the instruction, "For the task": the projects bottom-up, the Key files table
+  (`File | Purpose | Status`, status `modify`, `create` or `reference`, every row tagged with where it came from), what
+  it depends on, and the acceptance criteria. A new production `.cs` file has a paired test row.
+- **The goals.** One task per work item (work items that are one commit are one task), in the conversion's order; a
+  goal holds one phase's tasks, at most eight. Each create-goal text starts with the goal's title, lists its work
+  item files in order, and ends with a Clarification Record from the decision sheet.
+- **A change with no instruction yet is not left out.** Its work item file says "needs a design decision", with its
+  places and the open question, and its row in the Clarification Record is `UNRESOLVED: ask the developer; never
+  guess`. The developer answers it during goal creation; the platform's post-check reads the answer back.
+- **No review stage for this path.** Its runbook section ("C." under its display name) is offered straight after
+  preparation. The goals it creates are checked by the platform's post-check instead (**Check result** under it on the
+  Conversion tab): every work item in exactly one task, in its goal and order; Key files unchanged; no default of
+  another stack left unmarked; the Clarification Record unchanged but for the answers; nothing changed outside the
+  goals' folder. Both engines keep their review stage.
+- **Absent by design.** The developer's email in `.goal-workflow.md` (a placeholder: never generated), any fetch or
+  rebase before a task, a coverage threshold, the plugin's own name (its display name and command come from the
+  installation's settings), and the goals themselves (the plugin writes them, uncommitted).
+
 ## Two roles
 
 - **Engine guidance is the standard way each kind of change is done.** It lives in the catalog, on each item (what

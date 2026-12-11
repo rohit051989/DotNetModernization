@@ -234,6 +234,31 @@ export interface ConversionEntry {
   stage_runbooks?: { review?: Partial<Record<ConversionEngine, string>>; external?: string | null }
   /** The external tool's conversion section, under its display name, once the conversion is current. */
   external_conversion?: { name: string; runbook: string } | null
+  /** An installation-specific extension's path, when one is enabled on the repository's machine: its runbook section,
+   * offered straight after preparation whatever the stage, and its post-check's last result. Empty without one. */
+  extensions?: ConversionExtension[]
+}
+
+/** One installation-specific extension's path of a conversion. */
+export interface ConversionExtension {
+  id: string
+  name: string
+  prepared?: boolean
+  notPrepared?: string | null
+  /** Its work items that need a design decision, for the developer to answer. */
+  needsDecision?: string[]
+  runbook: string
+  check?: ExtensionCheck | null
+}
+
+/** An extension's post-check: what it found, never fixed, and the answers read back for the work items that needed a
+ * design decision. */
+export interface ExtensionCheck {
+  at?: string
+  passed: boolean
+  problems: string[]
+  answers: { workItem: string; change: string; answer: string; how?: string }[]
+  goals: { file: string; directory: string; tasks: number; checked: boolean }[]
 }
 
 export type StageName = 'review' | 'external' | 'conversion'
