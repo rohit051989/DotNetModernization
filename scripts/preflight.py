@@ -70,9 +70,10 @@ MIN_GIT, GIT_REQUIRED = (2, 17, 0), "2.17.0 or later needed"
 MAX_PATH = 259  # Windows' MAX_PATH, 260, less the terminating NUL: the longest full path git writes without core.longpaths
 
 
-def check(ok: bool, what: str, detail: str) -> bool:
+def check(ok: bool, what: str, detail: str, quiet: bool = False) -> bool:
     results.append((ok, what, detail))
-    print(f"  {'PRESENT' if ok else 'MISSING'}  {what}: {detail}", flush=True)
+    if not quiet:
+        print(f"  {'PRESENT' if ok else 'MISSING'}  {what}: {detail}", flush=True)
     return ok
 
 
@@ -506,7 +507,8 @@ def npm_source(cfg: dict[str, str], registry: str, origin: str) -> None:
 PROBE_PACKAGE = ("Microsoft.Build.Locator", "1.11.2")    # small, and one the step programs restore
 
 
-def nuget_source(cfg: dict[str, str], sources: list[str], label: str, scratch: Path, shown: list[str] | None = None) -> None:
+def nuget_source(cfg: dict[str, str], sources: list[str], label: str, scratch: Path, shown: list[str] | None = None,
+                 quiet: bool = False) -> None:
     """dotnet itself restores one package the step programs use into an empty package folder (so it must come from
     the source, not a cache), with the sources bootstrap stage 6 uses."""
     project = scratch / f"nuget-probe-{len(list(scratch.glob('nuget-probe-*')))}"
@@ -523,7 +525,7 @@ def nuget_source(cfg: dict[str, str], sources: list[str], label: str, scratch: P
     code, out = run(*command)
     routes = "; ".join(sorted({route(s, proxy_settings()) for s in (sources or shown or [])}))
     check(code == 0, "NUGET_SOURCES", f"{label}; {routes}: dotnet restore got {PROBE_PACKAGE[0]} {PROBE_PACKAGE[1]}" if code == 0
-          else f"{label}; {routes}: dotnet restore failed: {tail(out, 4)}")
+          else f"{label}; {routes}: dotnet restore failed: {tail(out, 4)}", quiet)
 
 
 def sources(cfg: dict[str, str]) -> None:
@@ -543,7 +545,26 @@ def sources(cfg: dict[str, str]) -> None:
                 nuget_source(cfg, [s], f"{masked(s)} (from backend\\.env)", scratch)
         else:
             urls, origin = tool_sources("NUGET_SOURCES")
-            nuget_source(cfg, [], f"{', '.join(masked(u) for u in urls)} (from {origin})", scratch, shown=urls)
+            if len(urls) == 1:
+                nuget_source(cfg, [], f"{', '.join(masked(u) for u in urls)} (from {origin})", scratch, shown=urls)
+                return
+            # Several sources in the account's NuGet configuration: one that is down (a local mirror whose container
+            # is stopped) is a warning, not a failure, as long as another source answers.
+            mark = len(results)
+            for s in urls:
+                nuget_source(cfg, [s], f"{masked(s)} (from {origin})", scratch, quiet=True)
+            probes = results[mark:]
+            del results[mark:]
+            answered = any(ok for ok, _, _ in probes)
+            for ok, what, detail in probes:
+                if ok:
+                    check(True, what, detail)
+                elif answered:
+                    warn(what, f"{detail} (not blocking: another configured source answered; start it or disable it"
+                               " with `dotnet nuget disable source <name>`, or list the sources to use in"
+                               " NUGET_SOURCES in backend\\.env)")
+                else:
+                    check(False, what, detail)
 
 
 def runs_dir(cfg: dict[str, str]) -> None:
