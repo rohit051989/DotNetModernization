@@ -29,6 +29,7 @@ the message says the two differ and to update so they match.
 """
 import argparse
 import datetime
+import functools
 import hashlib
 import json
 import logging
@@ -81,9 +82,14 @@ def _parse(value) -> datetime.datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=datetime.timezone.utc)
 
 
+@functools.cache
 def _own_repository() -> bool:
-    """True when the platform folder is our own git repository (no PLATFORM_SOURCE.json): git knows its history."""
-    return instrument.location()["kind"] == "repository" and instrument.source_record() is None
+    """True when the platform folder is our own git repository (no PLATFORM_SOURCE.json): git knows its history.
+
+    Asked once per process: it is asked on every version check, and where it needs git (a folder with no
+    PLATFORM_SOURCE.json) git starts slowly on some machines. The folder does not move while the backend runs. A
+    PLATFORM_SOURCE.json answers it without git."""
+    return instrument.source_record() is None and instrument.location()["kind"] == "repository"
 
 
 def _migration_head() -> str | None:
@@ -108,17 +114,24 @@ def fingerprint() -> dict:
     return {"migration": _migration_head(), "steps": dict(sorted(steps.items())), "seed": seed.hexdigest()[:16]}
 
 
-def local() -> Version:
-    """This copy's version: our commit, when it was committed, and what the database depends on."""
-    state = instrument.platform_state()
-    commit = state.get("commit")
+def local(with_fingerprint: bool = True) -> Version:
+    """This copy's version: our commit, when it was committed, and what the database depends on.
+
+    Only the commit and its date are read, so the folder's git state (changes, branch, tags) is not asked for: on an
+    installation PLATFORM_SOURCE.json has both and git is not run at all; in our own repository one `git show` has
+    both. `with_fingerprint=False` leaves out what the database depends on, for a caller that compares commits only
+    (an installation: `compare`)."""
+    record = instrument.source_record()
+    if record is not None:
+        commit, committed_at = record.get("commit"), _parse(record.get("committedAt"))
+    elif _own_repository():
+        shown = (instrument._git(instrument.PLATFORM_ROOT, "show", "-s", "--format=%H%n%cI", "HEAD") or "").split()
+        commit, committed_at = (shown[0], _parse(shown[1] if len(shown) > 1 else None)) if shown else (None, None)
+    else:
+        return Version(None)    # a folder of someone else's repository, with no record of our commit
     if not commit:
         return Version(None)
-    if _own_repository():
-        return Version(commit, _parse((instrument._git(instrument.PLATFORM_ROOT, "show", "-s", "--format=%cI", commit,
-                                                       check=False) or "").strip()), fingerprint())
-    record = instrument.source_record() or {}
-    return Version(commit, _parse(record.get("committedAt")), fingerprint())
+    return Version(commit, committed_at, fingerprint() if with_fingerprint else None)
 
 
 def database(db: Session) -> Version | None:
@@ -236,7 +249,9 @@ def check_at_start() -> Version:
     """Refuses (VersionMismatch, with the plain message) unless this copy is at the database's version. Returns it."""
     from app.db import SessionLocal
 
-    mine = local()
+    # What the database depends on is read from this copy's files, and only our own repository compares it; an
+    # installation compares the commit, so there it is not read at all (about a second and a half).
+    mine = local(with_fingerprint=_own_repository())
     with SessionLocal() as db:
         theirs = database(db)
     if why := message(compare(mine, theirs), mine, theirs):

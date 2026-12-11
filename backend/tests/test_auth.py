@@ -11,6 +11,7 @@ the app is called as a server would call it (tests.asgi_client), through the rea
 Runs in this test run's own schema (tests/__init__.py). Uses stdlib unittest, same rationale as test_repository_ingest.py.
 """
 import contextlib
+import asyncio
 import tempfile
 import threading
 import unittest
@@ -20,6 +21,7 @@ from unittest import mock
 
 from app import heartbeat, models
 from app.auth import machine, passwords, policy, service
+from app.auth import http as auth_http
 from app.db import SessionLocal
 from app.main import app, _reconcile_orphaned_executions
 from app.workflow.runtime import executor
@@ -32,6 +34,98 @@ ALICE, BOB, CAROL = r"CORP\alice", r"CORP\bob", r"CORP\carol"
 PASSWORD = "alice-long-password"
 # The real runner, kept before setUp replaces it for registrations: the foreign-job test hands a job to it.
 REAL_RUN = runtime.run_execution_in_background
+
+
+class GuardPerformance(unittest.TestCase):
+    def test_health_responds_while_another_request_is_resolving_its_session(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_resolve(*_args, **_kwargs):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("session resolution was not released")
+            return None
+
+        async def request(path):
+            scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
+                     "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+                     "headers": [(b"host", b"testserver")], "client": ("127.0.0.1", 50000), "server": ("testserver", 80)}
+            status = None
+
+            async def receive():
+                await asyncio.sleep(3600)
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                nonlocal status
+                if message["type"] == "http.response.start":
+                    status = message["status"]
+
+            await app(scope, receive, send)
+            return status
+
+        async def exercise():
+            blocked = asyncio.create_task(request("/api/auth/me"))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                self.assertEqual(await asyncio.wait_for(request("/api/health"), timeout=2), 200)
+            finally:
+                release.set()
+                await blocked
+
+        with mock.patch.object(service, "resolve", side_effect=slow_resolve):
+            asyncio.run(exercise())
+
+    def test_slow_authorization_does_not_block_the_event_loop(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_authorize(*_args):
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("authorization was not released")
+            return service.actors.SYSTEM
+
+        async def exercise():
+            request = mock.Mock()
+            request.url.path = "/api/engagements"
+            request.method = "GET"
+            async def guarded():
+                guard = auth_http.guard(request)
+                await guard.__anext__()
+                await guard.aclose()
+
+            task = asyncio.create_task(guarded())
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                await asyncio.wait_for(asyncio.sleep(0.01), timeout=1)
+            finally:
+                release.set()
+            await task
+
+        with mock.patch.object(auth_http, "_authorize", side_effect=slow_authorize):
+            asyncio.run(exercise())
+
+    def test_session_is_committed_only_when_resolution_changes_it(self):
+        request = mock.Mock()
+        request.cookies.get.return_value = "token"
+        request.path_params = {}
+        request.scope = {}
+        user = mock.Mock(must_change_password=False)
+        db = mock.MagicMock()
+        db.new, db.deleted = set(), set()
+        with mock.patch.object(auth_http, "SessionLocal") as session, \
+                mock.patch.object(service, "resolve", return_value=(user, object())), \
+                mock.patch.object(auth_http.actors, "of", return_value=service.actors.SYSTEM), \
+                mock.patch.object(policy, "refusal", return_value=None):
+            session.return_value.__enter__.return_value = db
+            db.dirty = set()
+            auth_http._authorize(request, MACHINE_A, "GET", "/api/engagements")
+            db.commit.assert_not_called()
+            db.dirty = {user}
+            auth_http._authorize(request, MACHINE_A, "GET", "/api/engagements")
+            db.commit.assert_called_once()
 
 
 @contextlib.contextmanager

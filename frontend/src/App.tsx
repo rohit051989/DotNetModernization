@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { listEngagements } from './api/catalog'
 import { getExecution } from './api/workflow'
 import { getRepository } from './api/repositories'
@@ -6,15 +6,6 @@ import type { Engagement } from './types/catalog'
 import { AppShell } from './components/AppShell'
 import type { TabKey } from './components/TabBar'
 import { OPEN_EXECUTION, OPEN_TAB } from './navigation'
-import { CatalogPage } from './pages/CatalogPage'
-import { RepositoriesPage } from './pages/RepositoriesPage'
-import { DashboardPage } from './pages/DashboardPage'
-import { EstatePage } from './pages/EstatePage'
-import { WorkflowPage } from './pages/WorkflowPage'
-import { ArtifactoryPage } from './pages/ArtifactoryPage'
-import { WorkflowAdministrationPage } from './pages/admin/WorkflowAdministrationPage'
-import { UsersPage } from './pages/admin/UsersPage'
-import { SignInPage } from './pages/SignInPage'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import { ToastProvider } from './components/Toast'
 import {
@@ -24,6 +15,44 @@ import {
   pushRepositoryRoute,
   pushRootRoute,
 } from './routing'
+
+const CatalogPage = lazy(() => import('./pages/CatalogPage').then((module) => ({ default: module.CatalogPage })))
+const RepositoriesPage = lazy(() => import('./pages/RepositoriesPage').then((module) => ({ default: module.RepositoriesPage })))
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((module) => ({ default: module.DashboardPage })))
+const EstatePage = lazy(() => import('./pages/EstatePage').then((module) => ({ default: module.EstatePage })))
+const WorkflowPage = lazy(() => import('./pages/WorkflowPage').then((module) => ({ default: module.WorkflowPage })))
+const ArtifactoryPage = lazy(() => import('./pages/ArtifactoryPage').then((module) => ({ default: module.ArtifactoryPage })))
+const WorkflowAdministrationPage = lazy(() => import('./pages/admin/WorkflowAdministrationPage').then((module) => ({ default: module.WorkflowAdministrationPage })))
+const UsersPage = lazy(() => import('./pages/admin/UsersPage').then((module) => ({ default: module.UsersPage })))
+const SignInPage = lazy(() => import('./pages/SignInPage').then((module) => ({ default: module.SignInPage })))
+
+function PageLoading() {
+  return <p role="status" className="p-6 text-sm text-neutral-400">Loading page…</p>
+}
+
+class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  componentDidCatch(error: Error) {
+    console.error('Could not load or render the page', error)
+  }
+
+  render() {
+    if (this.state.failed) {
+      return (
+        <div role="alert" className="p-6 text-sm text-red-700">
+          Could not load this page.{' '}
+          <button type="button" className="underline" onClick={() => window.location.reload()}>Reload the platform</button>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
 
 /** Every call needs a signed-in session (app.auth): until there is one, the sign-in page. */
 function App() {
@@ -37,7 +66,7 @@ function App() {
 function SignedIn() {
   const { me, setMe } = useAuth()
   if (me === undefined) return <p className="p-6 text-sm text-neutral-400">Checking sign-in…</p>
-  if (me === null) return <SignInPage onSignedIn={setMe} />
+  if (me === null) return <PageBoundary><Suspense fallback={<PageLoading />}><SignInPage onSignedIn={setMe} /></Suspense></PageBoundary>
   return <PlatformApp />
 }
 
@@ -74,6 +103,9 @@ function PlatformApp() {
   // A repository detail is a page of its own (/repositories/<id>), owned
   // here like an execution so the URL, Back and reload all work.
   const [selectedRepositoryId, setSelectedRepositoryId] = useState<string | null>(null)
+  const [resolvingDeepLink, setResolvingDeepLink] = useState(
+    () => Boolean(parseExecutionIdFromLocation() || parseRepositoryIdFromLocation()),
+  )
 
   useEffect(() => {
     listEngagements()
@@ -109,6 +141,7 @@ function PlatformApp() {
         setActiveTab('workflow')
         setSelectedExecutionId(executionId)
       })
+      .finally(() => setResolvingDeepLink(false))
   }, [])
 
   // The same for a deep-linked repository: its engagement comes from the row.
@@ -122,6 +155,7 @@ function PlatformApp() {
         setSelectedRepositoryId(repositoryId)
       })
       .catch(() => pushRootRoute())
+      .finally(() => setResolvingDeepLink(false))
   }, [])
 
   useEffect(() => {
@@ -218,70 +252,74 @@ function PlatformApp() {
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
       >
-        {selectedExecutionId ? (
-          // A deep-linked execution renders regardless of engagement/tab
-          // state — 20-WORKFLOW-OBSERVABILITY-UI.md Part E: "Execution not
-          // found — clear message ..., not a blank screen" must work even
-          // when the execution (and so its engagement) never resolved.
-          <WorkflowPage
-            engagementId={selectedEngagementId ?? ''}
-            selectedExecutionId={selectedExecutionId}
-            onSelectExecution={handleSelectExecution}
-            onNavigateToRepositories={() => setActiveTab('repositories')}
-          />
-        ) : activeTab === 'repositories' && selectedEngagementId ? (
-          <RepositoriesPage
-            key={selectedEngagementId}
-            engagementId={selectedEngagementId}
-            engagementName={engagementName}
-            selectedRepositoryId={selectedRepositoryId}
-            onSelectRepository={handleSelectRepository}
-            onNavigateToExecution={handleNavigateToExecution}
-            onEngagementDeleted={(deletedId) => {
-              setEngagements((current) => current.filter((e) => e.id !== deletedId))
-              handleSelectEngagement(null)
-            }}
-            onOpenEstateSoap={(invocationId) => {
-              setEstateSoapFocus(invocationId)
-              handleSelectRepository(null)
-              setActiveTab('estate')
-            }}
-          />
-        ) : activeTab === 'dashboard' && selectedEngagementId ? (
-          <DashboardPage
-            key={selectedEngagementId}
-            engagementId={selectedEngagementId}
-            onNavigateToRepositories={() => setActiveTab('repositories')}
-            onNavigateToExecution={handleNavigateToExecution}
-          />
-        ) : activeTab === 'estate' && selectedEngagementId ? (
-          <EstatePage
-            key={selectedEngagementId}
-            engagementId={selectedEngagementId}
-            focusSoapInvocation={estateSoapFocus}
-            onFocusShown={() => setEstateSoapFocus(null)}
-            onOpenRepository={(repositoryId) => {
-              setActiveTab('repositories')
-              handleSelectRepository(repositoryId)
-            }}
-          />
-        ) : activeTab === 'workflow' && selectedEngagementId ? (
-          <WorkflowPage
-            key={selectedEngagementId}
-            engagementId={selectedEngagementId}
-            selectedExecutionId={selectedExecutionId}
-            onSelectExecution={handleSelectExecution}
-            onNavigateToRepositories={() => setActiveTab('repositories')}
-          />
-        ) : activeTab === 'artifactory' && selectedEngagementId ? (
-          <ArtifactoryPage key={selectedEngagementId} engagementId={selectedEngagementId} />
-        ) : activeTab === 'admin' && !selectedEngagementId ? (
-          <WorkflowAdministrationPage />
-        ) : activeTab === 'users' ? (
-          <UsersPage />
-        ) : (
-          <CatalogPage engagements={engagements} selectedEngagementId={selectedEngagementId} />
-        )}
+        <PageBoundary key={selectedExecutionId ? 'workflow' : activeTab}>
+          <Suspense fallback={<PageLoading />}>
+            {resolvingDeepLink ? <PageLoading /> : selectedExecutionId ? (
+              // A deep-linked execution renders regardless of engagement/tab
+              // state — 20-WORKFLOW-OBSERVABILITY-UI.md Part E: "Execution not
+              // found — clear message ..., not a blank screen" must work even
+              // when the execution (and so its engagement) never resolved.
+              <WorkflowPage
+                engagementId={selectedEngagementId ?? ''}
+                selectedExecutionId={selectedExecutionId}
+                onSelectExecution={handleSelectExecution}
+                onNavigateToRepositories={() => setActiveTab('repositories')}
+              />
+            ) : activeTab === 'repositories' && selectedEngagementId ? (
+              <RepositoriesPage
+                key={selectedEngagementId}
+                engagementId={selectedEngagementId}
+                engagementName={engagementName}
+                selectedRepositoryId={selectedRepositoryId}
+                onSelectRepository={handleSelectRepository}
+                onNavigateToExecution={handleNavigateToExecution}
+                onEngagementDeleted={(deletedId) => {
+                  setEngagements((current) => current.filter((e) => e.id !== deletedId))
+                  handleSelectEngagement(null)
+                }}
+                onOpenEstateSoap={(invocationId) => {
+                  setEstateSoapFocus(invocationId)
+                  handleSelectRepository(null)
+                  setActiveTab('estate')
+                }}
+              />
+            ) : activeTab === 'dashboard' && selectedEngagementId ? (
+              <DashboardPage
+                key={selectedEngagementId}
+                engagementId={selectedEngagementId}
+                onNavigateToRepositories={() => setActiveTab('repositories')}
+                onNavigateToExecution={handleNavigateToExecution}
+              />
+            ) : activeTab === 'estate' && selectedEngagementId ? (
+              <EstatePage
+                key={selectedEngagementId}
+                engagementId={selectedEngagementId}
+                focusSoapInvocation={estateSoapFocus}
+                onFocusShown={() => setEstateSoapFocus(null)}
+                onOpenRepository={(repositoryId) => {
+                  setActiveTab('repositories')
+                  handleSelectRepository(repositoryId)
+                }}
+              />
+            ) : activeTab === 'workflow' && selectedEngagementId ? (
+              <WorkflowPage
+                key={selectedEngagementId}
+                engagementId={selectedEngagementId}
+                selectedExecutionId={selectedExecutionId}
+                onSelectExecution={handleSelectExecution}
+                onNavigateToRepositories={() => setActiveTab('repositories')}
+              />
+            ) : activeTab === 'artifactory' && selectedEngagementId ? (
+              <ArtifactoryPage key={selectedEngagementId} engagementId={selectedEngagementId} />
+            ) : activeTab === 'admin' && !selectedEngagementId ? (
+              <WorkflowAdministrationPage />
+            ) : activeTab === 'users' ? (
+              <UsersPage />
+            ) : (
+              <CatalogPage engagements={engagements} selectedEngagementId={selectedEngagementId} />
+            )}
+          </Suspense>
+        </PageBoundary>
       </AppShell>
     </ToastProvider>
   )

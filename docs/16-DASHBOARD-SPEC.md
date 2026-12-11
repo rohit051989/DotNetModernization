@@ -143,6 +143,9 @@ and paginated without recomputing aggregates.
 
 Query params: `?ingest_status=`, `?discovery_status=`, `?q=`, `?sort=`.
 
+The latest discovery is selected per repository across the full execution history, not just the newest 1,000 runs.
+Step progress and labels for these rows are fetched in a batch rather than one query per row.
+
 ---
 
 ## Layout

@@ -9,6 +9,7 @@ repository's own (its clone URL, compared as 15-REPOSITORY-INGEST-UI.md Part C n
 cloned over https or ssh is the same); a clone of another repository is refused.
 """
 import os
+import uuid
 from pathlib import Path
 
 from sqlalchemy import func
@@ -29,14 +30,20 @@ def _row(db: Session, repository: models.Repository, user_id, host: str) -> mode
             .one_or_none())
 
 
-def path_for(db: Session, repository: models.Repository, person: actors.Actor | None, host: str) -> str | None:
+def path_for(db: Session, repository: models.Repository, person: actors.Actor | None, host: str, *,
+             paths: dict[uuid.UUID, str] | None = None) -> str | None:
     """The folder of this person's own clone on this machine, or None when they have recorded none. On the machine a
     repository was registered on (or for one registered before sign-in existed, which has none), its registered
     folder is there."""
     if person is not None and person.user_id is not None:
-        row = _row(db, repository, person.user_id, host)
-        if row is not None:
-            return row.local_path
+        if paths is not None:
+            path = paths.get(repository.id)
+            if path is not None:
+                return path
+        else:
+            row = _row(db, repository, person.user_id, host)
+            if row is not None:
+                return row.local_path
     if not repository.registered_host or machine.same(repository.registered_host, host):
         return repository.local_path
     return None

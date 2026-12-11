@@ -57,6 +57,10 @@ to describe stops meaning anything.
 Everyone signed in sees the Master Catalog entry; only admins change the master catalog. See "Sign-in and roles"
 below.
 
+Page code loads on demand. While a page loads, the shell stays visible and shows a loading message; if loading fails,
+it offers a platform reload. A repository or execution deep link is resolved before loading its page, without first
+loading the catalog.
+
 Tab bar:
 
 | Tab | State |

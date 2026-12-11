@@ -186,7 +186,7 @@ Three terminals. Document these in the root `README.md`.
 cd docker; docker compose up
 
 # Terminal 2 — backend
-cd backend; .\.venv\Scripts\Activate.ps1; uvicorn app.main:app --reload --port 8001
+cd backend; .\.venv\Scripts\Activate.ps1; uvicorn app.main:app --reload --reload-dir app --port 8001
 
 # Terminal 3 — frontend
 cd frontend; npm run dev

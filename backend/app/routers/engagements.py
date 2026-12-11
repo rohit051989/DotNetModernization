@@ -287,4 +287,4 @@ def list_engagement_executions(
         limit=limit,
         offset=offset,
     )
-    return [runtime_service.to_execution_out(db, e) for e in executions]
+    return runtime_service.to_execution_outs(db, executions)

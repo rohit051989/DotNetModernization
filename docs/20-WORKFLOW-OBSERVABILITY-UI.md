@@ -237,6 +237,9 @@ failure and want to send someone the exact run.
   `STARTING`; stops on terminal.
 - Executions list polls every 5 seconds while any listed execution is non-terminal.
 - Polling stops when the browser tab is hidden and resumes on focus.
+- The workflow polling hook waits for each request before scheduling the next. While a repository clones, its detail
+  page polls only the repository status; the other page data refreshes once cloning ends. A successful status poll
+  clears any error from a previous failed poll, even if cloning is still in progress.
 - Updates must not reset scroll position or collapse an expanded step. Poll, diff,
   patch — do not re-render the whole timeline.
 

@@ -7,6 +7,7 @@ import datetime
 import logging
 import uuid
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import models
@@ -261,7 +262,9 @@ def _duration_seconds(started_at, ended_at) -> float | None:
     return round((ended_at - started_at).total_seconds(), 3)
 
 
-def _resolved_context(db: Session, parameters: dict) -> dict[str, str]:
+def _resolved_context(db: Session, parameters: dict, *,
+                      engagements: dict[str, models.Engagement] | None = None,
+                      repositories: dict[uuid.UUID, models.Repository] | None = None) -> dict[str, str]:
     """Turns opaque instance parameters into names — docs/20 Part A:
     'resolved_context is the important addition... Populate it by looking up
     whichever parameters are present; omit keys that do not apply.'"""
@@ -269,14 +272,15 @@ def _resolved_context(db: Session, parameters: dict) -> dict[str, str]:
 
     engagement_id = parameters.get("engagement_id")
     if engagement_id:
-        engagement = db.get(models.Engagement, engagement_id)
+        engagement = engagements.get(engagement_id) if engagements is not None else db.get(models.Engagement, engagement_id)
         if engagement is not None:
             context["engagement_name"] = engagement.client_name
 
     repository_id = parameters.get("repository_id")
     if repository_id:
         try:
-            repo = db.get(models.Repository, repository_id)
+            repo = (repositories.get(uuid.UUID(str(repository_id))) if repositories is not None
+                    else db.get(models.Repository, repository_id))
         except Exception:
             repo = None
         if repo is not None:
@@ -309,7 +313,11 @@ def _compute_step_summary(step_rows: list[models.WfStepExecution], flow_step_nam
     )
 
 
-def to_execution_out(db: Session, execution: models.WfJobExecution) -> JobExecutionOut:
+def to_execution_out(db: Session, execution: models.WfJobExecution, *,
+                     step_rows: list[models.WfStepExecution] | None = None,
+                     artifact_count: int | None = None,
+                     engagements: dict[str, models.Engagement] | None = None,
+                     repositories: dict[uuid.UUID, models.Repository] | None = None) -> JobExecutionOut:
     """`job_name` isn't a column on wf_job_executions — it's joined from the
     instance — so this can't be a plain `model_validate(execution)`. Also
     joins the definition version, resolves parameter UUIDs to names, and
@@ -318,16 +326,16 @@ def to_execution_out(db: Session, execution: models.WfJobExecution) -> JobExecut
     definition_row = db.get(models.WfJobDefinition, execution.job_definition_id)
     definition = JobDefinitionFile.model_validate(definition_row.definition) if definition_row else None
 
-    step_rows = (
-        db.query(models.WfStepExecution)
-        .filter_by(job_execution_id=execution.id)
-        .order_by(models.WfStepExecution.started_at)
-        .all()
-    )
+    if step_rows is None:
+        step_rows = (
+            db.query(models.WfStepExecution)
+            .filter_by(job_execution_id=execution.id)
+            .order_by(models.WfStepExecution.started_at)
+            .all()
+        )
     flow_step_names = _flow_step_names(definition) if definition else [s.step_name for s in step_rows]
-    artifact_count = (
-        db.query(models.WfArtifact).filter_by(job_execution_id=execution.id).count()
-    )
+    if artifact_count is None:
+        artifact_count = db.query(models.WfArtifact).filter_by(job_execution_id=execution.id).count()
 
     return JobExecutionOut(
         id=execution.id,
@@ -347,12 +355,48 @@ def to_execution_out(db: Session, execution: models.WfJobExecution) -> JobExecut
         ended_at=execution.ended_at,
         duration_seconds=_duration_seconds(execution.started_at, execution.ended_at),
         created_at=execution.created_at,
-        resolved_context=_resolved_context(db, instance.parameters if instance else {}),
+        resolved_context=_resolved_context(db, instance.parameters if instance else {},
+                                           engagements=engagements, repositories=repositories),
         step_summary=_compute_step_summary(step_rows, flow_step_names),
         artifact_count=artifact_count,
         can_restart=execution.batch_status in RESTARTABLE_BATCH_STATUSES,
         can_resume=execution.batch_status == "STOPPED",
     )
+
+
+def to_execution_outs(db: Session, executions: list[models.WfJobExecution]) -> list[JobExecutionOut]:
+    """Render a page of executions without issuing queries for each execution."""
+    if not executions:
+        return []
+    ids = [e.id for e in executions]
+    instances = db.query(models.WfJobInstance).filter(
+        models.WfJobInstance.id.in_({e.job_instance_id for e in executions})).all()
+    definitions = db.query(models.WfJobDefinition).filter(
+        models.WfJobDefinition.id.in_({e.job_definition_id for e in executions})).all()
+    parameters = [instance.parameters or {} for instance in instances]
+    engagement_ids = {p["engagement_id"] for p in parameters if p.get("engagement_id")}
+    repository_ids = set()
+    for p in parameters:
+        try:
+            if p.get("repository_id"):
+                repository_ids.add(uuid.UUID(str(p["repository_id"])))
+        except ValueError:
+            continue
+    engagements = {e.id: e for e in db.query(models.Engagement).filter(models.Engagement.id.in_(engagement_ids))} if engagement_ids else {}
+    repositories = {r.id: r for r in db.query(models.Repository).filter(models.Repository.id.in_(repository_ids))} if repository_ids else {}
+    steps = (db.query(models.WfStepExecution).filter(models.WfStepExecution.job_execution_id.in_(ids))
+             .order_by(models.WfStepExecution.started_at).all())
+    counts = dict(db.query(models.WfArtifact.job_execution_id, func.count(models.WfArtifact.id))
+                  .filter(models.WfArtifact.job_execution_id.in_(ids))
+                  .group_by(models.WfArtifact.job_execution_id).all())
+    by_execution: dict[uuid.UUID, list[models.WfStepExecution]] = {}
+    for step in steps:
+        by_execution.setdefault(step.job_execution_id, []).append(step)
+    # The instance and definition lists keep them alive in the session's weak identity map while serializing.
+    result = [to_execution_out(db, execution, step_rows=by_execution.get(execution.id, []),
+                               artifact_count=counts.get(execution.id, 0), engagements=engagements,
+                               repositories=repositories) for execution in executions]
+    return result
 
 
 def list_executions(
