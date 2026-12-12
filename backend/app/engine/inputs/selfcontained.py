@@ -20,8 +20,11 @@ Every name that comes from the repository itself is allowed wherever it appears:
 without its extension (a project's, `Catalog.Host`), a path the repository has, a namespace its code declares. A
 client's `frontend/` or `docs/` folder, or a project named after a step, is its own.
 
-So is a path of the inputs themselves, a file checked or a folder holding one, or a folder the caller allows: an input
-set that writes into the repository's `docs/` names its own files there, and they are in the branch.
+So is a path of the input set being checked, and only of that set: one of its files, or a folder holding one at or
+under a folder the set declares as its own (`roots`; an extension's `inputPaths`). An input set that writes into the
+repository's `docs/` names its own files there, and they are in the branch; `docs/` itself, a folder above its own, and
+any other platform path are still refused. GitHub Copilot's and Claude Code's sets declare no folder. A caller may also
+allow a folder and everything under it (`allowed`): the goal workflow's post-check does, for the plans it reads back.
 
 Commit messages (Part M): every commit the platform makes in a client repository passes the same check, through
 `check_commit_message` (app.conversion.gitops.platform_commit), and may carry no co-author trailer: no commit the
@@ -190,21 +193,25 @@ def check_commit_message(message: str, vocabulary_: dict | None = None) -> list[
     return findings
 
 
-def _own_path(text: str, files: set[str], allowed: tuple[str, ...]) -> bool:
-    """A path of the inputs themselves (one of the files checked, or a folder holding one) or under an `allowed` folder:
-    it is in the branch, beside the file that names it."""
+def _own_path(text: str, files: set[str], roots: tuple[str, ...], allowed: tuple[str, ...]) -> bool:
+    """A path of the input set itself: one of the files checked, or a folder holding one at or under one of the set's
+    own folders (`roots`); or anything under an `allowed` folder. It is in the branch, beside the file that names it."""
     t = text.strip().rstrip(".:`")
     if not t:
         return False
     folder = t.rstrip("/") + "/"
-    return (t in files or any(f.startswith(folder) for f in files)
-            or any(a.endswith("/") and (t.startswith(a) or folder == a) for a in allowed))
+    if t in files:
+        return True
+    if any(folder.startswith(r) for r in roots if r.endswith("/")) and any(f.startswith(folder) for f in files):
+        return True
+    return any(a.endswith("/") and (t.startswith(a) or folder == a) for a in allowed)
 
 
 def check(files: dict[str, str], vocabulary: dict | None = None, repository_root: Path | None = None,
-          allowed: tuple[str, ...] = ()) -> list[dict]:
-    """Findings {file, line, check, match} across every generated file; empty when all are self-contained. A path of
-    the files checked, or under a folder in `allowed`, is in the branch and never a finding."""
+          allowed: tuple[str, ...] = (), roots: tuple[str, ...] = ()) -> list[dict]:
+    """Findings {file, line, check, match} across every generated file; empty when all are self-contained. One of the
+    files checked, a folder holding one at or under a folder in `roots`, or a path under a folder in `allowed` is in
+    the branch and never a finding."""
     vocabulary = vocabulary or {}
     own = set(files) | {SKILL_NAME.sub("applying-", f) for f in files}   # as a checked line has them (_checked_lines)
     ids = [_token(i) for i in sorted(set(vocabulary.get("item_ids", [])) | set(vocabulary.get("resolution_ids", []))) if "-" in i]
@@ -215,7 +222,7 @@ def check(files: dict[str, str], vocabulary: dict | None = None, repository_root
 
     def found(path: str, number: int, kind: str, match: str) -> None:
         # A name from the repository itself is its own, wherever it appears; so is a path of the inputs themselves.
-        if not repository.names(match.strip()) and not _own_path(match, own, allowed):
+        if not repository.names(match.strip()) and not _own_path(match, own, roots, allowed):
             findings.append({"file": path, "line": number, "check": kind, "match": match.strip()[:120]})
 
     for path, text in sorted(files.items()):

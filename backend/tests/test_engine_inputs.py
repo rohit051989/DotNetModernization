@@ -685,6 +685,39 @@ class SelfContained(unittest.TestCase):
             self.assertTrue({"docs/30-ENTRY-POINT.md", "Part G", "item-detection"}
                             <= {f["match"] for f in selfcontained.check(refused, vocabulary, root)})
 
+    def test_an_input_set_may_name_only_its_own_files_and_every_other_platform_path_is_refused(self):
+        """A set may name its own files, and a folder holding one only at or under a folder it declares (an extension's
+        inputPaths). docs/ itself, a folder above its own, a file it does not have there, and any other platform path
+        are refused, in every set."""
+        own = {"docs/requirements/modernization/README.md": "x",
+               "docs/requirements/modernization/work-items/WI-01-a.md": "x", ".conversion-goals/goal-plan.md": "x"}
+        roots = (".conversion-goals/", ".goal-workflow.md", "docs/requirements/modernization/")
+        allowed = ("See docs/requirements/modernization/README.md, docs/requirements/modernization/work-items/WI-01-a.md,"
+                   " docs/requirements/modernization/ and docs/requirements/modernization/work-items/.\n")
+        refused = ("docs/", "docs/requirements/", "docs/requirements/modernization/other.md", "docs/36-CONVERSION.md",
+                   "backend/app/engine/x.py", "steps/x/registration/x.json")
+        vocabulary = model()["vocabulary"]
+        self.assertEqual(selfcontained.check({**own, "a.md": allowed}, vocabulary, roots=roots), [])
+        for path in refused:
+            with self.subTest(path=path):
+                findings = selfcontained.check({**own, "a.md": f"See {path} now.\n"}, vocabulary, roots=roots)
+                self.assertIn(path, {f["match"] for f in findings})
+        # Without declared folders (GitHub Copilot's and Claude Code's sets) only a file of the set itself is its own.
+        self.assertEqual([f["match"] for f in selfcontained.check({**own, "a.md": "See docs/requirements/modernization/ now."},
+                                                                  vocabulary)], ["docs/requirements/modernization/"])
+
+    def test_a_copilot_or_claude_input_naming_another_sets_file_or_a_platform_path_is_still_refused(self):
+        """Each engine's set is checked alone: naming the goal workflow's requirement files, a platform document or a
+        platform path stops either engine's generation, as before any set could name its own files."""
+        from app.engine import engines
+
+        for engine in (engines.COPILOT, engines.CLAUDE):
+            for path in ("docs/requirements/modernization/README.md", "docs/requirements/modernization/",
+                         ".conversion-goals/goal-plan.md and docs/", "docs/36-CONVERSION.md", "backend/app/engine/x.py"):
+                with self.subTest(engine=engine, path=path), self.assertRaises(inputs.NotSelfContained) as caught:
+                    inputs.build(self._with(f"See {path} first."), None, None, engine)
+                self.assertIn(path.split(" and ")[-1], {f["match"] for f in caught.exception.findings})
+
     def test_nothing_is_written_when_a_file_is_not_self_contained(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "out"

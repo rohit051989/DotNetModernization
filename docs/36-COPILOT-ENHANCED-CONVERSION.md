@@ -1762,8 +1762,13 @@ invokes its create-goal step come from the installation's settings.
   with no instruction yet keeps a task: its file says it needs a design decision, with its places and the open
   question, and its Clarification Record row is unresolved, for the developer to answer. A path the repository already
   has refuses the set (both engines' inputs stand), saying why.
-- **The self-containedness check** allows a path of the inputs themselves (a file checked, or a folder holding one),
-  so a set written under the repository's `docs/` may name its own files. It changes nothing either engine is told.
+- **The self-containedness check** allows a set to name its own paths and nothing else: its own files, and a folder
+  holding one only at or under a folder the set declares (the extension's `inputPaths`: `docs/requirements/modernization/`,
+  `.conversion-goals/`). So a set written under the repository's `docs/` may name its own files there, while `docs/`
+  itself, a folder above its own, a file it does not have and every other platform path are still refused. Each set is
+  checked alone, so a GitHub Copilot or Claude Code input naming the goal workflow's files is refused too; those two
+  sets declare no folder, and nothing either engine is told changes (2026-12-12: the first version allowed any folder
+  holding one of the set's files, `docs/` included).
 - **The post-check** (`check.py`) reads what the plugin created (`.conversion-stages/goal-workflow/created.json` and the
   goal folders) and reports, never fixes: each goal created once, in order; each work item leading exactly one task in
   its goal and order; Key files unchanged; every file to modify or read existing, every new production `.cs` file with

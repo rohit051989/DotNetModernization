@@ -82,8 +82,9 @@ def build(model: dict, repository_root: Path | None, warnings: list | None = Non
 
 
 def _checked(model: dict, rendered: dict[str, str], repository_root: Path | None, warnings: list | None,
-             manifest_at: str) -> dict[str, str]:
-    """One input set, rendered: a secret it would quote replaced by where it is, checked, with its manifest."""
+             manifest_at: str, roots: tuple[str, ...] = ()) -> dict[str, str]:
+    """One input set, rendered: a secret it would quote replaced by where it is, checked, with its manifest. It may name
+    its own files, and a folder holding one under `roots` (the folders it declares); nothing else of the platform's."""
     paths = secrets.paths_of(model)            # a value inside one of these is a folder or file name, never a finding
     files = secrets.redact_files(rendered, repository_root, paths)
     findings = secrets.check(files, repository_root, paths)
@@ -92,7 +93,7 @@ def _checked(model: dict, rendered: dict[str, str], repository_root: Path | None
     if warnings is not None:
         warnings.extend(secrets.warnings(files))
     files[manifest_at] = manifest(model, files)
-    loose = selfcontained.check(files, model.get("vocabulary"), repository_root)
+    loose = selfcontained.check(files, model.get("vocabulary"), repository_root, roots=roots)
     if loose:
         raise NotSelfContained(loose)
     return files
@@ -209,7 +210,8 @@ def build_both(model: dict, repository_root: Path | None, warnings: list | None 
                                               rendering.work_items(redacted))
         missing.update(why_not)
         for extension_id, rendered in sets.items():
-            files[extension_id] = _checked(model, rendered, repository_root, None, extensions.manifest_path(extension_id))
+            files[extension_id] = _checked(model, rendered, repository_root, None, extensions.manifest_path(extension_id),
+                                           extensions.input_paths(extension_id))
     return files, missing
 
 

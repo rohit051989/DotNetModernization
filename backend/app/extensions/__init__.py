@@ -58,10 +58,12 @@ def ids() -> list[str]:
     return [d["id"] for _, d in _descriptions()]
 
 
-def input_paths() -> tuple[str, ...]:
-    """Every repository path an extension present here writes conversion inputs to: excluded from the verifier's
-    comparison, like both engines' inputs. Read from extension.json, never by importing the extension."""
-    return tuple(sorted({p for _, d in _descriptions() for p in d.get("inputPaths") or []}))
+def input_paths(extension_id: str | None = None) -> tuple[str, ...]:
+    """Every repository path an extension present here writes conversion inputs to (or, given an id, that one's):
+    excluded from the verifier's comparison, like both engines' inputs, and the only folders its own input set may
+    name. Read from extension.json, never by importing the extension."""
+    return tuple(sorted({p for _, d in _descriptions() if extension_id in (None, d["id"])
+                         for p in d.get("inputPaths") or []}))
 
 
 def loaded() -> list:
