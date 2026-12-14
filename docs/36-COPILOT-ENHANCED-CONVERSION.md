@@ -1795,7 +1795,11 @@ Each override passes the inputs' secret and self-containedness checks as written
 and a placeholder its template does not offer is refused; a refusal leaves the goal workflow's set unprepared and its
 runbook section saying why. Preflight lists the overridden templates and refuses a folder missing or inside a
 repository. Without the setting, every output is byte-identical to before (the create-goal text and the message moved
-from code into templates unchanged). Rule 20: GitHub Copilot, not applied, and Claude Code, not applied: the overrides
+from code into templates unchanged). The post-check (`check.planned`, `check.check`) reads back what an
+override of `create-goal.md` or `create-goals-message.md` must keep: the numbered work item files under `## Context`,
+the `### Questions and Resolutions` rows, the `## Clarification Record` heading, the task titles' work item ids, and the
+created-goals list (`$created`); an override without them is not refused, but its post-check reports problems that are
+not there (`VDI-SETUP.md`, "What the post-check needs from them"). Rule 20: GitHub Copilot, not applied, and Claude Code, not applied: the overrides
 change only the goal workflow's wording, never what any engine is told from the model, and both engines' inputs are
 byte-identical with overrides present; the goal workflow: applied.
 

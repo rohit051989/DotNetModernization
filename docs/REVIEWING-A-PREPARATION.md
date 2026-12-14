@@ -375,7 +375,11 @@ that is not a gap. Judge it as follows.
   texts, the create-goals message and its runbook section (`GOAL_WORKFLOW_TEMPLATES_DIR`; preflight lists which). The
   content described above still holds: each create-goal text names its work item files in order and ends with the
   Clarification Record, and nothing in it names a secret or the platform. Wording that differs from the built-in
-  templates is not a gap when preflight lists that template as overridden.
+  templates is not a gap when preflight lists that template as overridden. An overridden create-goal text that has
+  lost the numbered work item list under `## Context`, the `### Questions and Resolutions` table, the
+  `## Clarification Record` heading or the instruction to start each task's title with its work item's id, or a
+  create-goals message that no longer asks for the list of created goals, is a gap: the post-check reads those back
+  and would report problems that are not there (`docs/VDI-SETUP.md`, "What the post-check needs from them").
 
 ## Two roles
 

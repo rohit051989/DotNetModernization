@@ -1558,6 +1558,19 @@ prepared (both engines' are) and its runbook section says why. Preflight lists w
 refuses a folder that is missing or inside a repository. Prepare again (a rescan) for a changed template to reach a
 conversion's inputs; the runbook section and the message use it at once.
 
+**What the post-check needs from them.** **Check result** reads the goals back against the create-goal texts and
+the message's list of created goals, so an override of those two templates must keep these parts, in your own words
+around them. Without them, the post-check reports problems that are not there (missing tasks, a changed Clarification
+Record, no list of created goals):
+
+| Template | Keep |
+|---|---|
+| `create-goal.md` | `$work_items` inside a section whose heading starts `## Context` (the numbered list of work item files, in order: each goal's tasks are checked against it); the heading `### Questions and Resolutions` with the table header and `$record_rows` right under it, before the next `###` heading (the decisions checked unchanged, and the rows whose answers are read back); a `## Clarification Record` heading the plugin carries into its `goal.md`; and the instruction to start each task's title with its work item's id (`WI-03`), by which tasks are matched. |
+| `create-goals-message.md` | The instruction to write `$created` with the list of created goals, in order: the post-check starts from it. |
+
+`goal-workflow-config.md` and `runbook.md` are not read back; change them freely. After overriding `create-goal.md` or
+`create-goals-message.md`, run one conversion's goals through **Check result** before relying on it.
+
 ### Deleting a repository or an engagement
 
 
