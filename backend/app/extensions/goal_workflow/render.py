@@ -27,6 +27,7 @@ from pathlib import Path
 from app.engine.inputs import claude
 from app.engine.inputs import render as rendering
 from app.extensions import NotPrepared
+from app.extensions.goal_workflow import texts
 
 REQUIREMENTS_DIR = "docs/requirements/modernization"
 WORK_ITEMS_DIR = f"{REQUIREMENTS_DIR}/work-items"
@@ -36,7 +37,6 @@ GOAL_PLAN = f"{GOALS_DIR}/goal-plan.md"
 GOAL_TEXTS_DIR = f"{GOALS_DIR}/goals"
 MANIFEST = f"{GOALS_DIR}/inputs-manifest.json"
 CONFIG = ".goal-workflow.md"
-TEMPLATES = Path(__file__).resolve().parent / "templates"
 
 MAX_TASKS = 8                      # the plugin's most tasks in one goal, besides the integration task it adds
 BEGIN = "<!-- the work item's instruction, as every assistant of this conversion has it: begin -->"
@@ -368,54 +368,31 @@ def _record_rows(model: dict, goal: dict) -> list[str]:
 
 def create_goal_text(model: dict, goal: dict, commands: dict) -> str:
     """One goal's create-goal argument, passed as written: its title first (it names the goal), its work items in
-    order, what binds every task, and the Clarification Record from the decision sheet."""
+    order, what binds every task, and the Clarification Record from the decision sheet. From the template
+    `create-goal.md` (texts.py), which an installation may override."""
     scope = model.get("scope") or {}
     kept = [p["path"] for p in model.get("projects") or []]
     left = [p["path"] for p in scope.get("excluded") or []] + [p["path"] for p in scope.get("notConverted") or []]
-    out = [goal["title"], "", "## Description", "",
-           f"Phase {goal['phase']} of the upgrade of this repository to {model['engagement']['target_framework']}: "
-           f"{rendering.PHASES[goal['phase']].lower()}. {len(goal['tasks'])} task(s), one per entry below, in this "
-           "order.", "",
-           "## Context (binding: read before decomposing)", "",
-           f"- Requirements: `{README}` and these work items, in this order:"]
+    work_items = []
     for task in goal["tasks"]:
-        out.append(f"  {task['number']}. " + " and ".join(f"`{wi['file']}`" for wi in task["work_items"])
-                   + (" (one task and one commit)" if len(task["work_items"]) > 1 else "")
-                   + "".join(f" ({NEEDS_DECISION})" for wi in task["work_items"] if wi["status"] != READY))
-    out += ["- One task per entry above, in this order: a work item is never split, merged with another entry or left "
-            "out.",
-            "- Start each task's title with its work item's id (`WI-03`): the goals are checked by it.",
-            "- For each task take, from its work item file: Where from its Places; Key files from its \"Key files\" "
-            "table, row for row, unchanged; Depends On from its \"Depends on\"; Module from its \"Projects, bottom-up\"; "
-            "Acceptance criteria from its \"Acceptance criteria\"; Pitfalls from its \"Places with another decision\", "
-            "\"Places that need no change\" and \"Leave unchanged\".",
-            f"- Apply the README's \"Binding for every task\": the template's defaults for another stack do not apply; "
-            "mark such a section N/A, with the reason.",
-            f"- Build and test, for every task: `{commands['build']}`; `{commands['test']}`.", "",
-            "## Constraints (must not violate)", "",
-            "- Change only the projects in scope; never a place a work item says to leave unchanged.",
-            "- Never invent a file path, an approach or a value: cite the work item file.",
-            "- The decisions in the Clarification Record below are binding: ask no question about them. Ask the developer "
-            "only the questions marked unresolved, before writing their tasks, and never guess an answer.", "",
-            "## Non-goals", "",
-            f"- The work items of the other goals (`{GOAL_PLAN}`).", "",
-            "## Clarification Record", "",
-            f"Generated from `{REQUIREMENTS_DIR}/decision-sheet.md` at commit "
-            f"`{(model['repository']['commit'] or 'unknown')[:12]}`.", "",
-            "### Questions and Resolutions", "",
-            "| # | Ambiguity | Why it matters | Default | Resolution | How resolved |",
-            "|---|---|---|---|---|---|"]
-    out += _record_rows(model, goal)
-    out += ["", "### Scope decisions", "",
-            "- In scope: " + (", ".join(f"`{p}`" for p in kept) or "every project") + " [SOURCED: decision-sheet.md]",
-            "- Not converted: " + (", ".join(f"`{p}`" for p in left) or "none") + " [SOURCED: decision-sheet.md]",
-            f"- Order: the tasks above, in that order [SOURCED: {GOAL_PLAN}]", ""]
-    return "\n".join(out)
+        work_items.append(f"  {task['number']}. " + " and ".join(f"`{wi['file']}`" for wi in task["work_items"])
+                          + (" (one task and one commit)" if len(task["work_items"]) > 1 else "")
+                          + "".join(f" ({NEEDS_DECISION})" for wi in task["work_items"] if wi["status"] != READY))
+    rows = _record_rows(model, goal)
+    return texts.fill(
+        texts.CREATE_GOAL, title=goal["title"], phase=str(goal["phase"]),
+        target_framework=model["engagement"]["target_framework"], phase_name=rendering.PHASES[goal["phase"]].lower(),
+        task_count=str(len(goal["tasks"])), readme=README, work_items="\n".join(work_items),
+        build=commands["build"], test=commands["test"], goal_plan=GOAL_PLAN,
+        decision_sheet=f"{REQUIREMENTS_DIR}/decision-sheet.md", commit=(model["repository"]["commit"] or "unknown")[:12],
+        record_rows="".join(row + "\n" for row in rows),
+        in_scope=", ".join(f"`{p}`" for p in kept) or "every project",
+        not_converted=", ".join(f"`{p}`" for p in left) or "none")
 
 
 def config(model: dict, commands: dict) -> str:
-    return string.Template((TEMPLATES / "goal-workflow-config.md").read_text(encoding="utf-8")).substitute(
-        note=rendering.generated_note(model), build=commands["build"], test=commands["test"])
+    """The plugin's config file, from the template `goal-workflow-config.md` (texts.py)."""
+    return texts.fill(texts.CONFIG, note=rendering.generated_note(model), build=commands["build"], test=commands["test"])
 
 
 def _taken(model: dict) -> list[str]:

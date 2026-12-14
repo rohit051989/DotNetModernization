@@ -371,6 +371,11 @@ that is not a gap. Judge it as follows.
 - **Absent by design.** The developer's email in `.goal-workflow.md` (a placeholder: never generated), any fetch or
   rebase before a task, a coverage threshold, the plugin's own name (its display name and command come from the
   installation's settings), and the goals themselves (the plugin writes them, uncommitted).
+- **An installation's own templates.** An installation may replace the wording of `.goal-workflow.md`, the create-goal
+  texts, the create-goals message and its runbook section (`GOAL_WORKFLOW_TEMPLATES_DIR`; preflight lists which). The
+  content described above still holds: each create-goal text names its work item files in order and ends with the
+  Clarification Record, and nothing in it names a secret or the platform. Wording that differs from the built-in
+  templates is not a gap when preflight lists that template as overridden.
 
 ## Two roles
 

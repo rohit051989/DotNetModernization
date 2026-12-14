@@ -25,7 +25,7 @@ from app.engine import engines, inputs, paths
 from app.engine.inputs import claude, render
 from app.extensions import NotPrepared
 from app.extensions import goal_workflow
-from app.extensions.goal_workflow import check, preflight_check
+from app.extensions.goal_workflow import check, preflight_check, texts
 from app.extensions.goal_workflow import render as goal_render
 from tests.test_engine_claude import sections
 from tests.test_engine_inputs import _item, model
@@ -303,3 +303,120 @@ class RunbookAndVerify(Switched):
     def test_its_inputs_are_excluded_from_the_verifiers_comparison(self):
         for p in (".conversion-goals/", ".goal-workflow.md", "docs/requirements/modernization/"):
             self.assertIn(p, paths.EXCLUDED_FROM_COMPARISON)
+
+
+class TemplateOverrides(Switched):
+    """GOAL_WORKFLOW_TEMPLATES_DIR: a file there replaces the built-in template of its name. Each override is used and
+    preflight lists it; one naming a secret, not self-contained, with a placeholder its template lacks, or in a folder
+    inside a repository is refused. An empty folder, or copies of the built-ins, change nothing."""
+
+    MARK = "Installation's own wording"
+
+    def setUp(self):
+        super().setUp()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        patch = mock.patch.dict(os.environ, {"GOAL_WORKFLOW_TEMPLATES_DIR": str(self.folder)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def write(self, name: str, text: str) -> None:
+        (self.folder / name).write_text(text, encoding="utf-8")
+
+    def built_in(self, name: str) -> str:
+        return (texts.BUILT_IN / name).read_text(encoding="utf-8")
+
+    def runbook(self) -> str:
+        return goal_workflow.runbook_section(RunbookAndVerify.record(self))
+
+    def test_an_override_of_each_template_is_used_and_listed_by_preflight(self):
+        with mock.patch.dict(os.environ, {"GOAL_WORKFLOW_TEMPLATES_DIR": ""}):
+            plain, _ = inputs.build_both(fixture(), None)
+        for name in texts.NAMES:
+            self.write(name, f"{self.MARK} ({name})\n\n" + self.built_in(name))
+        files, missing = inputs.build_both(fixture(), None)
+        self.assertNotIn(ID, missing)
+        for engine in (engines.COPILOT, engines.CLAUDE):                     # what both engines are told: unchanged
+            self.assertEqual(files[engine], plain[engine], engine)
+        self.assertIn(f"{self.MARK} (goal-workflow-config.md)", files[ID][goal_render.CONFIG])
+        goals = [p for p in files[ID] if p.startswith(goal_render.GOAL_TEXTS_DIR + "/")]
+        self.assertTrue(goals)
+        for p in goals:
+            self.assertTrue(files[ID][p].startswith(f"{self.MARK} (create-goal.md)"), p)
+        self.assertTrue(goal_workflow.create_goals_message().startswith(f"{self.MARK} (create-goals-message.md)"))
+        runbook = self.runbook()
+        self.assertTrue(runbook.startswith(f"{self.MARK} (runbook.md)"))
+        self.assertIn(f"{self.MARK} (create-goals-message.md)", runbook)          # the message, inside the runbook
+        self.assertEqual(texts.overridden(), list(texts.NAMES))
+        listed = preflight_check.check({**ON, "GOAL_WORKFLOW_TEMPLATES_DIR": str(self.folder)})
+        self.assertIn(("NOTE", "goal workflow templates", f"overridden from {self.folder}: " + ", ".join(texts.NAMES)),
+                      listed)
+
+    def test_only_the_templates_with_a_file_are_overridden(self):
+        self.write(texts.RUNBOOK, f"## C. $name\n\n{self.MARK}\n")
+        self.assertEqual(texts.overridden(), [texts.RUNBOOK])
+        self.assertEqual(self.runbook(), f"## C. Goal flow\n\n{self.MARK}\n")
+        self.assertNotIn(self.MARK, goal_workflow.create_goals_message())
+        listed = preflight_check.check({**ON, "GOAL_WORKFLOW_TEMPLATES_DIR": str(self.folder)})
+        self.assertIn(("NOTE", "goal workflow templates", f"overridden from {self.folder}: runbook.md"), listed)
+
+    def test_an_empty_folder_or_copies_of_the_built_ins_change_nothing(self):
+        with mock.patch.dict(os.environ, {"GOAL_WORKFLOW_TEMPLATES_DIR": ""}):
+            before, _ = inputs.build_both(fixture(), None)
+            runbook, message = self.runbook(), goal_workflow.create_goals_message()
+        for copies in (False, True):
+            if copies:
+                for name in texts.NAMES:
+                    self.write(name, self.built_in(name))
+            with self.subTest(copies=copies):
+                after, _ = inputs.build_both(fixture(), None)
+                self.assertEqual(json.dumps(after, sort_keys=True), json.dumps(before, sort_keys=True))
+                self.assertEqual(self.runbook(), runbook)
+                self.assertEqual(goal_workflow.create_goals_message(), message)
+
+    def test_an_override_naming_a_secret_is_refused(self):
+        for name in texts.NAMES:
+            with self.subTest(name=name):
+                for other in texts.NAMES:
+                    (self.folder / other).unlink(missing_ok=True)
+                self.write(name, self.built_in(name) + "\nFeed: https://builder:Pa55word99@feed.client-a.example/nuget\n")
+                files, missing = inputs.build_both(fixture(), None)
+                self.assertNotIn(ID, files)
+                self.assertIn("names a secret", missing[ID])
+                self.assertIn(str(self.folder / name), missing[ID])
+                self.assertNotIn("Pa55word99", missing[ID])                    # the finding never quotes the value
+                self.assertIn("Not available: the template override", self.runbook())
+                self.assertNotIn("Pa55word99", self.runbook())
+                self.assertIn(engines.COPILOT, files)                          # both engines' inputs stand
+                self.assertIn(engines.CLAUDE, files)
+
+    def test_an_override_that_is_not_self_contained_is_refused(self):
+        self.write(texts.CREATE_GOAL, self.built_in(texts.CREATE_GOAL) + "\nSee docs/36-COPILOT-ENHANCED-CONVERSION.md.\n")
+        _, missing = inputs.build_both(fixture(), None)
+        self.assertIn("is not self-contained", missing[ID])
+        self.assertIn("platform document", missing[ID])
+
+    def test_a_placeholder_the_template_does_not_offer_is_refused(self):
+        self.write(texts.CONFIG, "$note\n$no_such_value\n")
+        _, missing = inputs.build_both(fixture(), None)
+        self.assertIn("has a placeholder goal-workflow-config.md does not offer", missing[ID])
+        self.assertIn("$build", missing[ID])
+
+    def test_a_folder_inside_a_repository_is_refused_by_the_backend_and_preflight(self):
+        repository = texts.in_a_repository(Path(__file__))
+        if repository is None:
+            self.skipTest("this copy of the platform is not inside a git repository")
+        inside = Path(__file__).resolve().parent
+        cfg = {**ON, "GOAL_WORKFLOW_TEMPLATES_DIR": str(inside)}
+        with mock.patch.dict(os.environ, {"GOAL_WORKFLOW_TEMPLATES_DIR": str(inside)}):
+            self.assertTrue(any("outside every repository" in p for p in goal_workflow.EXTENSION.problems()))
+            _, missing = inputs.build_both(fixture(), None)
+            self.assertIn("outside every repository", missing[ID])
+        self.assertTrue(any(level == "FAIL" and "outside every repository" in detail
+                            for level, _, detail in preflight_check.check(cfg)))
+
+    def test_preflight_says_nothing_of_templates_without_the_setting_and_knows_every_template(self):
+        self.assertFalse([x for x in preflight_check.check(dict(ON)) if x[1] == "goal workflow templates"])
+        self.assertEqual(preflight_check.TEMPLATE_NAMES, texts.NAMES)
+        self.assertEqual(sorted(p.name for p in texts.BUILT_IN.iterdir()), sorted(texts.NAMES))

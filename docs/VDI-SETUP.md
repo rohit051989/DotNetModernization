@@ -1538,11 +1538,25 @@ in `backend\.env`, all optional, off by default:
 | `GOAL_WORKFLOW_NAME` | Its display name, in the runbook, the Conversion tab and Verify. |
 | `GOAL_WORKFLOW_COMMAND` | How your coding assistant invokes the plugin's create-goal step, as the plugin names it there. |
 | `GOAL_WORKFLOW_GOALS_DIR` | Where the plugin writes its goals, relative to the worktree. Default `docs/implementation`. |
+| `GOAL_WORKFLOW_TEMPLATES_DIR` | A folder of your own, outside every repository, whose files replace its built-in templates of the same name (below). Default: none, every template built in. |
 
 It and the external preparation are two ways of preparing the same conversion: preflight refuses
 `GOAL_WORKFLOW_ENABLED` and `EXTERNAL_PREPARATION_ENABLED` both `true`, naming both, and the backend then prepares no goal
 workflow inputs, saying why. Restart the backend after changing them; a conversion prepared before it was enabled gets
 its inputs with its next preparation (a rescan).
+
+**Its templates, in your own words.** Four texts come from templates in `backend\app\extensions\goal_workflow\templates\`:
+`goal-workflow-config.md` (the plugin's config file, `.goal-workflow.md`), `create-goal.md` (each goal's create-goal
+text), `create-goals-message.md` (the message the runbook says to send to create the goals) and `runbook.md` (its
+runbook section). To change one, copy it into a folder outside every repository (never inside the platform's folder or
+a repository's clone, where an update or a commit would take it), edit it there, and name that folder in
+`GOAL_WORKFLOW_TEMPLATES_DIR`; a file there replaces the built-in template of the same name, and the others stay built
+in. Keep the `$name` placeholders you need (`$$` writes a dollar sign); one the template does not offer is refused,
+and the refusal lists those it does. Each override passes the same secret and self-containedness checks as the inputs:
+one that names a secret, a platform document or a platform path is refused, and the goal workflow's inputs are not
+prepared (both engines' are) and its runbook section says why. Preflight lists which templates are overridden, and
+refuses a folder that is missing or inside a repository. Prepare again (a rescan) for a changed template to reach a
+conversion's inputs; the runbook section and the message use it at once.
 
 ### Deleting a repository or an engagement
 

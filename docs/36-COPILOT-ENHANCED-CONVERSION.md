@@ -1788,3 +1788,14 @@ Rule 20, for each engine:
   (`goal_workflow.render.MECHANICS`).
 - **The goal workflow**: applied, from the one model; its own mechanics table holds only where things are.
 
+**Its templates, overridable on an installation (2026-12-14).** The plugin's config file, the create-goal text, the
+create-goals message and its runbook section come from templates (`goal_workflow/templates/`, filled by `texts.py`). A
+file of the same name in `GOAL_WORKFLOW_TEMPLATES_DIR`, a folder outside every repository, replaces the built-in one.
+Each override passes the inputs' secret and self-containedness checks as written, before anything is rendered from it,
+and a placeholder its template does not offer is refused; a refusal leaves the goal workflow's set unprepared and its
+runbook section saying why. Preflight lists the overridden templates and refuses a folder missing or inside a
+repository. Without the setting, every output is byte-identical to before (the create-goal text and the message moved
+from code into templates unchanged). Rule 20: GitHub Copilot, not applied, and Claude Code, not applied: the overrides
+change only the goal workflow's wording, never what any engine is told from the model, and both engines' inputs are
+byte-identical with overrides present; the goal workflow: applied.
+

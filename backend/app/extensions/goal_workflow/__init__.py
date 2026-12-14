@@ -8,11 +8,11 @@ need a design decision; and Verify offers it as the assistant that did the conve
 
     python -m app.extensions.goal_workflow check --engagement <id> --repository <slug> [--conversion <n>]
 """
-import string
 from pathlib import Path
 
 from app.extensions.goal_workflow import render as goal_render
 from app.extensions.goal_workflow import settings as goal_settings
+from app.extensions.goal_workflow import texts
 
 ID = "goal-workflow"
 ASSISTANT = ID
@@ -39,7 +39,7 @@ class _Hooks:
             out.append("GOAL_WORKFLOW_NAME is not set: give it a display name")
         if not s.command.strip():
             out.append("GOAL_WORKFLOW_COMMAND is not set: how the coding assistant invokes the plugin's create-goal step")
-        return out
+        return out + texts.problems()
 
     def enabled(self) -> bool:
         return goal_settings.current().enabled
@@ -53,7 +53,11 @@ class _Hooks:
         problems = self.problems()
         if problems:
             raise NotPrepared("not available as configured: " + "; ".join(problems))
-        return goal_render.render(model, copilot_files, items)
+        try:
+            texts.check_overrides(model.get("vocabulary"))
+            return goal_render.render(model, copilot_files, items)
+        except texts.TemplateRefused as refused:
+            raise NotPrepared(str(refused)) from None
 
     def record_entry(self, files: dict[str, str]) -> dict:
         """What the conversion's record keeps of the set: the work items that need a design decision."""
@@ -83,18 +87,10 @@ EXTENSION = _Hooks()
 # ---------------------------------------------------------------- the runbook section
 
 def create_goals_message() -> str:
-    command = goal_settings.current().command.strip()
-    return "\n".join([
-        f"For each file in `{goal_render.GOAL_TEXTS_DIR}/`, in name order:",
-        f"1. Run `{command}` with the file's full text as its argument, unchanged. Do not run a clarification step of "
-        "your own: the Clarification Record in the text is binding. Ask me only the questions it marks unresolved, "
-        "before writing those tasks, and write my answer, with my name, into that row's Resolution.",
-        f"2. Note the folder it creates for the goal under `{goal_settings.current().goals_dir.strip('/')}/`.",
-        f"When every goal is created, write `{_created()}` with the list "
-        "[{\"goalFile\": <the goal file>, \"directory\": <its folder>}], in order, and nothing else.",
-        "Do not edit the requirement files, the goal files or `.goal-workflow.md`, and commit nothing. Do not change any "
-        "decision, approach, file path or order the inputs give: if one looks wrong, tell me instead of changing it.",
-    ])
+    """The message that creates the goals, from the template `create-goals-message.md` (texts.py)."""
+    return texts.fill(texts.CREATE_GOALS_MESSAGE, goal_texts_dir=goal_render.GOAL_TEXTS_DIR,
+                      command=goal_settings.current().command.strip(),
+                      goals_dir=goal_settings.current().goals_dir.strip("/"), created=_created()).rstrip("\n")
 
 
 def conversion_message(record: dict) -> str:
@@ -124,8 +120,8 @@ def check_command(record: dict) -> str:
 
 
 def runbook_section(record: dict) -> str | None:
-    """Its section of the conversion runbook, or None when the conversion was not prepared for it."""
-    from app.engine import convert, stages
+    """Its section of the conversion runbook, or None when the conversion was not prepared for it. An override of its
+    template that cannot be used (texts.py) gives a section saying so instead."""
     from app.extensions.goal_workflow import check
 
     state = ((record.get("extensions") or {}).get(ID)) or {}
@@ -138,8 +134,18 @@ def runbook_section(record: dict) -> str | None:
     sep = "\\" if "\\" in record["worktree"] else "/"
     target = record["worktree"] + sep + check.MARKER.replace("/", sep)
     decisions = state.get("needsDecision") or []
-    return string.Template((goal_render.TEMPLATES / "runbook.md").read_text(encoding="utf-8")).substitute(
-        name=name, worktree=record["worktree"], branch=record["branch"], assistant=ASSISTANT,
+    try:
+        texts.check_overrides()
+        return _runbook(record, name, target, decisions)
+    except texts.TemplateRefused as refused:
+        return f"## C. {name}\n\nNot available: {refused}.\n"
+
+
+def _runbook(record: dict, name: str, target: str, decisions: list[str]) -> str:
+    from app.engine import convert
+
+    return texts.fill(
+        texts.RUNBOOK, name=name, worktree=record["worktree"], branch=record["branch"], assistant=ASSISTANT,
         marker=f"New-Item -ItemType File -Force -Path '{target}' | Out-Null",
         create_goals=create_goals_message(), conversion=conversion_message(record),
         decisions=", ".join(f"`{d}`" for d in decisions) or "none in this conversion",
