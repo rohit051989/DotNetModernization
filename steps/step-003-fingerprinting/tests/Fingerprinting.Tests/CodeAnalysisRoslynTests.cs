@@ -619,4 +619,152 @@ public sealed class CodeAnalysisRoslynTests : IDisposable
         Assert.True(project.Status == ProjectStatuses.Checked, $"{project.Status} {project.NotCheckedReason} [{string.Join("; ", found)}]");
         Assert.Equal(["MPU001 Conv.Startup.NeverCalled()"], found);
     }
+
+    /// <summary>Parts C and N (2026-12-14): a library and a test project that references it and xUnit. What only the
+    /// test project uses is used: a public method, a public type, an internal method through InternalsVisibleTo, and a
+    /// private method it invokes by reflection. What nothing uses is still reported. When <paramref name="restorable"/>
+    /// is false the test project cannot be restored (its test framework's version is not on this machine and its
+    /// NuGet.config lists no source), so it is not checked and its code counts by name.</summary>
+    private void WriteTestUseFixture(bool restorable)
+    {
+        Write("src/Ledger/Ledger.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <OutputType>Library</OutputType>
+                <ImplicitUsings>disable</ImplicitUsings>
+                <Nullable>disable</Nullable>
+              </PropertyGroup>
+            </Project>
+            """);
+        Write("src/Ledger/Book.cs", """
+            [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Ledger.Tests")]
+
+            namespace Ledger
+            {
+                public class Book
+                {
+                    // Called only by the test project.
+                    public int Balance() { return 0; }
+
+                    // Called by nothing.
+                    public void Close() { }
+
+                    // Called only by the test project, through InternalsVisibleTo.
+                    internal int Entries() { return 0; }
+
+                    // Invoked only by the test project, by reflection.
+                    private void Reconcile() { }
+
+                    // Used by nothing.
+                    private void Rebuild() { }
+                }
+
+                // Used only by the test project.
+                public static class Rounding
+                {
+                    public static decimal ToCents(decimal value) { return value; }
+                }
+
+                // Used by nothing.
+                public class Archive
+                {
+                    public void Store() { }
+                }
+            }
+            """);
+        Write("tests/Ledger.Tests/Ledger.Tests.csproj", $"""
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup>
+                <TargetFramework>net10.0</TargetFramework>
+                <ImplicitUsings>disable</ImplicitUsings>
+                <Nullable>disable</Nullable>
+                <IsTestProject>true</IsTestProject>
+              </PropertyGroup>
+              <ItemGroup>
+                <PackageReference Include="xunit" Version="{(restorable ? "2.9.2" : "99.0.0")}" />
+              </ItemGroup>
+              <ItemGroup>
+                <ProjectReference Include="..\..\src\Ledger\Ledger.csproj" />
+              </ItemGroup>
+            </Project>
+            """);
+        if (!restorable)
+        {
+            Write("tests/Ledger.Tests/NuGet.config", """
+                <?xml version="1.0" encoding="utf-8"?>
+                <configuration>
+                  <packageSources>
+                    <clear />
+                  </packageSources>
+                </configuration>
+                """);
+        }
+
+        Write("tests/Ledger.Tests/BookTests.cs", """
+            using System.Reflection;
+            using Xunit;
+
+            namespace Ledger.Tests
+            {
+                public class BookTests
+                {
+                    [Fact]
+                    public void A_new_book_has_no_balance()
+                    {
+                        var book = new Book();
+                        Assert.Equal(0, book.Balance());
+                        Assert.Equal(0, book.Entries());
+                        Assert.Equal(1.5m, Rounding.ToCents(1.5m));
+                        typeof(Book).GetMethod("Reconcile", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(book, null);
+                    }
+                }
+            }
+            """);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Code_used_only_by_a_test_project_is_not_reported_as_unused(bool restorable)
+    {
+        WriteTestUseFixture(restorable);
+        var inventory = new SolutionProjectInventory
+        {
+            RepositoryId = Guid.Parse("11111111-2222-3333-4444-555555555555"),
+            RepositorySlug = "fixture",
+            Projects =
+            [
+                Project("src/Ledger/Ledger.csproj", "csharp_project") with { OutputType = "Library" },
+                Project("tests/Ledger.Tests/Ledger.Tests.csproj", "csharp_project"),
+            ],
+        };
+        var sdk = MSBuildLocator.QueryVisualStudioInstances().FirstOrDefault()?.MSBuildPath;
+        var artifact = await CodeAnalysisCli.BuildAsync(_root, inventory,
+            path => StandaloneIds.ProjectId(inventory.RepositoryId, path),
+            new CodeAnalysisOptions(true, false, TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(300)) { Public = true },
+            new AnalysisEnvironment(sdk), StepProgress.Silent(), CancellationToken.None);
+
+        var byPath = artifact.Projects.ToDictionary(p => p.Path);
+        var ledger = byPath["src/Ledger/Ledger.csproj"];
+        var tests = byPath["tests/Ledger.Tests/Ledger.Tests.csproj"];
+        var described = string.Join(" | ", artifact.Projects.Select(p =>
+            $"{p.Path}: {p.Status} {p.NotCheckedReason} [{string.Join("; ", p.Findings.Select(f => $"{f.RuleId} {f.Member}"))}]"
+            + $" dropped: [{string.Join("; ", p.Dropped.Select(d => $"{d.RuleId} {d.Member} {d.Detail}"))}]"));
+        Assert.True(ledger.Status == ProjectStatuses.Checked, described);
+        Assert.True(ledger.PublicNotCheckedReason is null, described);
+        Assert.True(restorable ? tests.Status == ProjectStatuses.Checked : tests.Status == ProjectStatuses.NotChecked, described);
+
+        // Only what nothing uses: Close() and Archive (public), Rebuild() (private).
+        var found = ledger.Findings.Select(f => $"{f.RuleId} {f.Member}").Order(StringComparer.Ordinal).ToList();
+        Assert.True(
+            found.SequenceEqual(["IDE0051 Ledger.Book.Rebuild()", "MPU001 Ledger.Book.Close()", "MPU002 Ledger.Archive"]),
+            described);
+
+        // The private method the test project invokes by reflection is dropped, with where its name was found.
+        var reconcile = Assert.Single(ledger.Dropped, d => d.Member == "Ledger.Book.Reconcile()");
+        Assert.Equal(DropReasons.FalseAlarm, reconcile.Reason);
+        Assert.Contains("tests/Ledger.Tests/Ledger.Tests.csproj", reconcile.Detail, StringComparison.Ordinal);
+        Assert.Empty(CodeAnalysisCli.Problems(artifact));
+    }
 }

@@ -1165,8 +1165,10 @@ faults to status codes with problem details.
 
 - **Frameworks by role.** Guidance never names a framework version: it says "the target framework" and "the project's
   current framework". Each work item has a "Frameworks" section (`render.frameworks_section`) with the real values: the
-  target framework of this upgrade, and each concerned project's current framework, with its SDK-style short form
-  (`v4.7` is `net47` in an SDK-style project file).
+  target framework of this upgrade, and each concerned project's current framework, with how a target framework
+  moniker writes it (`v4.7` (written `net47` as a target framework moniker): notation, never a statement of the
+  project's format; 2026-12-15). Every work item's section also names each classic ASP.NET web project in the
+  conversion as not converted to SDK style, replaced by the rewrite in its work item (Part Q addendum, 2026-12-15).
 - **The project file.** Two catalog items, detected from solution-discovery's project metadata: an old-style project
   file (`legacy-project-format`: convert it to an SDK-style project, keeping `RootNamespace`, `AssemblyName`, the
   strong-name key and the compiled files, `GenerateAssemblyInfo=false` when `Properties/AssemblyInfo.cs` exists) and
@@ -1803,3 +1805,50 @@ not there (`VDI-SETUP.md`, "What the post-check needs from them"). Rule 20: GitH
 change only the goal workflow's wording, never what any engine is told from the model, and both engines' inputs are
 byte-identical with overrides present; the goal workflow: applied.
 
+## Part Q addendum — Findings from a real run of the goal workflow (2026-12-15)
+
+A conversion prepared with the goal workflow and turned into goals by the plugin's create-goal step showed where the
+inputs and the post-check fell short. Each fix, and rule 20 for each engine:
+
+- **Every place, however many** (`render.places_path`, `places_file`, `_cut`). A list longer than `MAX_LIST` (200) was
+  cut with "... and N more", and the rest could not be found: an unused member has no pattern to search for. Now a work
+  item lists the first 200 of each of its lists and ends it with "... and N more: every place is in `<file>`", and that
+  file, `.github/platform-inputs/places/<work item>.md`, holds every place of each list in the same form (the Places,
+  and the hardcoded path item's places with another decision, not decided, or needing no change). It is never written
+  beside the work item: every file in the work items' folder is taken for a work item. `MAX_LIST` is only the cut.
+  GitHub Copilot: applied. Claude Code: applied, `.claude/conversion/places/<work item>.md`, the same text through the
+  mechanics, compared by the parity tests. The goal workflow: applied, `docs/requirements/modernization/places/`, the
+  same text through its mechanics; a needs-decision work item's long list has its own, `places/WI-<nn>-<name>.md`; its
+  Key files come from the full list, as before. The React / npm renderer (`stack.py`): applied, for both engines.
+- **Frameworks: notation, and the classic web project.** "`net47` in an SDK-style project file" read as a claim that
+  the project is SDK-style. It is now "`v4.7` (written `net47` as a target framework moniker)". A classic ASP.NET web
+  project, which legacy-project-format skips (no SDK-style form on .NET Framework), is named in every work item's
+  Frameworks section: "not converted to SDK style: a classic ASP.NET project (why), replaced by the rewrite in
+  `<work item>`" (the WCF, ASMX, Web Forms or MVC work item on that project, `render.REWRITE_ITEMS`), or, with none,
+  that its project file is left as it is. The model's projects carry `classic_web` for such a project, by the same rule
+  item detection skips it with (`item_detection.classic_web_projects`). GitHub Copilot and Claude Code: applied. The
+  goal workflow: applied, through the work item's instruction.
+- **Unused code and vulnerabilities** (engine guidance, seeded through `app/items/baseline.py`, exported). The item had
+  no instruction for either approach, so every conversion left it unresolved. Now: under report only (the default), its
+  places are read, never changed, and its output is a report in the task's notes (`render.REPORT_ONLY`: the Places
+  section says "Report on these places, and change nothing at them", "Done when" asks for the report; the goal
+  workflow's Key files list its places as `reference`). Under acting on the findings, a member any test project uses,
+  built in this conversion or not, is never removed, and no test is edited to make a removal build. A member used only
+  from a test project is not reported unused at all (38-UNUSED-CODE-AND-VULNERABILITY-ANALYSIS.md, 2026-12-14). GitHub
+  Copilot, Claude Code and the goal workflow: applied, from the one guidance.
+- **Test projects stay in scope with what they test.** Deselecting a solution keeps the test projects of the projects
+  that stay in scope, as it keeps a shared project, unless a person deselects one on its own; the warning for tests
+  left out stays. Not a change to what an engine is told: the scope decides which tests `in-scope.sln` holds.
+- **The goal workflow only** (GitHub Copilot and Claude Code: not applied, they have no such text):
+  - the README's binding says "N/A" itself (BigDecimal and java.time rules, Spring profiles), and a new row gives the
+    integration task's *Why* as this conversion's (the project in the solution, its references and configuration
+    resolving, the solution building and testing) instead of the template's service example; the create-goal
+    template asks to keep the "N/A" wording and says the same of the integration task;
+  - the post-check accepts the platform's own phrases and their paraphrases as marking another stack's default ("does
+    not apply", "omit the section", "no ... section"); a real leftover (the example's message topics) is still
+    reported. On the run's 54 reports, 51 were false positives; a test reproduces all 54 and keeps the 3;
+  - the not-converted list names a path in both the excluded and the not-converted lists once, in its first place;
+  - each work item the rules' "Design questions before converting" lists has an unresolved Clarification Record row,
+    "Design questions for <change> (WI-nn)": 3 to 5 questions asked and answered before its task is written, recorded
+    by the task in `CONVERSION-DECISIONS.md`. Both engines ask them at the start of the conversion already; the
+    post-check's rule for unresolved rows reports one left unanswered.

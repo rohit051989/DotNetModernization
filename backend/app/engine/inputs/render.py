@@ -41,6 +41,9 @@ MAX_LIST = 200
 # delivers vault secrets (app.engine.deployment_assets), the instruction names that mechanism: the moved value goes
 # through it, never through a second one (Part N).
 VAULT_RESOLUTIONS = ("secret-in-repository-hashicorp-vault", "certificate-in-repository-hashicorp-vault")
+# Approaches that change no code and report: their places are read, never changed (the goal workflow's Key files list
+# them as reference), and their output is a report in the task's notes.
+REPORT_ONLY = ("unused-code-and-vulnerabilities-report-only",)
 # A change, or a default answer, with no instruction yet. Never "leave unchanged": that would be an instruction, and a
 # wrong one for a change a person decided to make. The engine does not change it; a person supplies the instruction.
 NO_GUIDANCE = "no instruction is written for this change yet: do not change it; a person supplies the instruction"
@@ -147,8 +150,24 @@ def _split_lines(item: dict) -> tuple[list[dict], list[dict]]:
     return apply, keep
 
 
-def _place_lines(places: list[dict]) -> list[str]:
-    """One line per place: where, the project, the value and, for a hardcoded path, its category."""
+def places_path(name: str) -> str:
+    """Where a work item's full places lists go when one is longer than MAX_LIST (`name`: the work item's name): beside
+    the decision sheet, in the platform's inputs, never beside the work item itself, where every file is a work item."""
+    return f"{paths.PLATFORM_INPUTS_DIR}/places/{name}.md"
+
+
+def _cut(lines: list[str], where: str | None, kind: str = "") -> list[str]:
+    """`lines` up to MAX_LIST, then a pointer to `where`, the file with every one of them: no place is dropped."""
+    if len(lines) <= MAX_LIST:
+        return lines
+    more = len(lines) - MAX_LIST
+    return lines[:MAX_LIST] + [f"- ... and {more} more{kind}: every place is in `{where}`." if where
+                               else f"- ... and {more} more{kind}."]
+
+
+def _place_lines(places: list[dict], where: str | None = None, full: bool = False) -> list[str]:
+    """One line per place: where, the project, the value and, for a hardcoded path, its category. Cut at MAX_LIST with
+    a pointer to `where` (the work item's places file), or every one of them when `full`."""
     out, listed = [], set()
     for occ in places:
         for line in occ.get("lines") or [None]:
@@ -160,10 +179,10 @@ def _place_lines(places: list[dict]) -> list[str]:
             what = f": `{_md(value)}`" if value else ""
             category = f" (category: {_md(occ['category'])})" if occ.get("category") else ""
             out.append(f"- {site} ({occ['project']}){what}{category}")
-    return out[:MAX_LIST] + ([f"- ... and {len(out) - MAX_LIST} more."] if len(out) > MAX_LIST else [])
+    return out if full else _cut(out, where)
 
 
-def _other_decisions(item: dict) -> list[str]:
+def _other_decisions(item: dict, where: str | None = None) -> list[str]:
     """The hardcoded path item (38-PATH-CLASSIFICATION.md Part I): places whose path takes another resolution (its own
     decision or its category's) than this instruction's, each with that resolution's guidance; and the places whose
     category needs no change."""
@@ -174,17 +193,17 @@ def _other_decisions(item: dict) -> list[str]:
         if res is None or not res.get("guidance"):
             out += ["", f"## Places not decided yet ({_md(categories)})", "",
                     "No resolution is decided for these places yet: leave them unchanged and record them in the task's "
-                    "notes.", ""] + _place_lines(group["occurrences"])
+                    "notes.", ""] + _place_lines(group["occurrences"], where)
             continue
         out += ["", f"## Places with another decision: {_md(res['name'])} ({_md(categories)})", "",
                 f"{'Decided for these places' if group['decided'] else 'The default for these places'}: apply this "
                 "instead of the approach above, at these places only.", "", res["guidance"].strip()]
         if res.get("engagement_note"):
             out += ["", "**For this engagement:**", "", res["engagement_note"].strip()]
-        out += [""] + _place_lines(group["occurrences"])
+        out += [""] + _place_lines(group["occurrences"], where)
     if item.get("no_change"):
         out += ["", "## Places that need no change", "",
-                "Their category needs no change on the target: leave them as they are.", ""] + _place_lines(item["no_change"])
+                "Their category needs no change on the target: leave them as they are.", ""] + _place_lines(item["no_change"], where)
     return out
 
 
@@ -616,11 +635,27 @@ def sdk_short_form(framework: str | None) -> str | None:
     return f"net{major}{minor}{patch if patch else ''}"
 
 
+# The items whose resolution rewrites a classic ASP.NET web project's hosting for the target framework: the work item
+# that replaces such a project, which never becomes SDK-style (frameworks_section).
+REWRITE_ITEMS = ("wcf-service", "wcf-service-host", "wcf-iis-servicemodel", "asmx-service", "aspnet-webforms",
+                 "fx-aspnet-mvc")
+
+
+def _rewrites(model: dict, project: str) -> list[str]:
+    """The work items, by name, that rewrite a classic web project's hosting: they replace it."""
+    return sorted({skill_name(i["resolution"]["id"]) for i in model["items"]
+                   if i["id"] in REWRITE_ITEMS and _applies(i) and any(o.get("project") == project for o in i["occurrences"])})
+
+
 def frameworks_section(model: dict, item: dict) -> list[str]:
     """The real frameworks a work item's text names by role ("the target framework", "the project's current
     framework"): the target framework of this upgrade, and the current framework of each project the item concerns,
-    with its SDK-style short form where that differs. Guidance never hard-codes a version; this section supplies them."""
+    with how a target framework moniker writes it where that differs (notation, never a statement of the project's
+    format). Guidance never hard-codes a version; this section supplies them. A classic ASP.NET web project in the
+    conversion is named in every work item's section as never converted to SDK style, with the work item that
+    replaces it."""
     current = {p["path"]: p.get("framework") for p in model.get("projects") or []}
+    classic = {p["path"]: p["classic_web"] for p in model.get("projects") or [] if p.get("classic_web")}
     concerned = sorted({o["project"] for o in item["occurrences"] if o.get("project")})
     out = ["", "## Frameworks", "", f"- The target framework: `{model['engagement']['target_framework']}`."]
     for project in concerned[:MAX_LIST]:
@@ -630,7 +665,13 @@ def frameworks_section(model: dict, item: dict) -> list[str]:
             out.append(f"- `{project}`: the project's current framework is not recorded; read it from its project file.")
         else:
             out.append(f"- `{project}`: the project's current framework is `{framework}`"
-                       + (f", `{short}` in an SDK-style project file" if short and short != framework else "") + ".")
+                       + (f" (written `{short}` as a target framework moniker)" if short and short != framework else "")
+                       + ".")
+    for project, why in sorted(classic.items()):
+        rewrites = _rewrites(model, project)
+        out.append(f"- `{project}`: not converted to SDK style: a classic ASP.NET project ({_md(why)}), "
+                   + (f"replaced by the rewrite in {' and '.join(f'`{r}`' for r in rewrites)}." if rewrites
+                      else "with no rewrite among this conversion's work items: leave its project file as it is."))
     return out
 
 
@@ -658,6 +699,61 @@ def packages_section(model: dict, places: set[str]) -> list[str]:
     if total > count:
         out.append(f"| ... and {total - count} more | | | as step 2 above says | |")
     return out
+
+
+def _apply_lines(plan: dict) -> list[str]:
+    """The Places section's lines, one per place the approach applies to, every one of them."""
+    out: list[str] = []
+    listed: set[str] = set()
+    for occ in plan["apply"]:
+        for line in occ["lines"] or [None]:
+            if _site(occ, line) in listed:
+                continue                    # one place, located by two signals or two values (gap 3, 2026-11-26)
+            listed.add(_site(occ, line))
+            what = []
+            if line and line.get("value"):
+                what.append(f"`{_md(line['value'])}`")
+            elif occ.get("value"):
+                what.append(f"`{_md(occ['value'])}`")
+            if line and line.get("member"):
+                what.append(f"in `{_md(line.get('type') or '')}.{_md(line['member'])}`".replace("`.", "`"))
+            found = f": {' '.join(what)}" if what else ""
+            ambiguous = (line or {}).get("certainty") == "ambiguous" or occ["certainty"] == "possible"
+            category = f" (category: {_md(occ['category'])})" if occ.get("category") else ""
+            out.append(f"- {_site(occ, line)} ({occ['project']}){found}{category}"
+                       f"{' (this call site is ambiguous: confirm before changing)' if ambiguous else ''}"
+                       f"{' (added by this conversion' + chr(39) + 's review)' if occ.get('amended') else ''}")
+    return out
+
+
+def places_file(model: dict, title: str, name: str, sections: list[tuple[str, list[str]]]) -> str | None:
+    """A work item's places file: every place of each of its lists (`sections`: (heading, every line)), when one of
+    them is longer than MAX_LIST, else None (the work item lists them all)."""
+    if not any(len(lines) > MAX_LIST for _, lines in sections):
+        return None
+    out = [f"# Every place: {title}", "", _generated_note(model), "",
+           f"Every place of the work item `{name}`, in its lists' order: the work item lists the first {MAX_LIST} of "
+           "each list longer than that. What to do at each, and why, is in the work item."]
+    for heading, lines in sections:
+        if lines:
+            out += ["", heading, ""] + lines
+    return "\n".join(out) + "\n"
+
+
+def item_places_file(model: dict, item: dict) -> str | None:
+    """The places file of an item's work item (places_file): its Places, and the hardcoded path item's places with
+    another decision, not decided yet, or needing no change, under the work item's own headings."""
+    res = item["resolution"]
+    sections = [("## Places", _apply_lines(plan_item(item)))]
+    for group in item.get("other_decisions") or []:
+        other = group["resolution"]
+        categories = _md(", ".join(group["categories"]) or "not categorised")
+        heading = (f"## Places not decided yet ({categories})" if other is None or not other.get("guidance")
+                   else f"## Places with another decision: {_md(other['name'])} ({categories})")
+        sections.append((heading, _place_lines(group["occurrences"], full=True)))
+    if item.get("no_change"):
+        sections.append(("## Places that need no change", _place_lines(item["no_change"], full=True)))
+    return places_file(model, f"{res['name']} — {item['name']}", skill_name(res["id"]), sections)
 
 
 def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry: dict | None = None) -> str:
@@ -707,38 +803,19 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
     out += ["", "## Prerequisites", ""] + (prereq or ["- None among this repository's other instructions."])
 
     plan = plan_item(item)
-    out += ["", "## Places", "", "Apply what to do above at these places, and only there:", ""]
-    count = 0
-    listed: set[str] = set()
-    for occ in plan["apply"]:
-        for line in occ["lines"] or [None]:
-            if count >= MAX_LIST:
-                break
-            if _site(occ, line) in listed:
-                continue                    # one place, located by two signals or two values (gap 3, 2026-11-26)
-            listed.add(_site(occ, line))
-            count += 1
-            what = []
-            if line and line.get("value"):
-                what.append(f"`{_md(line['value'])}`")
-            elif occ.get("value"):
-                what.append(f"`{_md(occ['value'])}`")
-            if line and line.get("member"):
-                what.append(f"in `{_md(line.get('type') or '')}.{_md(line['member'])}`".replace("`.", "`"))
-            found = f": {' '.join(what)}" if what else ""
-            ambiguous = (line or {}).get("certainty") == "ambiguous" or occ["certainty"] == "possible"
-            category = f" (category: {_md(occ['category'])})" if occ.get("category") else ""
-            out.append(f"- {_site(occ, line)} ({occ['project']}){found}{category}"
-                       f"{' (this call site is ambiguous: confirm before changing)' if ambiguous else ''}"
-                       f"{' (added by this conversion' + chr(39) + 's review)' if occ.get('amended') else ''}")
-    total = len({_site(o, ln) for o in plan["apply"] for ln in o["lines"] or [None]})
-    if total > count:
-        out.append(f"- ... and {total - count} more of the same kind: find them by the same pattern.")
+    where = places_path(skill_name(res["id"]))
+    report = res["id"] in REPORT_ONLY
+    out += ["", "## Places", "", "Report on these places, and change nothing at them:" if report
+            else "Apply what to do above at these places, and only there:", ""]
+    out += _cut(_apply_lines(plan), where, " of the same kind")
     out += ["",
+            "If a listed place no longer contains it (an earlier task already changed it), record it in the report as "
+            "gone. If you find the same kind of finding somewhere not listed, add it to the report, unchanged."
+            if report else
             "If a listed place no longer contains it (an earlier task already changed it), change nothing there and "
             "record it as not applicable. If you find the same pattern somewhere not listed, apply the same change "
             "there and record it in the task's notes."]
-    out += _other_decisions(item)
+    out += _other_decisions(item, where)
 
     if plan["parameters"]:
         out += ["", "## Values this needs (deployment parameters)", "",
@@ -809,7 +886,8 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
         out += ["", "A change to a file not in this table needs a reason in the task's notes."]
 
     out += ["", "## Done when", "",
-            "- [ ] Every listed place is changed, or recorded as not applicable with a reason",
+            ("- [ ] Every listed place is in the report in the task's notes, and unchanged" if res["id"] in REPORT_ONLY
+             else "- [ ] Every listed place is changed, or recorded as not applicable with a reason"),
             f"- [ ] {'The solution ' + _built(model) if _built(model) else 'The solution'} builds, from a build "
             "actually run",
             "- [ ] Every test that passed before still passes; no test was edited, deleted or weakened", ""]
@@ -1677,6 +1755,9 @@ def _copilot(model: dict) -> dict[str, str]:
             continue                # nothing to apply: listed as unresolved in the decision sheet
         files[f"{paths.UPGRADE_SKILLS_DIR}/{skill_name(item['resolution']['id'])}.md"] = _instruction(
             model, item, present, by_id, plan.get(item["id"]))
+        every = item_places_file(model, item)
+        if every:
+            files[places_path(skill_name(item["resolution"]["id"]))] = every
     for template in sorted((TEMPLATES / "skills").glob("*.md")):
         files[f"{paths.SKILLS_DIR}/{template.name}"] = template.read_text(encoding="utf-8")
     # The review is .NET's; another tech stack's model never reaches here (render routes it to stack.render).

@@ -24,6 +24,7 @@ import re
 import string
 from pathlib import Path
 
+from app.engine import paths
 from app.engine.inputs import claude
 from app.engine.inputs import render as rendering
 from app.extensions import NotPrepared
@@ -43,6 +44,7 @@ BEGIN = "<!-- the work item's instruction, as every assistant of this conversion
 END = "<!-- the work item's instruction: end -->"
 READY, NEEDS_DECISION = "ready", "needs a design decision"
 UNRESOLVED = "UNRESOLVED: ask the developer; never guess"
+DESIGN_QUESTIONS = "Design questions for"   # a Clarification Record row's ambiguity: its work item's design questions
 KEY_FILES_HEADING = "### Key files"
 STATUS_OF = {"update": "modify", "create": "create", "reference": "reference"}
 
@@ -195,7 +197,11 @@ def key_files(model: dict, wi: dict) -> list[dict]:
         places = [o for o in rendering.plan_item(item)["apply"] if o.get("file")]
     else:
         places = [o for o in item["occurrences"] if o.get("file")]
+    report = wi["status"] == READY and (item["resolution"] or {}).get("id") in rendering.REPORT_ONLY
     for occ in places:
+        if report:                          # a report-only approach changes nothing: its places are read
+            add(occ["file"], f"a place to report on: read it, never change it [SOURCED: {label}, Places]", "reference")
+            continue
         purpose = ("a place of this change" if wi["status"] == READY
                    else "a place of this change; what changes there is the developer's decision")
         add(occ["file"], f"{purpose} [SOURCED: {label}, Places]", "modify")
@@ -252,6 +258,11 @@ def _done_lines(copilot_text: str) -> list[str]:
     return [line for line in rest.strip("\n").split("\n") if line.startswith("- [ ]")] if found else []
 
 
+def needs_decision_places(wi: dict) -> str:
+    """Where a needs-decision work item's full places list goes, when it is longer than its file lists."""
+    return f"{REQUIREMENTS_DIR}/places/{wi['id']}-{wi['name']}.md"
+
+
 def work_item_file(model: dict, wi: dict, copilot_text: str | None, by_name: dict[str, dict]) -> str:
     """One work item's requirement file: GitHub Copilot's instruction through MECHANICS, between markers, then what the
     task takes from it. A change that needs a design decision has its places and the open question instead."""
@@ -276,7 +287,7 @@ def work_item_file(model: dict, wi: dict, copilot_text: str | None, by_name: dic
                 "## The approach on record", "",
                 (f"The default approach is {res['name']}, but no instruction is written for it yet." if res
                  else "No approach is chosen for this change."), "",
-                "## Places", ""] + rendering._place_lines(item["occurrences"]) + [
+                "## Places", ""] + rendering._place_lines(item["occurrences"], needs_decision_places(wi)) + [
                 "", "## The open question", "",
                 f"How should \"{item['name']}\" be changed at the places above, for the upgrade to {target}? Ask the "
                 "developer for the approach, the files it changes and what stays unchanged, and record the answer, with "
@@ -293,12 +304,15 @@ def work_item_file(model: dict, wi: dict, copilot_text: str | None, by_name: dic
 
 OVERRIDES = (
     ("Module", "the project names under the work item's \"Projects, bottom-up\""),
-    ("Spring profiles", "omit the section"),
+    ("Spring profiles", "omit the section (N/A: a .NET conversion)"),
     ("Database impact", "`none`, unless the work item says otherwise"),
     ("Technology requirements", "C#, `$target`, the `dotnet` SDK this repository builds with"),
-    ("BigDecimal and java.time rules", "do not apply"),
+    ("BigDecimal and java.time rules", "N/A: a .NET conversion"),
     ("Integration checklist: Gradle and Kafka items", "the .NET equivalents: the project in `$solution`, its project "
      "references and its configuration files; N/A, with the reason, otherwise"),
+    ("The integration task's *Why*", "replace the template's service example (its pipeline map and message topics) with "
+     "this conversion's: the project is in `$solution`, its project references and configuration files resolve, and the "
+     "solution builds and its tests pass"),
     ("A coverage target", "none: keep every test that passed passing; add no threshold the repository does not have"),
     ("Behavioral test matrix", "keep it for a change to code; N/A rows, with the reason, for a task that changes only "
      "project files"),
@@ -359,6 +373,16 @@ def _record_rows(model: dict, goal: dict) -> list[str]:
             rows.append(f"| {n} | Approach for {rendering._md(item['name'])} ({wi['id']}) | decides what changes at "
                         f"{places} place(s) | {rendering._md(res['name']) if not item.get('decided') else 'see the decision sheet'} | "
                         f"{rendering._md(res['name'])} | auto-resolved: {how} [SOURCED: decision-sheet.md] |")
+            if res.get("confirm_design"):
+                # The design questions both engines ask before converting ("Design questions before converting" in the
+                # README's rules): here, before the task is written, answered in this row.
+                rows.append(f"| {len(rows) + 1} | {DESIGN_QUESTIONS} {rendering._md(item['name'])} ({wi['id']}) | this "
+                            "change alters the design: how to implement it is the developer's choice | the default you "
+                            f"name with each question | {UNRESOLVED} | unresolved: before writing {wi['id']}'s task, ask "
+                            "the developer 3 to 5 questions on how to implement it, all in one message, each with the "
+                            "default you would use; write each question and its answer here, with their name. The task "
+                            f"records them in `{paths.DESIGN_DECISIONS}` under `## {wi['name']}` and commits it with "
+                            "its work item [SOURCED: README, Design questions before converting] |")
         else:
             rows.append(f"| {n} | Approach for {rendering._md(item['name'])} ({wi['id']}) | no instruction is written for "
                         f"this change yet | {rendering._md(res['name']) if res else 'none'} | {UNRESOLVED} | unresolved: "
@@ -372,7 +396,9 @@ def create_goal_text(model: dict, goal: dict, commands: dict) -> str:
     `create-goal.md` (texts.py), which an installation may override."""
     scope = model.get("scope") or {}
     kept = [p["path"] for p in model.get("projects") or []]
-    left = [p["path"] for p in scope.get("excluded") or []] + [p["path"] for p in scope.get("notConverted") or []]
+    # A path in both lists (a file that is not a project, left out too) is named once, in its first place.
+    left = list(dict.fromkeys([p["path"] for p in scope.get("excluded") or []]
+                              + [p["path"] for p in scope.get("notConverted") or []]))
     work_items = []
     for task in goal["tasks"]:
         work_items.append(f"  {task['number']}. " + " and ".join(f"`{wi['file']}`" for wi in task["work_items"])
@@ -404,8 +430,6 @@ def _taken(model: dict) -> list[str]:
 
 def render(model: dict, copilot_files: dict[str, str], items: list[dict]) -> dict[str, str]:
     """{path: text} of the set, from GitHub Copilot's rendering of the same model and its plan (render.work_items)."""
-    from app.engine import paths
-
     if model.get("techStack"):
         raise NotPrepared("the goal workflow's inputs are for a .NET conversion only")
     taken = _taken(model)
@@ -423,6 +447,15 @@ def render(model: dict, copilot_files: dict[str, str], items: list[dict]) -> dic
     files[README] = readme(model, goals, copilot_files[paths.COPILOT_INSTRUCTIONS])
     for name in ("decision-sheet.md", "assessment-addendum.md"):
         files[f"{REQUIREMENTS_DIR}/{name}"] = to_goal(copilot_files[f"{paths.PLATFORM_INPUTS_DIR}/{name}"])
+    for path, text in copilot_files.items():
+        if path.startswith(f"{paths.PLATFORM_INPUTS_DIR}/places/"):      # a work item's full places lists
+            files[to_goal(path)] = to_goal(text)
+    for wi in wis:
+        if wi["status"] != READY:                                        # a needs-decision item's, its own
+            every = rendering.places_file(model, f"{wi['item']['name']} — {NEEDS_DECISION}", wi["id"],
+                                          [("## Places", rendering._place_lines(wi["item"]["occurrences"], full=True))])
+            if every:
+                files[needs_decision_places(wi)] = every
     files[GOAL_PLAN] = goal_plan(model, goals)
     for goal in goals:
         files[goal["file"]] = create_goal_text(model, goal, commands)
@@ -464,7 +497,10 @@ def parity(copilot_files: dict[str, str], files: dict[str, str]) -> list[str]:
     for path in copilot_files:
         if path.startswith(paths.UPGRADE_SKILLS_DIR + "/") and path.rsplit("/", 1)[1][:-3] not in ready:
             out.append(f"GitHub Copilot's {path} has no work item file here")
-    for name in ("decision-sheet.md", "assessment-addendum.md"):
+    names = ["decision-sheet.md", "assessment-addendum.md"]
+    names += [p[len(paths.PLATFORM_INPUTS_DIR) + 1:] for p in sorted(copilot_files)
+              if p.startswith(f"{paths.PLATFORM_INPUTS_DIR}/places/")]          # every work item's full places lists
+    for name in names:
         mine = files.get(f"{REQUIREMENTS_DIR}/{name}")
         theirs = copilot_files.get(f"{paths.PLATFORM_INPUTS_DIR}/{name}")
         if theirs is not None and (mine is None or neutral(mine) != theirs):

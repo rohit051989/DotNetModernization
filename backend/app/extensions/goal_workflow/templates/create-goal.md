@@ -11,7 +11,8 @@ $work_items
 - One task per entry above, in this order: a work item is never split, merged with another entry or left out.
 - Start each task's title with its work item's id (`WI-03`): the goals are checked by it.
 - For each task take, from its work item file: Where from its Places; Key files from its "Key files" table, row for row, unchanged; Depends On from its "Depends on"; Module from its "Projects, bottom-up"; Acceptance criteria from its "Acceptance criteria"; Pitfalls from its "Places with another decision", "Places that need no change" and "Leave unchanged".
-- Apply the README's "Binding for every task": the template's defaults for another stack do not apply; mark such a section N/A, with the reason.
+- Apply the README's "Binding for every task": the template's defaults for another stack do not apply; mark such a section N/A, with the reason. Wherever a goal or task sums up that binding, keep its "N/A" wording.
+- The integration task's *Why*: replace the template's service example (its pipeline map and message topics) with this conversion's: the project is in the solution, its project references and configuration files resolve, and the solution builds and its tests pass.
 - Build and test, for every task: `$build`; `$test`.
 
 ## Constraints (must not violate)

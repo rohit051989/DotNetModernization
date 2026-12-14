@@ -52,6 +52,27 @@ describe('the scope draft', () => {
     expect([...setSolution(solutions, web, true, both.excluded).excluded]).toEqual([P('Old')])
   })
 
+  it("deselecting a solution keeps the test projects of the projects that stay kept, unless deselected before", () => {
+    // Legacy.sln also holds Core.Tests (tests Core, kept by Web) and Old.Tests (tests Old, which goes with Legacy).
+    const tests = [
+      ...projects,
+      { ...project('Core.Tests', ['Legacy.sln'], ['Core']), isTest: true },
+      { ...project('Old.Tests', ['Legacy.sln'], ['Old']), isTest: true },
+    ]
+    const withTests: ScopeSolution = { ...legacy, projects: [...legacy.projects, P('Core.Tests'), P('Old.Tests')] }
+    const all = [withTests, web]
+    const { excluded, keptBy } = setSolution(all, withTests, false, new Set(), tests)
+    expect([...excluded].sort()).toEqual([P('Old'), P('Old.Tests')].sort())
+    expect(keptBy.get(P('Core.Tests'))).toBe('Core, which it tests')
+    // A test project a person deselected before stays deselected.
+    const before = setSolution(all, withTests, false, new Set([P('Core.Tests')]), tests)
+    expect([...before.excluded].sort()).toEqual([P('Core.Tests'), P('Old'), P('Old.Tests')].sort())
+    expect(before.keptBy.has(P('Core.Tests'))).toBe(false)
+    // With no other solution keeping Core, Core goes, and its tests with it.
+    const alone = setSolution([withTests], withTests, false, new Set(), tests)
+    expect(alone.excluded.has(P('Core.Tests'))).toBe(true)
+  })
+
   it('summarises the change against the saved scope', () => {
     const change = changes(projects, new Set([P('Old')]), new Set([P('Web')]))
     expect(change.excluding.map((p) => p.name)).toEqual(['Web'])

@@ -192,6 +192,23 @@ def _site(occurrence: dict, line: dict | None = None) -> str:
     return rendering._site(occurrence, line)
 
 
+def _place_lines(item: dict) -> list[str]:
+    """The Places section's lines, one per place, every one of them (rendering._cut lists the first MAX_LIST)."""
+    out: list[str] = []
+    listed: set[str] = set()
+    for occ in item["occurrences"]:
+        for line in occ["lines"] or [None]:
+            site = _site(occ, line)
+            if site in listed:
+                continue
+            listed.add(site)
+            what = (line or {}).get("value") or occ.get("value")
+            ambiguous = (line or {}).get("certainty") == "ambiguous" or occ["certainty"] == "possible"
+            out.append(f"- {site} ({occ['project']})" + (f": `{_md(what)}`" if what else "")
+                       + (" (this place is ambiguous: confirm before changing)" if ambiguous else ""))
+    return out
+
+
 def _instruction(model: dict, entry: dict) -> str:
     item, res = entry["item"], entry["item"]["resolution"]
     eng = model["engagement"]
@@ -215,22 +232,7 @@ def _instruction(model: dict, entry: dict) -> str:
     else:
         out += ["", "## Prerequisites", "", "- None among this repository's other instructions."]
     out += ["", "## Places", "", "Apply what to do above at these places, and only there:", ""]
-    listed: set[str] = set()
-    for occ in item["occurrences"]:
-        for line in occ["lines"] or [None]:
-            site = _site(occ, line)
-            if site in listed:
-                continue
-            if len(listed) >= MAX_LIST:
-                break
-            listed.add(site)
-            what = (line or {}).get("value") or occ.get("value")
-            ambiguous = (line or {}).get("certainty") == "ambiguous" or occ["certainty"] == "possible"
-            out.append(f"- {site} ({occ['project']})" + (f": `{_md(what)}`" if what else "")
-                       + (" (this place is ambiguous: confirm before changing)" if ambiguous else ""))
-    total = len({_site(o, ln) for o in item["occurrences"] for ln in o["lines"] or [None]})
-    if total > len(listed):
-        out.append(f"- ... and {total - len(listed)} more of the same kind: find them by the same pattern.")
+    out += rendering._cut(_place_lines(item), rendering.places_path(entry["name"]), " of the same kind")
     out += ["", "If a listed place no longer contains it (an earlier task already changed it), change nothing there and "
             "record it as not applicable. If you find the same pattern somewhere not listed, apply the same change there and "
             "record it in the task's notes."]
@@ -366,6 +368,11 @@ def render(model: dict) -> dict[str, str]:
     files: dict[str, str] = {}
     for entry in work_items(model):
         files[f"{paths.UPGRADE_SKILLS_DIR}/{entry['name']}.md"] = _instruction(model, entry)
+        item = entry["item"]
+        every = rendering.places_file(model, f"{item['resolution']['name']} — {item['name']}", entry["name"],
+                                      [("## Places", _place_lines(item))])
+        if every:
+            files[rendering.places_path(entry["name"])] = every
     files[paths.COPILOT_INSTRUCTIONS] = instructions(model)
     files[f"{paths.PLATFORM_INPUTS_DIR}/decision-sheet.md"] = decision_sheet(model)
     return {k: v.replace("\r\n", "\n") for k, v in sorted(files.items())}

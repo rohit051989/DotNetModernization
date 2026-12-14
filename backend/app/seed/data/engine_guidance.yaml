@@ -29,7 +29,9 @@
 # wcf-non-http-service-binding, each with its default resolution (2026-12-01: the client's text changes only
 # endpoints on its own bindings, and the service's adds an HTTP endpoint and never removes one, as wcf-service's
 # CoreWCF text keeps a binding its new host does not support); and (2026-12-03) windows-service, with its default
-# resolution: a Worker Service in an OpenShift Deployment, with the health endpoints' probes.
+# resolution: a Worker Service in an OpenShift Deployment, with the health endpoints' probes; and (2026-12-14)
+# unused-code-and-vulnerabilities with both resolutions: report only changes nothing and reports in the task's notes,
+# and acting never removes a member any test project uses.
 # Name frameworks by role, never by version: "the target framework", "the project's current
 # framework" (in its SDK-style short form where a project file needs it). Each work item lists the
 # real values for its projects.
@@ -396,6 +398,46 @@ items:
         Change the target framework where it is declared (the project file's `TargetFramework`, or the
         `Directory.Build.props` that sets it) to the target shown, and update the SDK version in
         `global.json` to match, if there is one.
+  unused-code-and-vulnerabilities:
+    guidance: |-
+      This file holds code nothing uses, or code open to attack, found by compiling its project. Code
+      nothing uses: private members never referenced, or assigned and never read; a
+      `ShouldSerialize<Name>()` method whose type has no property `<Name>`, which .NET never calls; and
+      public methods and types with no reference found in the solution, which code outside the
+      repository, reflection or a framework may still call. Code open to attack: SQL built from input,
+      input written to a page or used as a file path, XML read with DTD processing on, error details
+      shown to users, `System.Random` where the value must be unpredictable, Web Forms pages without
+      request-forgery protection, request validation or view state protection turned off, debugging
+      turned on, and a database login written in code. A member that any test project uses is used,
+      whether or not this conversion builds that test project: it is never unused code. Each place
+      names the members or the issue found in its file.
+    resolutions:
+      unused-code-and-vulnerabilities-report-only: |-
+        Change nothing at these places: not the code, the project file or the configuration. The output
+        of this work item is a report, in the task's notes: one line for each member or issue each place
+        names, with its file and whether it is still there after the other work items. Do not remove,
+        rename or fix anything the report lists, even where that looks safe: the team decides it later.
+        A place found that is not listed goes into the report too, never changed.
+      unused-code-and-vulnerabilities-act: |-
+        1. Unused code: remove each private member a place names that nothing uses, and a
+           `ShouldSerialize<Name>()` method whose type has no property `<Name>` (rename it to the
+           property instead where the property was renamed). Before removing a member, search the
+           whole repository for it, every test project included, whether or not this conversion
+           builds it: a member any test uses is used, so keep it and record it in the task's notes as
+           kept for that test.
+        2. Never remove public code a place names as having no reference found: code outside the
+           repository, reflection or a framework may call it. Record it in the task's notes.
+        3. Code open to attack, by what the place names: SQL built from input, use a parameterised
+           query; input written to a page, encode it; a path built from input, validate it and keep it
+           inside the folder it belongs to; XML, turn DTD processing off and use a safe resolver; error
+           details shown to users, show a generic error and log the details; `System.Random` where the
+           value must be unpredictable, use a cryptographic generator; request validation, view state
+           protection or request-forgery protection turned off, turn it back on; debugging on, turn it
+           off; a database login in code, read it from configuration by name.
+        4. Never edit, delete or weaken a test to make a removal build. After the changes the project
+           builds and every test that passed before still passes; where one fails because of a
+           removal, put the member back and record it in the task's notes.
+
   unqualified-hostname:
     guidance: |-
       An endpoint URL uses a single-label host name (for example `http://appsrv0341/...`). On Windows

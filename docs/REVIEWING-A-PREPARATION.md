@@ -44,7 +44,10 @@ left them out, when and why, and each excluded project's folder has an `OUT-OF-S
 edits inside them. A project this track does not convert is counted and listed apart, under "Not converted by this
 track", in the instructions, the addendum and the decision sheet, even when the scope excluded it too: a non-.NET
 project file counted among the projects outside the scope is a gap. Saving a scope that leaves out the test projects of
-kept projects warns, in the Scope tab and in the save's message, that verification cannot run their tests. A React repository has the same section for an excluded `package.json` project: it is
+kept projects warns, in the Scope tab and in the save's message, that verification cannot run their tests.
+Deselecting a solution keeps the test projects of the projects that stay in scope (as it keeps a project another
+selected solution shares), marked "kept by" the project they test; only a test project a person deselects on its own is
+left out, and then the warning says so. A React repository has the same section for an excluded `package.json` project: it is
 missing from the work items, the commands and the tests, and there is no `in-scope.sln` or solution to look at.
 
 **The addendum** (`assessment-addendum.md`), every section limited to in-scope files:
@@ -90,8 +93,20 @@ bridge "once N blocker(s) below are decided". The bridge recommended
 or applied to a library with such a blocker, and no such list, is a gap.
 
 **The work items**, one per change with an instruction. Each holds what the change is, what to do, the frameworks it
-concerns (the target framework, and each project's current framework, with its SDK-style short form), its
-prerequisites, its places, the deployment values it needs, the tests that use its code, and the files it may change.
+concerns (the target framework, and each project's current framework, with how a target framework moniker writes it),
+its prerequisites, its places, the deployment values it needs, the tests that use its code, and the files it may change.
+
+**Every place, however many.** A work item lists at most 200 places in each of its lists. A longer list ends "... and N
+more: every place is in `<file>`", and that file holds every place of each list, in the same form: for GitHub Copilot
+`.github/platform-inputs/places/<work item>.md`, for Claude Code `.claude/conversion/places/<work item>.md`, the same
+text through the mechanics. A list cut with no pointer ("find them by the same pattern"), a pointer to a file that is
+not there, or a places file missing a place, is a gap. A list of 200 or fewer has no places file.
+
+**Unused code and vulnerabilities.** Under its default, report only, the work item changes nothing: "Report on these
+places, and change nothing at them", its output a report in the task's notes, and "Done when" asks for every place in
+the report, unchanged. Under acting on the findings, its instruction never removes a member any test project uses,
+whether or not the conversion builds that test project, and never edits a test to make a removal build. A report-only
+work item that asks for a change at its places, or a removal that does not check the tests first, is a gap.
 
 **The plan's order.** Every work item has a phase, from its catalog resolution: 1 project format, 2 replace
 framework-only dependencies, 3 libraries, 4 retarget and host applications, 5 platform and deployment, 6 decisions a
@@ -120,7 +135,11 @@ supported SDK-style form on .NET Framework, so its WCF, ASMX or MVC work item ma
 packages, in its move to ASP.NET Core. An old-style project file or packages.config work item that lists a web project
 is a gap. The decision sheet's Package management answer counts the packages.config projects the PackageReference work
 item moves, and names each classic web project apart with the work item that moves it; the count of its places and
-that answer agree.
+that answer agree. Every work item's Frameworks section names each classic web project in the conversion: "not
+converted to SDK style: a classic ASP.NET project (why), replaced by the rewrite in `<its work item>`", or, with no
+such work item, that its project file is left as it is. A Frameworks line writes a moniker as notation ("`v4.7`
+(written `net47` as a target framework moniker)"); one that reads as saying a project is, or will be, SDK-style is a
+gap.
 
 **Each project's format transition point.** The work item that makes an old-style project SDK-style is its transition
 point: the SDK-style conversion (phase 1), or, for a classic web project, its move to ASP.NET Core (phase 4). A work
@@ -360,6 +379,18 @@ that is not a gap. Judge it as follows.
 - **The goals.** One task per work item (work items that are one commit are one task), in the conversion's order; a
   goal holds one phase's tasks, at most eight. Each create-goal text starts with the goal's title, lists its work
   item files in order, and ends with a Clarification Record from the decision sheet.
+- **Every place, and the binding's own wording.** A long list's places file is copied as
+  `docs/requirements/modernization/places/<work item>.md`, the same text as both engines'; a needs-decision work item's
+  long list has its own, `places/WI-<nn>-<name>.md`. A task's Key files come from the full list, never the 200 a work
+  item file shows; under report only, its places are `reference`, never `modify`. The README's binding says "N/A"
+  itself (BigDecimal and java.time rules, Spring profiles) and gives the integration task's *Why* as this conversion's
+  (the project in the solution, its references and configuration resolving, the solution building and testing),
+  never the template's service example. A path in both the excluded and the not-converted lists is named once.
+- **Design questions are in the Clarification Record.** Each work item the rules' "Design questions before converting"
+  lists has its own row after its approach: `Design questions for <change> (WI-nn)`, `UNRESOLVED: ask the developer;
+  never guess`, asking for 3 to 5 questions answered before its task is written, recorded by the task in
+  `CONVERSION-DECISIONS.md`. A design-flagged work item without its row is a gap; the post-check reports the row
+  unanswered.
 - **A change with no instruction yet is not left out.** Its work item file says "needs a design decision", with its
   places and the open question, and its row in the Clarification Record is `UNRESOLVED: ask the developer; never
   guess`. The developer answers it during goal creation; the platform's post-check reads the answer back.
@@ -367,7 +398,9 @@ that is not a gap. Judge it as follows.
   preparation. The goals it creates are checked by the platform's post-check instead (**Check result** under it on the
   Conversion tab): every work item in exactly one task, in its goal and order; Key files unchanged; no default of
   another stack left unmarked; the Clarification Record unchanged but for the answers; nothing changed outside the
-  goals' folder. Both engines keep their review stage.
+  goals' folder. Both engines keep their review stage. A default of another stack counts as marked when its line (or
+  a heading's first line) says "N/A", "not applicable", "does not apply", "omit the section" or "no ... section";
+  anything else that names one (the template's example of undocumented message topics) is reported.
 - **Absent by design.** The developer's email in `.goal-workflow.md` (a placeholder: never generated), any fetch or
   rebase before a task, a coverage threshold, the plugin's own name (its display name and command come from the
   installation's settings), and the goals themselves (the plugin writes them, uncommitted).

@@ -65,12 +65,16 @@ function stillSelected(solutions: readonly ScopeSolution[], solution: ScopeSolut
 }
 
 /** Selects or deselects a solution: a shortcut for its projects. Deselecting it deselects each of its projects except
- * one another still-selected solution contains, which stays kept; `keptBy` names that solution for each. */
+ * one another still-selected solution contains, which stays kept; `keptBy` names that solution for each. A test project
+ * of a project that stays kept stays kept too, as a shared project does, unless it was deselected before: its tests are
+ * the kept project's, and verification runs them. `keptBy` names the project it tests. A person can still deselect it
+ * on its own; the warning for tests left out then says so. */
 export function setSolution(
   solutions: readonly ScopeSolution[],
   solution: ScopeSolution,
   keep: boolean,
   excluded: Draft,
+  projects: readonly ScopeProject[] = [],
 ): { excluded: Set<string>; keptBy: Map<string, string> } {
   const next = new Set(excluded)
   const keptBy = new Map<string, string>()
@@ -83,6 +87,15 @@ export function setSolution(
     const holder = others.find((s) => s.projects.includes(p))
     if (holder) keptBy.set(p, holder.name)
     else next.add(p)
+  }
+  const byPath = new Map(projects.map((p) => [p.path, p]))
+  for (const path of solution.projects) {
+    const project = byPath.get(path)
+    if (!project?.isTest || excluded.has(path) || !next.has(path)) continue
+    const tested = project.dependsOn.find((d) => byPath.has(d) && !next.has(d) && !byPath.get(d)!.isTest)
+    if (tested === undefined) continue
+    next.delete(path)
+    keptBy.set(path, `${byPath.get(tested)!.name}, which it tests`)
   }
   return { excluded: next, keptBy }
 }

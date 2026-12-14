@@ -65,13 +65,24 @@ netstandard2.0"; the bridge for such a library with no list is a finding.
 **The work items.** One per change with an instruction: what it is, what to do, the frameworks, its prerequisites, its
 places, the deployment values it needs, the tests that use its code, and the files it may change.
 
+**Every place, however many.** A work item lists at most 200 places in each list; a longer one ends "... and N more:
+every place is in" a places file, `places/<work item>.md` beside the decision sheet, which holds every place of each
+list. A cut list with no pointer, a pointer to a file that is not there, or a places file missing a place, is a
+finding.
+
+**Unused code and vulnerabilities.** Under report only, the work item changes nothing at its places and reports them in
+the task's notes. Under acting on the findings, it never removes a member any test project uses, built in this
+conversion or not, and never edits a test to make a removal build. Otherwise it is a finding.
+
 **The plan's order.** By phase: 1 project format, 2 replace framework-only dependencies, 3 libraries, 4 retarget and host
 applications, 5 platform and deployment, 6 decisions a person still has to make; within a phase, each project's
 referenced projects first. Each work item's Prerequisites name its phase and the earlier work items it follows. This is
 where your moves come in (below).
 
 **Each project's format transition point.** An old-style project becomes SDK-style in the SDK-style conversion, or, for
-a classic web project, in its move to ASP.NET Core. A work item that needs the SDK-style project file (a package bump
+a classic web project, in its move to ASP.NET Core. Every work item's Frameworks section names each classic web project as not
+converted to SDK style, replaced by the rewrite in its work item; a Frameworks line that reads as saying such a project
+is SDK-style is a finding. A work item that needs the SDK-style project file (a package bump
 or replacement, a retarget) runs after that point on every project it changes, and says so; no Prerequisites name the
 SDK-style conversion for a project it does not convert. Otherwise it is a finding.
 

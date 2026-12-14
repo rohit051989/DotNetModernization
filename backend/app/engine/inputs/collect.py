@@ -714,6 +714,14 @@ def collect(db: Session, repository: models.Repository) -> dict:
                has_packages_config OR package_management_style IN ('packages_config', 'mixed') FROM projects
         WHERE repository_id = :r AND {dotnet_sql()} ORDER BY relative_path"""), {"r": r})
                 if p not in excluded]
+    # A classic ASP.NET web project never becomes SDK-style (legacy-project-format skips it): every work item's
+    # Frameworks section names it so (render.frameworks_section). Only such a project carries the key.
+    from app.steps.item_detection import classic_web_projects
+
+    classic = classic_web_projects(db, r)
+    for p in projects:
+        if classic.get(p["path"]):
+            p["classic_web"] = classic[p["path"]]
     current = sorted({p["framework"] for p in projects if p["framework"]})
 
     # The project dependency graph, in scope only: {project: [the projects it references]} (solution-discovery's

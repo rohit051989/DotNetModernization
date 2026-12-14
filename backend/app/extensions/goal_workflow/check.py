@@ -29,7 +29,13 @@ ROW = re.compile(r"^\|\s*`?([^|`]+?)`?\s*\|\s*(.*?)\s*\|\s*(modify|create|refere
 OTHER_STACK = (re.compile(r"\bSpring profiles?\b", re.I), re.compile(r"\bGradle\b", re.I), re.compile(r"\bJava 21\b", re.I),
                re.compile(r"\bBigDecimal\b"), re.compile(r"\bjava\.time\b"), re.compile(r"\bKafka\b", re.I),
                re.compile(r"\b90\s?%"))
-NOT_APPLICABLE = re.compile(r"\bN/?A\b|not applicable", re.I)
+# What marks another stack's default as not applying: "N/A" or "not applicable", and the platform's own phrases for it
+# and their paraphrases ("do not apply", "omit the section", "no Spring profiles section"). A real leftover (the
+# template's service example, "undocumented Kafka topics") has none of them, and is still reported.
+NOT_APPLICABLE = re.compile(
+    r"\bN/?A\b|not applicable|\bdo(?:es)?\s+not\s+apply\b|\b(?:don|doesn)['’]?t\s+apply\b"
+    r"|\bomit(?:s|ted|ting)?\b(?:\s+[\w.-]+){0,4}?\s+sections?\b|\bno\s+(?:[\w.-]+\s+){0,4}sections?\b"
+    r"|\bsections?\b[^.]{0,30}\bomitted\b", re.I)
 FLAG = re.compile(r"^\s*[-*]?\s*`?(integration_verified|test_matrix_verified)`?\s*:\s*`?(\w+)`?", re.I | re.M)
 
 
@@ -187,10 +193,14 @@ def check(worktree: Path, changed_outside: list[str], goals_dir: str, repository
                     problems.append(f"goal {g_number}: the Clarification Record lacks the unresolved row for {wi_id}")
                     continue
                 answer = _cells(match)[4] if len(_cells(match)) > 4 else ""
+                design = cells[1].startswith(goal_render.DESIGN_QUESTIONS)
                 if not answer or goal_render.UNRESOLVED in match or answer.upper().startswith("UNRESOLVED"):
-                    problems.append(f"goal {g_number}, {wi_id}: needs a design decision, and no answer is recorded yet")
+                    problems.append(f"goal {g_number}, {wi_id}: " + (
+                        "its design questions are not asked and answered yet" if design
+                        else "needs a design decision, and no answer is recorded yet"))
                 else:
-                    answers.append({"workItem": wi_id, "change": re.sub(r"^Approach for |\s*\(WI-\d{2}\)$", "", cells[1]),
+                    change = re.sub(rf"^(?:Approach for|{goal_render.DESIGN_QUESTIONS}) |\s*\(WI-\d{{2}}\)$", "", cells[1])
+                    answers.append({"workItem": wi_id, "change": f"design questions: {change}" if design else change,
                                     "answer": answer, "how": _cells(match)[5] if len(_cells(match)) > 5 else ""})
     # Every planned work item leads exactly one task, in its goal and in order.
     for g_number, goal in enumerate(plan, 1):

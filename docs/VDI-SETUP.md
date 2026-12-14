@@ -1927,6 +1927,15 @@ hand. Everything else an update brings, bootstrap applies by itself. Apply every
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
 
+#### 2026-12-15, (commit "Goal workflow hand-off: every place, test projects with what they test, unused-code guidance"): rescan
+
+Update, bootstrap and restart the backend. Bootstrap rebuilds the unused-code-and-vulnerability-analysis step (step
+version 1.2.3: code only a test project uses is no longer reported unused, even when that test project does not load)
+and seeds the catalog: the unused-code item's engine guidance for both its approaches, and its description, reach
+every row nobody edited; a row an admin edited is kept and reported as a conflict. Then rescan each repository with
+unused-code findings, and prepare each conversion again (a rescan does both), so its inputs get the full places lists,
+the Frameworks wording and the unused-code instruction. Nothing else needs doing: no migration and no new setting.
+
 #### 2026-12-09, (commit "Merge origin/main: unused-code-and-vulnerability-analysis becomes step 9, discovery job v24"): rescan
 
 Update, bootstrap and restart the backend. This brings the unused-code-and-vulnerability-analysis step

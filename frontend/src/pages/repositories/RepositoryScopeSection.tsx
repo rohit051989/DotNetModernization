@@ -136,7 +136,7 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
         return next
       })
     } else {
-      const result = setSolution(scope!.solutions, solution, keep, draft)
+      const result = setSolution(scope!.solutions, solution, keep, draft, scope!.projects)
       setDraft(result.excluded)
       setKeptBy((current) => {
         const next = new Map(current)

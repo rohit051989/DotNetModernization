@@ -2451,9 +2451,10 @@ items:
       logins written in code. Findings in generated files and designer
       classes, and members named in markup, configuration or a string, are
       dropped as false alarms and shown separately; a finding another platform
-      item already reports at the same place is dropped, never repeated. Test
-      projects are left out. One occurrence per file, the members and issues
-      in its evidence.
+      item already reports at the same place is dropped, never repeated.
+      Findings in test projects are left out; code that only a test project
+      uses counts as used and is never reported. One occurrence per file, the
+      members and issues in its evidence.
     detection:
       match:
         any:

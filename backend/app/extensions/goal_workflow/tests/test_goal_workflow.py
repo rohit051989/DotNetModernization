@@ -420,3 +420,137 @@ class TemplateOverrides(Switched):
         self.assertFalse([x for x in preflight_check.check(dict(ON)) if x[1] == "goal workflow templates"])
         self.assertEqual(preflight_check.TEMPLATE_NAMES, texts.NAMES)
         self.assertEqual(sorted(p.name for p in texts.BUILT_IN.iterdir()), sorted(texts.NAMES))
+
+
+class FromARealRun(Switched):
+    """The findings of a real run with the plugin, on a made-up fixture: the post-check's false positives, the binding's
+    own N/A wording, the not-converted list named once, the design questions carried into the Clarification Record, and
+    every place of a long list."""
+
+    def build(self, m):
+        files, missing = inputs.build_both(m, None)
+        self.assertNotIn(ID, missing)
+        return files
+
+    def worktree(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+    # Part A: what the plugin wrote in the real run, 54 reports from one rule.
+    BINDING = "- BigDecimal and java.time rules: do not apply [SOURCED: README, Binding for every task]"
+    SUMMARY = "Apply the README's \"Binding for every task\": no Spring profiles section, Database impact none."
+    LEFTOVER = ("A service that passes its own tests is not integrated if it is absent from the pipeline map, has "
+                "undocumented Kafka topics, or is missing from the full build.")
+
+    def test_the_51_false_positives_are_gone_and_the_real_leftover_is_still_reported(self):
+        worktree = self.worktree()
+        stand_in(worktree, self.build(fixture())[ID])
+        tasks = sorted((p for p in worktree.glob("docs/implementation/PENDING/*/task*.md")), key=str)
+        self.assertGreaterEqual(len(tasks), 3)
+        lines = [self.BINDING] * 22 + [self.SUMMARY] * 7 + [self.LEFTOVER] * 3
+        for n, line in enumerate(lines):
+            task = tasks[n % len(tasks)]
+            task.write_text(task.read_text(encoding="utf-8") + f"\n{line}\n", encoding="utf-8")
+
+        def other_stack(result):
+            return [p for p in result["problems"] if "another stack's default left unmarked" in p]
+
+        with mock.patch.object(check, "NOT_APPLICABLE", re.compile(r"\bN/?A\b|not applicable", re.I)):
+            before = other_stack(check.check(worktree, [], "docs/implementation", None, fixture()["vocabulary"]))
+        self.assertEqual(len(before), 54)                                   # as the run reported them
+        after = other_stack(check.check(worktree, [], "docs/implementation", None, fixture()["vocabulary"]))
+        self.assertEqual(len(after), 3)
+        self.assertTrue(all("`Kafka`" in p for p in after), after)
+
+    def test_paraphrases_of_not_applying_are_accepted(self):
+        for line in ("BigDecimal rules do not apply here", "java.time: does not apply", "Spring profiles: omitted section",
+                     "Omit the Spring profiles section", "no Spring profile section", "Gradle: N/A, a .NET conversion",
+                     "Kafka items: not applicable"):
+            with self.subTest(line=line):
+                self.assertTrue(check.NOT_APPLICABLE.search(line))
+        for line in (self.LEFTOVER, "Build with Gradle.", "Use BigDecimal for money."):
+            with self.subTest(line=line):
+                self.assertFalse(check.NOT_APPLICABLE.search(line))
+
+    def test_the_binding_says_n_a_itself_and_the_integration_task_has_its_row(self):
+        files = self.build(fixture())[ID]
+        readme = files[goal_render.README]
+        self.assertIn("| BigDecimal and java.time rules | N/A: a .NET conversion |", readme)
+        self.assertIn("| Spring profiles | omit the section (N/A: a .NET conversion) |", readme)
+        self.assertIn("| The integration task's *Why* | replace the template's service example", readme)
+        goal = next(t for p, t in files.items() if p.startswith(goal_render.GOAL_TEXTS_DIR + "/"))
+        self.assertIn("keep its \"N/A\" wording", goal)
+        self.assertIn("The integration task's *Why*: replace the template's service example", goal)
+        for text in (readme, goal):                                     # the binding itself trips no rule
+            self.assertFalse([ln for ln in text.split("\n") if any(p.search(ln) for p in check.OTHER_STACK)
+                              and not check.NOT_APPLICABLE.search(ln)])
+
+    def test_a_path_in_both_lists_is_named_once_in_its_place(self):
+        m = fixture()
+        m["scope"] = {"excluded": [{"path": "tools/Scan.proj"}, {"path": "src/Old/Old.csproj"}],
+                      "notConverted": [{"path": "tools/Scan.proj"}, {"path": "db/Db.sqlproj"}], "build": None}
+        goal = next(t for p, t in self.build(m)[ID].items() if p.startswith(goal_render.GOAL_TEXTS_DIR + "/"))
+        self.assertIn("- Not converted: `tools/Scan.proj`, `src/Old/Old.csproj`, `db/Db.sqlproj` [SOURCED: "
+                      "decision-sheet.md]", goal)
+        self.assertEqual(goal.count("`tools/Scan.proj`"), 1)
+
+    def design(self):
+        m = fixture()
+        m["items"][0]["resolution"]["confirm_design"] = True
+        return m
+
+    def test_the_design_questions_are_an_unresolved_row_and_an_unanswered_one_is_reported(self):
+        files = self.build(self.design())[ID]
+        goal = next(t for p, t in files.items() if p.startswith(goal_render.GOAL_TEXTS_DIR + "/"))
+        row = next(ln for ln in goal.split("\n") if goal_render.DESIGN_QUESTIONS in ln)
+        self.assertIn("Design questions for Datetime now usage (WI-01)", row)
+        self.assertIn(goal_render.UNRESOLVED, row)
+        self.assertIn("ask the developer 3 to 5 questions", row)
+        self.assertIn("`CONVERSION-DECISIONS.md` under `## applying-container-local-timezone`", row)
+        worktree = self.worktree()
+        stand_in(worktree, files, answer=None)
+        problems = check.check(worktree, [], "docs/implementation", None, fixture()["vocabulary"])["problems"]
+        self.assertIn("goal 1, WI-01: its design questions are not asked and answered yet", problems)
+        answered = self.worktree()
+        stand_in(answered, files, answer="Logging: keep the current logger; validation: none (Pat Example)")
+        result = check.check(answered, [], "docs/implementation", None, fixture()["vocabulary"])
+        self.assertEqual(result["problems"], [])
+        self.assertIn({"workItem": "WI-01", "change": "design questions: Datetime now usage",
+                       "answer": "Logging: keep the current logger; validation: none (Pat Example)",
+                       "how": next(c for c in check._cells(row)[5:6])}, result["answers"])
+
+    def many(self, item_index: int, count: int = 230):
+        m = fixture()
+        m["items"][item_index]["occurrences"] = [
+            {"project": "src/A/A.csproj", "file": f"src/A/F{n:03d}.cs", "value": None, "certainty": "confirmed",
+             "lines": [{"line": n + 1, "value": "x", "member": "M", "type": "T", "certainty": None}]} for n in range(count)]
+        return m
+
+    def test_every_place_of_a_long_list_reaches_the_set_and_the_key_files(self):
+        files = self.build(self.many(0))[ID]
+        every = f"{goal_render.REQUIREMENTS_DIR}/places/applying-container-local-timezone.md"
+        self.assertEqual(files[every].count("- `src/A/F"), 230)
+        wi = next(t for p, t in files.items() if p.startswith(goal_render.WORK_ITEMS_DIR + "/WI-01-"))
+        self.assertIn(f"- ... and 30 more of the same kind: every place is in `{every}`.", wi)
+        key_files = wi.partition(goal_render.KEY_FILES_HEADING)[2].partition("\n### ")[0]
+        self.assertEqual(len(re.findall(r"^\| `src/A/F\d{3}\.cs` \|", key_files, re.M)), 230)   # from the full list
+
+    def test_a_needs_decision_item_with_a_long_list_has_its_own_places_file(self):
+        files = self.build(self.many(-1))[ID]
+        wi_path = next(p for p, t in files.items() if p.startswith(goal_render.WORK_ITEMS_DIR + "/")
+                       and goal_render.NEEDS_DECISION in t.split("\n", 1)[0])
+        every = f"{goal_render.REQUIREMENTS_DIR}/places/{Path(wi_path).stem}.md"
+        self.assertIn(f"- ... and 30 more: every place is in `{every}`.", files[wi_path])
+        self.assertEqual(files[every].count("- `src/A/F"), 230)
+
+    def test_report_only_places_are_read_never_changed(self):
+        m = fixture()
+        m["items"].append(_item("unused-code-and-vulnerabilities", "unused-code-and-vulnerabilities-report-only",
+                                file="src/A/B.cs", line=4, impact=False))
+        files = self.build(m)[ID]
+        wi = next(t for p, t in files.items() if p.endswith("applying-unused-code-and-vulnerabilities-report-only.md")
+                  and p.startswith(goal_render.WORK_ITEMS_DIR + "/"))
+        self.assertIn("| `src/A/B.cs` | a place to report on: read it, never change it [SOURCED:", wi)
+        self.assertIn("| reference |", wi.partition(goal_render.KEY_FILES_HEADING)[2])
+        self.assertNotIn("| modify |", wi.partition(goal_render.KEY_FILES_HEADING)[2].partition("\n### ")[0])

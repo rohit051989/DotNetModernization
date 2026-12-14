@@ -146,6 +146,41 @@ def classic_web_project(own_signals: dict, legacy_web_type: str | None) -> str:
     return ""
 
 
+def classic_web_projects(db: Session, repository_id) -> dict[str, str]:
+    """{project's relative path: why it is a classic ASP.NET web project}, by the rule legacy-project-format skips such
+    a project with (classic_web_project), for every project that is one. Read by the conversion's inputs, which name
+    each such project as never converted to SDK style (render.frameworks_section)."""
+    legacy_web = legacy_web_project_types(db, repository_id)
+    own: dict = {}
+    for signal in db.query(models.FingerprintSignal).filter(
+            models.FingerprintSignal.repository_id == repository_id, models.FingerprintSignal.project_id.isnot(None),
+            models.FingerprintSignal.signal_name.in_(CLASSIC_WEB_FILES + CLASSIC_WEB_CONFIG)):
+        own.setdefault(signal.project_id, {}).setdefault(signal.signal_name, []).append(_signal_row(signal))
+    out = {}
+    for project in dotnet_only(db.query(models.Project)).filter(models.Project.repository_id == repository_id):
+        why = classic_web_project(own.get(project.id, {}), legacy_web.get(project.id))
+        if why:
+            out[project.relative_path] = _in_words(why)
+    return out
+
+
+# classic_web_project's reasons, as a conversion's inputs say them: no signal name reaches a generated file.
+CLASSIC_WEB_WORDS = {
+    "SVC_FILE": "a .svc file of its own", "ASMX_FILE": "an .asmx file of its own", "ASPX_FILE": "an .aspx page of its own",
+    "GLOBAL_ASAX_FILE": "a Global.asax of its own", "SYSTEM_WEB_CONFIG": "system.web in its web.config",
+    "SYSTEM_SERVICE_MODEL_CONFIG": "system.serviceModel in its web.config",
+    "SERVICE_HOSTING_ENVIRONMENT_CONFIG": "WCF service hosting in its web.config",
+}
+
+
+def _in_words(why: str) -> str:
+    """A classic web project's reason (classic_web_project) without the signal name it may carry."""
+    for name, words in CLASSIC_WEB_WORDS.items():
+        if why == name or why == f"web.config ({name})":
+            return words
+    return why
+
+
 def _metadata(project: models.Project, fingerprint: models.ProjectFingerprint | None,
               windows_only: dict | None = None, classic_web: str = "") -> dict:
     """Part E metadata-condition fields, as the old engine named them. `windowsOnlyAssemblies`: the assemblies the

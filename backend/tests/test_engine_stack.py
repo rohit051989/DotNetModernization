@@ -112,3 +112,18 @@ class Scope(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LongPlacesList(unittest.TestCase):
+    def test_every_place_reaches_a_file_both_engines_point_to(self):
+        places = tuple(("web/package.json", f"web/src/C{n:03d}.tsx", "App", n + 1) for n in range(230))
+        m = model([item(places=places)])
+        copilot = rendering.render(m, engines.COPILOT)
+        claude_files = rendering.render(m, engines.CLAUDE)
+        every = f"{paths.PLATFORM_INPUTS_DIR}/places/applying-class-to-function.md"
+        text = copilot[f"{paths.UPGRADE_SKILLS_DIR}/applying-class-to-function.md"]
+        self.assertIn(f"- ... and 30 more of the same kind: every place is in `{every}`.", text)
+        self.assertEqual(copilot[every].count("- `web/src/C"), 230)
+        self.assertEqual(claude.neutral(claude_files[f"{claude.INPUTS_DIR}/places/applying-class-to-function.md"]),
+                         copilot[every])
+        self.assertEqual(selfcontained.check(copilot, m["vocabulary"]), [])

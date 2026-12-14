@@ -175,8 +175,13 @@ class GuidanceOnAScannedRepository(unittest.TestCase):
         # Shared's one consumer, Batch, moves to the target framework: the direct retarget is recommended and, with no
         # decision recorded, applied (2026-11-26).
         bridge = files[".github/upgrades/skills/applying-net10-class-library.md"]
-        self.assertIn("- `Shared/Shared.csproj`: the project's current framework is `v4.7`, `net47` in an SDK-style "
-                      "project file.", bridge)
+        self.assertIn("- `Shared/Shared.csproj`: the project's current framework is `v4.7` (written `net47` as a target "
+                      "framework moniker).", bridge)
+        # Each classic web project is named as never converted to SDK style, replaced by its rewrite (2026-12-15).
+        self.assertIn("- `Orders/Orders.csproj`: not converted to SDK style: a classic ASP.NET project (the ASP.NET web "
+                      "application project type), replaced by the rewrite in `applying-wcf-host-aspnetcore-web-host` and "
+                      "`applying-wcf-service-corewcf`.", bridge)
+        self.assertNotIn("in an SDK-style project file", bridge)
         self.assertIn("- The target framework: `net10.0`.", bridge)
 
     def test_4_package_management_points_to_the_packages_config_instruction(self):
@@ -277,8 +282,12 @@ class GuidanceOnAScannedRepository(unittest.TestCase):
         self.assertEqual(batch["System.Memory"]["action"], "keep")
         self.assertEqual(batch["Newtonsoft.Json"]["action"], "keep")
         files = self.both(model)
-        # Orders' packages move with it to ASP.NET Core: not in this table.
-        self.assertNotIn("`Orders/Orders.csproj`", files[engines.COPILOT][".github/upgrades/skills/applying-packagereference-migration.md"])
+        # Orders' packages move with it to ASP.NET Core: not in this table, nor a place. Its Frameworks line names it
+        # as never converted to SDK style (2026-12-15).
+        moving = files[engines.COPILOT][".github/upgrades/skills/applying-packagereference-migration.md"]
+        frameworks, _, rest = moving.partition("\n## Frameworks\n")[2].partition("\n## ")
+        self.assertNotIn("`Orders/Orders.csproj`", rest)
+        self.assertIn("- `Orders/Orders.csproj`: not converted to SDK style", frameworks)
         for text_ in (files[engines.COPILOT][".github/upgrades/skills/applying-packagereference-migration.md"],
                       files[engines.CLAUDE][claude.skill_path("applying-packagereference-migration")]):
             self.assertIn("| `Batch/Batch.csproj` | `System.Runtime.CompilerServices.Unsafe` | 6.0.0 | Keep as a direct "

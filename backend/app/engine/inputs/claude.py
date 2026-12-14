@@ -265,6 +265,11 @@ def render(model: dict, copilot_files: dict[str, str], items: list[dict]) -> dic
     if not stack:
         files[f"{INPUTS_DIR}/assessment-addendum.md"] = to_claude(copilot_files[f"{paths.PLATFORM_INPUTS_DIR}/assessment-addendum.md"])
     files[f"{INPUTS_DIR}/decision-sheet.md"] = to_claude(copilot_files[f"{paths.PLATFORM_INPUTS_DIR}/decision-sheet.md"])
+    # A work item's full places lists (render.places_path), where one is longer than its work item lists: beside the
+    # decision sheet, as GitHub Copilot's are, through the same mechanics.
+    for path, text in copilot_files.items():
+        if path.startswith(f"{paths.PLATFORM_INPUTS_DIR}/places/"):
+            files[to_claude(path)] = to_claude(text)
     return {k: v for k, v in sorted(files.items())}
 
 

@@ -342,6 +342,21 @@ class DetectionTests(DetectionTestCase):
 
 
 @unittest.skipUnless(STEP3_EXE.exists(), "step 3 binary not published")
+class ClassicWebProjectsTests(DetectionTestCase):
+    def test_the_inputs_get_each_classic_web_project_by_the_rule_legacy_project_format_skips_it_with(self):
+        from app.steps.item_detection import classic_web_projects
+
+        web = self.add_project("src/Web/Web.csproj")
+        config = self.add_project("src/Site/Site.csproj")
+        self.add_project("src/Lib/Lib.csproj")
+        self.signal("SVC_FILE", web, source_path="src/Web/Catalog.svc")
+        self.signal("SYSTEM_WEB_CONFIG", config, source_path="src/Site/Web.config")
+        self.db.flush()
+        self.assertEqual(classic_web_projects(self.db, self.repo.id),
+                         {"src/Web/Web.csproj": "a .svc file of its own",
+                          "src/Site/Site.csproj": "system.web in its web.config"})
+
+
 class EndToEndNetTcpTests(DetectionTestCase):
     """The deferred test: a project hosting a NetTcp SERVICE while calling an
     HTTP client must not produce a wcf-nettcp-client occurrence — real step

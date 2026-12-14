@@ -1094,3 +1094,84 @@ class RealRepository(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LongListsAndClassicWebProjects(unittest.TestCase):
+    """No place is ever dropped: a list longer than render.MAX_LIST is cut in the work item with a pointer to a file
+    holding every place, beside the decision sheet, for both engines (the goal workflow's copy is tested with it). The
+    Frameworks section describes notation, never a project's format, and names a classic ASP.NET web project as never
+    converted to SDK style, replaced by its rewrite."""
+
+    def many(self, count=250) -> dict:
+        items = model()["items"]
+        items[0]["occurrences"] = [{"project": "src/A/A.csproj", "file": f"src/A/F{n:03d}.cs", "value": None,
+                                    "certainty": "confirmed", "lines": [{"line": n + 1, "value": "System.DateTime.Now",
+                                                                         "member": "M", "type": "T", "certainty": None}]}
+                                   for n in range(count)]
+        return model(items)
+
+    def test_every_place_reaches_a_file_both_engines_point_to(self):
+        from app.engine import engines
+        from app.engine.inputs import claude
+
+        m = self.many()
+        name = "applying-container-local-timezone"
+        copilot = inputs.build(m, None, None, engines.COPILOT)            # checked: self-contained, no secret
+        claude_files = inputs.build(m, None, None, engines.CLAUDE)
+        listed = re.compile(r"^- `src/A/F\d{3}\.cs:\d+`", re.M)
+        for files, work_item, every in (
+                (copilot, f"{paths.UPGRADE_SKILLS_DIR}/{name}.md", f"{paths.PLATFORM_INPUTS_DIR}/places/{name}.md"),
+                (claude_files, f"{claude.SKILLS_DIR}/{name}/SKILL.md", f"{claude.INPUTS_DIR}/places/{name}.md")):
+            with self.subTest(work_item=work_item):
+                text = files[work_item]
+                self.assertEqual(len(listed.findall(text)), render.MAX_LIST)
+                self.assertIn(f"- ... and 50 more of the same kind: every place is in `{every}`.", text)
+                self.assertNotIn("find them by the same pattern", text)
+                self.assertEqual(len(listed.findall(files[every])), 250)
+                self.assertIn("`src/A/F249.cs:250`", files[every])
+        self.assertEqual(claude.neutral(claude_files[f"{claude.INPUTS_DIR}/places/{name}.md"]),
+                         copilot[f"{paths.PLATFORM_INPUTS_DIR}/places/{name}.md"])
+
+    def test_a_list_within_the_cut_has_no_places_file(self):
+        files = render.render(self.many(render.MAX_LIST))
+        self.assertFalse([p for p in files if "/places/" in p])
+        work_items = [t for p, t in files.items() if p.startswith(paths.UPGRADE_SKILLS_DIR + "/")]
+        self.assertFalse([t for t in work_items if "every place is in" in t or "... and " in t])
+
+    def test_frameworks_lines_describe_notation_and_name_a_classic_web_project(self):
+        items = model()["items"]
+        wcf = _item("wcf-service", "wcf-to-rest", file="src/Web/Service.svc.cs", line=3)
+        wcf["occurrences"][0]["project"] = "src/Web/Web.csproj"
+        wcf["impact"][0]["project"] = "src/Web/Web.csproj"
+        m = model(items + [wcf])
+        m["projects"] = [{"path": "src/A/A.csproj", "framework": "v4.7"},
+                         {"path": "src/Web/Web.csproj", "framework": "v4.7",
+                          "classic_web": "the WCF service application project type"}]
+        files = inputs.build(m, None)
+        work_items = {p: t for p, t in files.items() if p.startswith(paths.UPGRADE_SKILLS_DIR + "/")}
+        self.assertEqual(len(work_items), 5)
+        for path, text in work_items.items():
+            with self.subTest(path=path):
+                frameworks = text.partition("\n## Frameworks\n")[2].partition("\n## ")[0]
+                self.assertIn("- `src/Web/Web.csproj`: not converted to SDK style: a classic ASP.NET project (the WCF "
+                              "service application project type), replaced by the rewrite in `applying-wcf-to-rest`.",
+                              frameworks)
+                self.assertNotIn("in an SDK-style project file", text)
+        self.assertIn("- `src/A/A.csproj`: the project's current framework is `v4.7` (written `net47` as a target "
+                      "framework moniker).", work_items[f"{paths.UPGRADE_SKILLS_DIR}/applying-container-local-timezone.md"])
+
+    def test_a_classic_web_project_with_no_rewrite_says_to_leave_its_project_file(self):
+        m = model()
+        m["projects"].append({"path": "src/Web/Web.csproj", "framework": "v4.7", "classic_web": "a .svc file of its own"})
+        text = render.render(m)[f"{paths.UPGRADE_SKILLS_DIR}/applying-container-local-timezone.md"]
+        self.assertIn("- `src/Web/Web.csproj`: not converted to SDK style: a classic ASP.NET project (a .svc file of its "
+                      "own), with no rewrite among this conversion's work items: leave its project file as it is.", text)
+
+    def test_report_only_changes_nothing_and_reports(self):
+        items = model()["items"]
+        unused = _item("unused-code-and-vulnerabilities", "unused-code-and-vulnerabilities-report-only")
+        text = render.render(model(items + [unused]))[
+            f"{paths.UPGRADE_SKILLS_DIR}/applying-unused-code-and-vulnerabilities-report-only.md"]
+        self.assertIn("Report on these places, and change nothing at them:", text)
+        self.assertIn("- [ ] Every listed place is in the report in the task's notes, and unchanged", text)
+        self.assertNotIn("Every listed place is changed", text)
