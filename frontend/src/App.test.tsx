@@ -1,12 +1,14 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { listPage, resetListPage } from './listSettings'
 
 const mocks = vi.hoisted(() => ({
   imports: { catalog: 0, repositories: 0, dashboard: 0, workflow: 0 },
   getExecution: vi.fn(),
   getRepository: vi.fn(),
+  getHealth: vi.fn(),
 }))
 
 vi.mock('./auth/AuthContext', () => ({
@@ -25,7 +27,10 @@ vi.mock('./components/AppShell', () => ({
     </div>
   ),
 }))
-vi.mock('./api/catalog', () => ({ listEngagements: () => Promise.resolve([{ id: 'engagement', client_name: 'Client A' }]) }))
+vi.mock('./api/catalog', () => ({
+  listEngagements: () => Promise.resolve([{ id: 'engagement', client_name: 'Client A' }]),
+  getHealth: mocks.getHealth,
+}))
 vi.mock('./api/workflow', () => ({ getExecution: mocks.getExecution }))
 vi.mock('./api/repositories', () => ({ getRepository: mocks.getRepository }))
 vi.mock('./pages/CatalogPage', () => {
@@ -48,8 +53,13 @@ vi.mock('./pages/admin/UsersPage', () => {
   throw new Error('page download failed')
 })
 
+beforeEach(() => {
+  mocks.getHealth.mockReset().mockResolvedValue({ status: 'ok', database: 'connected', version: 'test', list_page_size: 10 })
+})
+
 afterEach(() => {
   cleanup()
+  resetListPage()
   window.sessionStorage.clear()
   window.history.replaceState({}, '', '/')
   mocks.getExecution.mockReset()
@@ -114,5 +124,32 @@ describe('on-demand pages', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load this page')
     fireEvent.click(screen.getByRole('button', { name: 'Catalog tab' }))
     expect(await screen.findByText('Catalog page')).toBeTruthy()
+  })
+})
+
+describe('the page size of lists', () => {
+  it('is read from the backend before the first page is drawn', async () => {
+    mocks.getHealth.mockResolvedValue({ status: 'ok', database: 'connected', version: 'test', list_page_size: 7 })
+    window.sessionStorage.setItem('platform:view', JSON.stringify({ engagementId: 'engagement', tab: 'catalog' }))
+    render(<App />)
+    expect(screen.getByRole('status').textContent).toContain('Loading')
+    expect(await screen.findByText('Catalog page')).toBeTruthy()
+    expect(listPage()).toBe(7)
+  })
+
+  it('stays at the default of 10 when the backend does not report it', async () => {
+    mocks.getHealth.mockResolvedValue({ status: 'ok', database: 'connected', version: 'old' })
+    window.sessionStorage.setItem('platform:view', JSON.stringify({ engagementId: 'engagement', tab: 'catalog' }))
+    render(<App />)
+    expect(await screen.findByText('Catalog page')).toBeTruthy()
+    expect(listPage()).toBe(10)
+  })
+
+  it('stays at the default of 10, and still opens the app, when the backend cannot be asked', async () => {
+    mocks.getHealth.mockRejectedValue(new Error('unreachable'))
+    window.sessionStorage.setItem('platform:view', JSON.stringify({ engagementId: 'engagement', tab: 'catalog' }))
+    render(<App />)
+    expect(await screen.findByText('Catalog page')).toBeTruthy()
+    expect(listPage()).toBe(10)
   })
 })

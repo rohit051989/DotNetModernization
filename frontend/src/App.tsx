@@ -1,8 +1,9 @@
 import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
-import { listEngagements } from './api/catalog'
+import { getHealth, listEngagements } from './api/catalog'
 import { getExecution } from './api/workflow'
 import { getRepository } from './api/repositories'
 import type { Engagement } from './types/catalog'
+import { setListPage } from './listSettings'
 import { AppShell } from './components/AppShell'
 import type { TabKey } from './components/TabBar'
 import { OPEN_EXECUTION, OPEN_TAB } from './navigation'
@@ -65,8 +66,26 @@ function App() {
 
 function SignedIn() {
   const { me, setMe } = useAuth()
+  const signedIn = !!me
+  // The lists' page size is the backend's LIST_PAGE_SIZE: read once the person is signed in, before the first list is
+  // drawn, so every list starts at the right size. A backend that does not answer leaves the default (listSettings).
+  const [listSettingsRead, setListSettingsRead] = useState(false)
+  useEffect(() => {
+    if (!signedIn) return
+    let cancelled = false
+    getHealth()
+      .then((health) => setListPage(health.list_page_size))
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) setListSettingsRead(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [signedIn])
   if (me === undefined) return <p className="p-6 text-sm text-neutral-400">Checking sign-in…</p>
   if (me === null) return <PageBoundary><Suspense fallback={<PageLoading />}><SignInPage onSignedIn={setMe} /></Suspense></PageBoundary>
+  if (!listSettingsRead) return <p role="status" className="p-6 text-sm text-neutral-400">Loading…</p>
   return <PlatformApp />
 }
 

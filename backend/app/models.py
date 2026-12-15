@@ -760,6 +760,8 @@ class WfJobInstance(Base):
 
     __table_args__ = (
         UniqueConstraint("job_name", "job_key", name="uq_wf_job_instances_job_name_job_key"),
+        Index("ix_wf_job_instances_repository_id", text("(parameters ->> 'repository_id')")),
+        Index("ix_wf_job_instances_engagement_id", text("(parameters ->> 'engagement_id')")),
     )
 
 
@@ -799,6 +801,9 @@ class WfJobExecution(Base):
             f"triggered_by IS NULL OR triggered_by IN {TRIGGERED_BY}",
             name="ck_wf_job_executions_triggered_by",
         ),
+        Index("ix_wf_job_executions_job_instance_id_created_at", "job_instance_id", text("created_at DESC")),
+        Index("ix_wf_job_executions_created_at", text("created_at DESC")),
+        Index("ix_wf_job_executions_batch_status_created_at", "batch_status", text("created_at DESC")),
     )
 
 
@@ -871,6 +876,7 @@ class WfArtifact(Base):
 
     __table_args__ = (
         Index("ix_wf_artifacts_job_execution_id_artifact_type", "job_execution_id", "artifact_type"),
+        Index("ix_wf_artifacts_step_execution_id", "step_execution_id"),
     )
 
 

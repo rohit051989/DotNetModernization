@@ -614,7 +614,6 @@ export function NoRequestProjects({ source, count, hooks, localPath }: { source:
         load={source.noRequestProjects}
         resetKey={`${source.key}|no-requests`}
         noun="projects"
-        alwaysFilter
         placeholder="Filter by project, class or operation…"
         onTermChange={setTerm}
       >
@@ -642,7 +641,6 @@ export function InboundProjectList({ source, withRequests, withoutRequests, hook
           load={source.projects}
           resetKey={`${source.key}|requests`}
           noun="projects"
-          alwaysFilter
           placeholder="Filter by project, operation, route or verb…"
           onTermChange={setTerm}
         >

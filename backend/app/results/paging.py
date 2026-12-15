@@ -2,8 +2,8 @@
 whole. Each is a query producing one row per item with its JSON, the text its filter box matches, and the columns it
 is sorted by; this wraps it with the filter, the counts and the page.
 
-The UI's paged list (frontend/src/components/PagedList.tsx) asks for 20 at a time, more on request, and sends the
-filter box's text as `q`: a case-insensitive substring of what the person sees for an item.
+The UI's paged list (frontend/src/components/PagedList.tsx) asks for LIST_PAGE_SIZE (default 10) at a time, more on
+request, and sends the filter box's text as `q`: a case-insensitive substring of what the person sees for an item.
 """
 from typing import Any
 
@@ -12,7 +12,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-PAGE = 20
+from app.config import settings
+
+# One page: LIST_PAGE_SIZE (backend/.env, default 10), the same number the UI shows before "Show more" and uses as the
+# size above which a list gets a filter box. MOST is the most one request may ask for.
+PAGE = settings.list_page_size
 MOST = 500
 
 

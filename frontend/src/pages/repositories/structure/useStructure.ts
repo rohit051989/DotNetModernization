@@ -3,7 +3,7 @@ import { ApiError } from '../../../api/client'
 import { getHierarchy, getHierarchyChildren } from '../../../api/hierarchy'
 import type { HierarchyOverview, HierarchySearchMatch, HierarchyView } from '../../../types/hierarchy'
 import {
-  CHILD_PAGE,
+  childPage,
   addChildren,
   collapse,
   expand,
@@ -55,7 +55,7 @@ export function useStructure(repositoryId: string, refreshToken: number) {
       if (!needsLoad(state, id) || inFlight.current.has(id)) continue
       inFlight.current.add(id)
       const offset = state.children[id]?.items.length ?? 0
-      const limit = Math.max(CHILD_PAGE, wanted(state, id) - offset)
+      const limit = Math.max(childPage(), wanted(state, id) - offset)
       getHierarchyChildren(repositoryId, id, view, offset, limit)
         .then((page) => {
           if (current === generation.current) setState((s) => addChildren(s, id, page.total, page.items))

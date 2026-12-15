@@ -1,7 +1,8 @@
+import { listPage } from '../../../listSettings'
 import type { HierarchyChild, HierarchyEdge, HierarchyNode } from '../../../types/hierarchy'
 
-/** The 20-item rule: a node shows its first 20 children, then "+N more". */
-export const CHILD_PAGE = 20
+/** The list-page rule: a node shows its first page of children (the backend's LIST_PAGE_SIZE, 10 by default), then "+N more". */
+export const childPage = (): number => listPage()
 
 /** A node's children as loaded so far, page by page, for the current view. */
 export interface LoadedChildren {
@@ -30,7 +31,7 @@ export function initialState(roots: HierarchyNode[]): StructureState {
 
 export function expand(state: StructureState, nodeId: string): StructureState {
   if (state.expanded.has(nodeId)) return state
-  return { ...state, expanded: new Set([...state.expanded, nodeId]), shown: { ...state.shown, [nodeId]: state.shown[nodeId] ?? CHILD_PAGE } }
+  return { ...state, expanded: new Set([...state.expanded, nodeId]), shown: { ...state.shown, [nodeId]: state.shown[nodeId] ?? childPage() } }
 }
 
 /** Hides the node's children. What only they led to disappears with them; their own expanded state is kept, so
@@ -43,7 +44,7 @@ export function collapse(state: StructureState, nodeId: string): StructureState 
 }
 
 export function showMore(state: StructureState, nodeId: string): StructureState {
-  return { ...state, shown: { ...state.shown, [nodeId]: (state.shown[nodeId] ?? CHILD_PAGE) + CHILD_PAGE } }
+  return { ...state, shown: { ...state.shown, [nodeId]: (state.shown[nodeId] ?? childPage()) + childPage() } }
 }
 
 /** Adds a loaded page of children, in order, without repeating any already held. */
@@ -70,7 +71,7 @@ export function resetChildren(state: StructureState, roots: HierarchyNode[]): St
 
 /** How many children a node needs loaded to show what it should. */
 export function wanted(state: StructureState, nodeId: string): number {
-  return state.shown[nodeId] ?? CHILD_PAGE
+  return state.shown[nodeId] ?? childPage()
 }
 
 /** Whether a node needs its next page loaded: expanded, showing more than is loaded, and the server has more. */

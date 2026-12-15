@@ -96,9 +96,9 @@ describe('Structure, as a graph', () => {
     expect(api.children).not.toHaveBeenCalled()                                  // nothing expands on a double click
 
     await click('Expand Web')
-    expect(api.children).toHaveBeenCalledWith('r', 'project:Web', { transitive: false, show: 'all' }, 0, 20)
+    expect(api.children).toHaveBeenCalledWith('r', 'project:Web', { transitive: false, show: 'all' }, 0, 10)
     expect(screen.getByTestId('graph-node-project:Shared')).toBeTruthy()
-    expect(screen.getByRole('button', { name: '+4 more' })).toBeTruthy()       // 24 children: 20, then +4 more
+    expect(screen.getByRole('button', { name: '+14 more' })).toBeTruthy()      // 24 children: 10, then +14 more
   })
 
   it('a shared node is drawn once when a second parent is expanded, and says how many reference it', async () => {
@@ -122,6 +122,8 @@ describe('Structure, as a graph', () => {
   it('"+N more" shows the rest', async () => {
     await renderSection('graph')
     await click('Expand Web')
+    await click('+14 more')
+    expect(screen.getByRole('button', { name: '+4 more' })).toBeTruthy()       // 10 more at a time: 20 shown, 4 left
     await click('+4 more')
     expect(screen.getByTestId('graph-node-package:Pkg22')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /more$/ })).toBeNull()
@@ -129,13 +131,13 @@ describe('Structure, as a graph', () => {
 })
 
 describe('Structure, as a tree', () => {
-  it('has the same + and −, and the 20-item rule', async () => {
+  it('has the same + and −, and the 10-item rule', async () => {
     await renderSection('tree')
     expect(screen.getAllByRole('treeitem').map((t) => t.getAttribute('aria-label'))).toEqual(['Web', 'Worker'])
     await click('Expand Web')
     const web = screen.getAllByRole('treeitem')[0]
-    expect(within(web).getAllByRole('treeitem')).toHaveLength(20)
-    expect(within(web).getByRole('button', { name: '+4 more' })).toBeTruthy()
+    expect(within(web).getAllByRole('treeitem')).toHaveLength(10)
+    expect(within(web).getByRole('button', { name: '+14 more' })).toBeTruthy()
     await click('Collapse Web')
     expect(screen.getAllByRole('treeitem')).toHaveLength(2)
   })
