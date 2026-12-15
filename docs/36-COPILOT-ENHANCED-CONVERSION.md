@@ -836,6 +836,9 @@ refreshes it in place when it has not been run.
   changed", scopeVersion, by, on, at}`), never deleted: its branch, worktree, commits, runbook, scope, stages and any
   verification stay as they are. The Conversion tab shows the current conversion and lists the superseded ones apart,
   with how many of them were never run, each "superseded by conversion N, scope changed on <date> by <person>".
+  Verifying one measures its baseline with its own package-step plan (its record's `planId`), never the plan of a
+  later conversion from the same commit, whose scope covers other projects (a record from before plans were recorded
+  keeps the earlier rule: the newest plan at the commit).
 - **The new conversion** starts with every stage waiting (review, external preparation where enabled, conversion; an
   enabled extension's post-check has no result yet). Its `conversion.json` records the scope change that created it
   (`scopeChange`: `{version, by, on, at, reason, excluded, supersedes}`), and so does `last-prepare.json`

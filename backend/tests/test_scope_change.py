@@ -20,6 +20,7 @@ Only `dotnet build`/`dotnet test`, the advisory check and sibling detection are 
 Uses stdlib unittest. About three minutes: three discovery runs.
 """
 import contextlib
+import datetime
 import json
 import subprocess
 import tempfile
@@ -312,3 +313,75 @@ class ScopeChangePreparesANewConversion(unittest.TestCase):
         self.assertEqual(max(self.records()), 3)
         self.assertEqual(self.last_prepare()["status"], "refreshed")
         self.assert_short_job(self.save([LIB], 2), 4, 3, len(self.executions(DISCOVERY)))
+
+
+class VerifyingASupersededConversion(unittest.TestCase):
+    """Found by the 170-project scope test: after a scope change, two conversions start from one commit with different
+    scopes, and verifying the earlier one measured its baseline with the later one's plan (other test projects). The
+    verifier now uses only the verified conversion's own plan (its record's planId); a record without one keeps the
+    earlier rule. Quick: a rolled-back session, no job."""
+
+    def setUp(self):
+        from tests.test_item_catalog import ItemCatalogTestCase
+
+        self.case = ItemCatalogTestCase()
+        self.case.setUp()
+        self.addCleanup(self.case.tearDown)
+        self.db = self.case.db
+        from tests.support import TEST_ENGAGEMENT_ID, ensure_test_engagement
+
+        ensure_test_engagement(self.db)
+        tag = uuid.uuid4().hex[:8]
+        self.repo = models.Repository(engagement_id=TEST_ENGAGEMENT_ID, name=f"t-{tag}", root_folder_name=f"t-{tag}",
+                                      slug=f"t-{tag}", local_path=f"C:/nowhere/t-{tag}", local_path_normalised=f"c:/nowhere/t-{tag}",
+                                      source_type="local_path", ingest_status="scanned")
+        self.db.add(self.repo)
+        self.db.flush()
+        self.tmp = Path(tempfile.mkdtemp(prefix="superseded-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+        self.plans = {}
+        # Conversion 2's plan measured App and its tests; conversion 3's, made later after a scope change, App only.
+        for number, tests in ((2, {"Tests/AppTests.csproj": 4, "Tests/LibTests.csproj": 3}), (3, {"Tests/AppTests.csproj": 4})):
+            plan = models.ConversionPlan(
+                id=uuid.uuid4(), repository_id=self.repo.id, engagement_id=TEST_ENGAGEMENT_ID, legacy_commit="b" * 40,
+                target_layout="in_place", target_framework="net10.0", recipes=[], branch=f"conversion/{number}",
+                worktree_path=str(self.tmp / str(number) / "wt"),
+                created_at=datetime.datetime(2026, 12, 16, 9, number, tzinfo=datetime.timezone.utc),
+                baseline={"passed": True, "commit": "b" * 40, "at": "2026-12-16T09:00:00+00:00", "evidence": [],
+                          "tests": {p: {"total": n, "failed": 0, "skipped": 0} for p, n in tests.items()},
+                          "total": sum(tests.values())})
+            self.db.add(plan)
+            self.plans[number] = str(plan.id)
+        self.db.flush()
+
+    def measured(self, **kwargs) -> dict:
+        from app.engine import verifier
+
+        return verifier.measured_baseline(self.db, self.repo, "b" * 40, None, self.tmp / str(uuid.uuid4()), **kwargs)[1]
+
+    def test_the_verified_conversions_own_plan_is_its_baseline(self):
+        own = self.measured(own_plan=self.plans[2])
+        self.assertEqual((own["plan"], own["projects"], own["total"]),
+                         (self.plans[2], ["Tests/AppTests.csproj", "Tests/LibTests.csproj"], 7))
+        self.assertEqual(self.measured(own_plan=self.plans[3])["plan"], self.plans[3])
+
+    def test_a_conversion_without_a_plan_never_borrows_another_conversions(self):
+        self.assertIsNone(self.measured(own_plan=None)["plan"])
+
+    def test_a_record_from_before_plans_were_recorded_keeps_the_newest_plan(self):
+        self.assertEqual(self.measured()["plan"], self.plans[3])
+
+    def test_convert_verify_passes_the_records_plan(self):
+        from app.engine import verifier
+
+        seen = {}
+        records = [{"number": 2, "branch": "conversion/2", "baseline": "b" * 40, "planId": self.plans[2], "scope": {}},
+                   {"number": 3, "branch": "conversion/3", "baseline": "b" * 40, "planId": self.plans[3], "scope": {}},
+                   {"number": 1, "branch": "conversion/1", "baseline": "b" * 40, "scope": {}}]
+        with mock.patch.object(convert, "records", return_value=records), \
+                mock.patch.object(verifier, "verify", side_effect=lambda db, **k: seen.update(k["config"]) or {}):
+            convert.verify(self.db, "e", "r", "conversion/2")
+            self.assertEqual(seen["own_plan"], self.plans[2])
+            seen.clear()
+            convert.verify(self.db, "e", "r", "conversion/1")
+            self.assertNotIn("own_plan", seen)

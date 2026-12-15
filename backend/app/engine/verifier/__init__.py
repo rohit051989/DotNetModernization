@@ -523,14 +523,20 @@ def measure_baseline(base_tree: Path, solution: str | None, projects: list[str],
 
 
 def measured_baseline(db, repository: models.Repository, base_sha: str, plan_prefix: str | None, workspace: Path,
-                      measured: dict | None = None, left_out: set[str] = frozenset()) -> tuple[Path, dict]:
+                      measured: dict | None = None, left_out: set[str] = frozenset(), *,
+                      own_plan: str | None | bool = False) -> tuple[Path, dict]:
     """BASELINE.md and its result files: a conversion plan's measured baseline at `base_sha` where one exists (the T1
     proof kept its TRX files), else the verifier's own measurement of the base commit. The typed table is written
     from the counts; baseline_diff then checks it against the result files, so a disagreement shows. A test project
-    `left_out` of the conversion's scope is not in it: its tests are not the conversion's to keep."""
+    `left_out` of the conversion's scope is not in it: its tests are not the conversion's to keep.
+
+    `own_plan`: the plan of the conversion being verified, from its record (None when it had no package step); only
+    that plan's baseline is used. Several conversions can start from one commit with different scopes (a scope change,
+    app.scope.change), so another conversion's plan measured other projects. False: no record, any plan at the commit."""
     q = db.query(models.ConversionPlan).filter_by(repository_id=repository.id, legacy_commit=base_sha)
     plans = [p for p in q.order_by(models.ConversionPlan.created_at.desc()) if (p.baseline or {}).get("passed")
-             and (plan_prefix is None or str(p.id).startswith(plan_prefix))]
+             and (plan_prefix is None or str(p.id).startswith(plan_prefix))
+             and (own_plan is False or str(p.id) == own_plan)]
     adir = workspace / "analysis" / repository.slug
     (adir / "baseline").mkdir(parents=True, exist_ok=True)
     if left_out and measured is not None:
@@ -812,7 +818,8 @@ def verify(db, *, engagement_id: str, slug: str, base: str, ref: str, label: str
         unit_tests = []                     # no solution holds every unit test project: nothing to build them with
     if not baseline_plan:
         measured = measure_baseline(base_tree, solution, unit_tests, base_dir / "measured", base_sha)
-    baseline_md, baseline_info = measured_baseline(db, repository, base_sha, baseline_plan, workspace, measured, left_out)
+    baseline_md, baseline_info = measured_baseline(db, repository, base_sha, baseline_plan, workspace, measured, left_out,
+                                                   own_plan=config.get("own_plan", False))
     projects = [p for p in baseline_info.get("projects") or unit_tests if p not in left_out]
     tests_left_out = sorted(p for p in base_snap["unit_test_projects"] if p in left_out)
     clean = build_and_test(tip_tree, solution, projects, out / "clean")

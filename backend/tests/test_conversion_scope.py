@@ -177,9 +177,14 @@ class ConversionScopeAtScale(unittest.TestCase):
         self.assertEqual(answer.status, 200, answer.body)
         return client
 
-    def save(self, who, excluded, version, reason=None):
+    def save(self, who, excluded, version, reason=None, launch=None):
+        """A save through the API. The conversion-rescope job a changed scope starts is stood in for (`launch`, or
+        nothing run): these tests prepare the conversions themselves, in order (test 7 runs the job's step)."""
+        from app.routers import conversion as conversion_router
+
         client = self.client(who)
-        with on(who[1], who[0]):
+        with on(who[1], who[0]), \
+                mock.patch.object(conversion_router, "_launch", side_effect=launch or (lambda db, bt, job, params: "not-run")):
             return client.request("PUT", self.url, {"excluded": sorted(excluded), "reason": reason},
                                   headers={"If-Match": str(version)})
 
@@ -436,9 +441,8 @@ class ConversionScopeAtScale(unittest.TestCase):
         back = path(synth.TESTS[0])                                           # re-include one test project
         excluded = {p["path"] for p in self.tree()["projects"] if p["excluded"]} - {back}
         self.assertEqual(scope.problems(self.projects, excluded), [])
-        from app.routers import conversion as conversion_router
-        with mock.patch.object(conversion_router, "_launch", side_effect=lambda db, bt, job, params: launched.append((job, params)) or "job-1"):
-            saved = self.save(self.ann, excluded, 1).json()
+        saved = self.save(self.ann, excluded, 1,
+                          launch=lambda db, bt, job, params: launched.append((job, params)) or "job-1").json()
         self.assertEqual((saved["prepare_job_execution_id"], saved["conversion"], saved["supersedes"]), ("job-1", 2, 1))
         self.assertEqual(saved["reIncluded"], [back])
         job, params = launched[0]
@@ -459,8 +463,8 @@ class ConversionScopeAtScale(unittest.TestCase):
         git(wt, "add", "-A")
         git(wt, "-c", "user.name=Dev", "-c", "user.email=dev@client-a.example", "commit", "-qm", "convert")
         launched.clear()
-        with mock.patch.object(conversion_router, "_launch", side_effect=lambda db, bt, job, params: launched.append((job, params)) or "job-2"):
-            again = self.save(self.ann, excluded | {back}, 2).json()
+        again = self.save(self.ann, excluded | {back}, 2,
+                          launch=lambda db, bt, job, params: launched.append((job, params)) or "job-2").json()
         self.assertEqual((again["prepare_job_execution_id"], again["conversion"], again["supersedes"]), ("job-2", 3, 2))
         third = self.rescope(launched[0][1])
         self.assertIn(back, third["scope"]["excluded"])

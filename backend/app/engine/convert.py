@@ -1164,6 +1164,10 @@ def verify(db, engagement_id: str, slug: str, branch: str, *, base: str | None =
               # The scope the branch's conversion was prepared with (Part O): its own solution is built and tested,
               # and the projects it left out are not counted.
               "scope": (own or {}).get("scope") or {},
+              # The package step's plan of this conversion, whose baseline is the one measured for its scope: never
+              # another conversion's from the same commit (a scope change makes several, app.scope.change).
+              # A record from before plans were recorded (no planId) keeps the earlier rule: any plan at the commit.
+              **({"own_plan": own["planId"]} if own is not None and "planId" in own else {}),
               # The assistant that did the conversion (Part Q), named in VERIFICATION.md: its own instructions are
               # the ones the verifier reads on the branch, never the other engine's copy of them.
               "engine": assistant or (engines.ran_with(own) or (engines.of_record(own) if not own.get("engines") else None))
