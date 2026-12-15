@@ -255,6 +255,25 @@ class ShardPlan(unittest.TestCase):
         self.assertEqual(len(schemas), 2, schemas)
         self.assertNotIn(os.environ.get("PLATFORM_TEST_SCHEMA"), schemas)
 
+    def test_a_failure_printing_characters_the_console_cannot_show_is_reported_not_a_crash(self):
+        """A shard's log can hold any character; a cp1252 console once crashed the runner printing its tail."""
+        text = "arrow → check ✓ kanji 漢"
+        probe = ("import unittest\nclass Probe(unittest.TestCase):\n"
+                 f"    def test_it(self):\n        print({text!r})\n        self.fail({text!r})\n")
+        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as logs:
+            Path(folder, "mp_encoding_probe.py").write_text(probe, encoding="utf-8")
+            env = {**os.environ, "PYTHONIOENCODING": "cp1252:strict",
+                   "PYTHONPATH": os.pathsep.join(filter(None, [folder, os.environ.get("PYTHONPATH")]))}
+            done = subprocess.run([sys.executable, str(ROOT / "scripts" / "backend_shards.py"), "--shards", "1",
+                                   "--tier", "quick", "--log-dir", logs, "--modules", "mp_encoding_probe"],
+                                  env=env, capture_output=True, timeout=600)
+            out = done.stdout.decode("cp1252") + done.stderr.decode("cp1252")
+            self.assertEqual(done.returncode, 1, out)
+            self.assertNotIn("UnicodeEncodeError", out)
+            self.assertIn("failed: mp_encoding_probe.Probe.test_it", out)
+            self.assertIn("\\u2192", out)                                   # the tail, shown escaped
+            self.assertIn(text, Path(logs, "shard-1.log").read_text(encoding="utf-8"))   # the log keeps it whole
+
 
 class Tiers(unittest.TestCase):
     """backend/tests/tiers.py: the quick tier skips what is marked slow; unset or full runs it."""

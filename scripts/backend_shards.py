@@ -326,6 +326,7 @@ def run(shards: int, tier: str, modules: list[str], log_dir: Path) -> tuple[int,
     env = {k: v for k, v in os.environ.items() if k != "PLATFORM_TEST_SCHEMA"}   # each shard makes its own schema
     env["PLATFORM_TESTS_TIER"] = tier
     env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8:backslashreplace"     # the log is read back as UTF-8, whatever the console uses
     print(f"Backend: {len(modules)} module(s) in {len(groups)} shard(s), tier {tier}.", flush=True)
     running = []
     for n, group in enumerate(groups, 1):
@@ -404,6 +405,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", help=argparse.SUPPRESS)
     parser.add_argument("names", nargs="*", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):       # a console that cannot show a character gets \uXXXX, never a crash
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
     if args.worker:
         return worker(Path(args.out), args.names)
 
