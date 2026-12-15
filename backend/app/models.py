@@ -1653,6 +1653,9 @@ class ItemResolution(Base):
     # Changes the design or the architecture (SOAP to REST, a UI rewrite): the conversion's engine asks the developer how
     # to implement its work items before changing any code (36-COPILOT-ENHANCED-CONVERSION "Design questions").
     confirm_design: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # Asks for a report and changes no code: its work item's places are for reference, and its task asks for a report
+    # of them (36-COPILOT-ENHANCED-CONVERSION "Report-only resolutions").
+    report_only: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     # Where its work item stands in a conversion's plan, 1 to 6 (36-COPILOT-ENHANCED-CONVERSION "Phases"; render.PHASES):
     # the plan orders work items by phase, then by the project dependency graph. Null: not set (the plan treats it as 5).
     phase: Mapped[int | None] = mapped_column(SmallInteger)

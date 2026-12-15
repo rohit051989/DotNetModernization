@@ -1852,3 +1852,31 @@ inputs and the post-check fell short. Each fix, and rule 20 for each engine:
     "Design questions for <change> (WI-nn)": 3 to 5 questions asked and answered before its task is written, recorded
     by the task in `CONVERSION-DECISIONS.md`. Both engines ask them at the start of the conversion already; the
     post-check's rule for unresolved rows reports one left unanswered.
+
+## Part Q addendum — Report-only resolutions (2026-12-15)
+
+The previous addendum made unused code and vulnerabilities' report-only resolution report on its places and change
+nothing, by its id, in a list in the code (`render.REPORT_ONLY`). Now it is a catalog field, so an admin decides which
+resolutions only report.
+
+- **The field** (`item_resolutions.report_only`, 28-ITEM-AND-CONVERSION-MODEL): "Report only", false by default. The
+  factory sets it on the resolutions `backend/app/seed/data/report_only.yaml` lists (today
+  `unused-code-and-vulnerabilities-report-only`), through `app/items/baseline.py`, never on a resolution edited since
+  it was seeded. The export carries it only where set (`report_only: true`). Admins mark or clear it in the resolution
+  form, with the item's version check; the card shows "report only". An installation whose catalog is its database's
+  own gets it at its bootstrap from the export, for the items holding a marked resolution
+  (`catalog_source.report_only_items`, as `design_flag_items`): an unedited resolution takes it, an edited one is left
+  as it is and reported as a conflict. Migration `e7a2c4d9b1f6` adds the column, false on every row.
+- **What it changes in a conversion** (`render.report_only`, `render.places_texts`): the conversion model's resolution
+  carries `report_only: true` (`collect`, `amend`, `stack`). Its work item's Places section says "Report on these
+  places, and change nothing at them", the paragraph after it says to record a gone place in the report and add an
+  unlisted finding to the report unchanged, and "Done when" asks for every listed place in the report in the task's
+  notes, unchanged. The goal workflow's Key files list its places as `reference`, with the purpose "a place to report
+  on: read it, never change it". The same texts as before, now decided by the field, not the id; every renderer takes
+  them from `places_texts`.
+- **The review skill** says it for any report-only work item, not only unused code's.
+
+Rule 20, per engine. GitHub Copilot: applied (`render.py`). Claude Code: applied, the same text through the mechanics
+("the task's notes" is "the work item's commit message"), compared by the parity tests. The React renderer
+(`stack.py`), for both engines: applied, the same texts from `places_texts`. The goal workflow: applied, its Key files
+from the field.

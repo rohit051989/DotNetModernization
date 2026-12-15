@@ -112,6 +112,16 @@ def design_flag_items(files: dict[str, str]) -> tuple[str, ...]:
                         if any(r.get("id") in flagged for r in (yaml.safe_load(text) or {}).get("resolutions") or [])))
 
 
+def report_only_items(files: dict[str, str]) -> tuple[str, ...]:
+    """Items whose export marks a resolution report-only (report_only, 2026-12-15; 36-COPILOT-ENHANCED-CONVERSION
+    "Report-only resolutions"): applied from the export like the additions above, so an unedited resolution takes the
+    flag and an edited one is reported as a conflict and left as it is (rule 10)."""
+    import yaml
+
+    return tuple(sorted(name[:-len(".yaml")] for name, text in files.items()
+                        if any(r.get("report_only") for r in (yaml.safe_load(text) or {}).get("resolutions") or [])))
+
+
 def seed_from_export_or_database() -> dict | None:
     """Runs the export or database source and returns its report, or None
     when the factory defaults apply (the caller runs those, unchanged)."""
@@ -128,9 +138,11 @@ def seed_from_export_or_database() -> dict | None:
             report["design_items"] = design_flag_items(files)
             report["guidance_items"] = guidance_items(files)
             report["phase_items"] = phase_items(files)
+            report["report_only_items"] = report_only_items(files)
             corrected = {f"{item}.yaml": files[f"{item}.yaml"]
                          for item in dict.fromkeys(WORDING_CORRECTIONS + CATALOG_ADDITIONS + report["design_items"]
-                                                   + report["guidance_items"] + report["phase_items"])
+                                                   + report["guidance_items"] + report["phase_items"]
+                                                   + report["report_only_items"])
                          if f"{item}.yaml" in files}
             report["corrections"] = catalog_export.import_files(db, corrected) if corrected else baseline.new_report()
         # A catalog identical to the committed export, with no export recorded (a fresh install imported it): record
@@ -163,7 +175,9 @@ def print_report(report: dict) -> None:
             print(f"  wording corrections and additions ({', '.join(WORDING_CORRECTIONS + CATALOG_ADDITIONS)}), and the "
                   f"{len(report.get('design_items') or ())} item(s) with a resolution flagged \"confirm the design before "
                   f"implementing\", the {len(report.get('guidance_items') or ())} item(s) with engine guidance, and the "
-                  f"{len(report.get('phase_items') or ())} item(s) whose resolutions have a phase: {baseline.summary(corrections)}")
+                  f"{len(report.get('phase_items') or ())} item(s) whose resolutions have a phase, and the "
+                  f"{len(report.get('report_only_items') or ())} item(s) with a report-only resolution: "
+                  f"{baseline.summary(corrections)}")
             if corrections["conflicts"]:
                 print(baseline.format_conflicts(corrections["conflicts"]))
     engagement = report["engagement"]

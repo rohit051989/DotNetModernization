@@ -62,6 +62,49 @@ describe('confirm the design before implementing', () => {
   })
 })
 
+describe('report only', () => {
+  it('an admin marks a resolution report-only, and clears it, sent with the version of the copy edited', async () => {
+    api.updateResolution.mockResolvedValue({ ...REST, report_only: true })
+    render(
+      <ToastProvider>
+        <ResolutionForm mode="edit" itemId="wcf-service" itemVersion={4} resolution={REST} existingDefault={null}
+          onClose={vi.fn()} onSaved={vi.fn()} />
+      </ToastProvider>,
+    )
+    const box = screen.getByLabelText(/Report only/) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    fireEvent.click(box)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    })
+    expect(api.updateResolution).toHaveBeenLastCalledWith('wcf-service', 'rest-net10',
+      expect.objectContaining({ report_only: true }), 4)
+    cleanup()
+    render(
+      <ToastProvider>
+        <ResolutionForm mode="edit" itemId="wcf-service" itemVersion={5} resolution={{ ...REST, report_only: true }}
+          existingDefault={null} onClose={vi.fn()} onSaved={vi.fn()} />
+      </ToastProvider>,
+    )
+    const marked = screen.getByLabelText(/Report only/) as HTMLInputElement
+    expect(marked.checked).toBe(true)
+    fireEvent.click(marked)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /save/i }))
+    })
+    expect(api.updateResolution).toHaveBeenLastCalledWith('wcf-service', 'rest-net10',
+      expect.objectContaining({ report_only: false }), 5)
+  })
+
+  it('a report-only resolution says so on its card, another does not', () => {
+    render(<ResolutionCard resolution={{ ...REST, report_only: true }} isLowestImpact={false} />)
+    expect(screen.getByTestId('report-only').textContent).toBe('report only')
+    cleanup()
+    render(<ResolutionCard resolution={REST} isLowestImpact={false} />)
+    expect(screen.queryByTestId('report-only')).toBeNull()
+  })
+})
+
 describe('the phase of a resolution', () => {
   it('the card names it, or says it is not set', () => {
     render(<ResolutionCard resolution={{ ...REST, phase: 4 }} isLowestImpact={false} />)

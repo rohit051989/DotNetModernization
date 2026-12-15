@@ -105,7 +105,8 @@ def collect(db: Session, repository: models.Repository, stack_id: str = "npm") -
                 "consumer_impact": variant.consumer_impact or chosen.consumer_impact,
                 "container_ready": variant.container_ready, "phase": chosen.phase,
                 **({"engagement_note": notes[chosen.id]} if notes.get(chosen.id) else {}),
-                **({"confirm_design": True} if chosen.confirm_design else {})},
+                **({"confirm_design": True} if chosen.confirm_design else {}),
+                **({"report_only": True} if chosen.report_only else {})},
             "alternatives": [{"id": x.id, "name": x.name, "default": variants[x.id].is_default}
                              for x in resolutions.values() if chosen is None or x.id != chosen.id],
             "occurrences": occurrences[item_id], "impact": [],
@@ -231,14 +232,13 @@ def _instruction(model: dict, entry: dict) -> str:
         out += [f"- `{f['name']}`: {_md(f['title'])} ({f['why']})" for f in entry["follows"]]
     else:
         out += ["", "## Prerequisites", "", "- None among this repository's other instructions."]
-    out += ["", "## Places", "", "Apply what to do above at these places, and only there:", ""]
+    intro, after, done_places = rendering.places_texts(item["resolution"])
+    out += ["", "## Places", "", intro, ""]
     out += rendering._cut(_place_lines(item), rendering.places_path(entry["name"]), " of the same kind")
-    out += ["", "If a listed place no longer contains it (an earlier task already changed it), change nothing there and "
-            "record it as not applicable. If you find the same pattern somewhere not listed, apply the same change there and "
-            "record it in the task's notes."]
+    out += ["", after]
     folders = {_folder(o["project"]) for o in item["occurrences"]}
     out += ["", "## Done when", "",
-            "- [ ] Every listed place is changed, or recorded as not applicable with a reason",
+            done_places,
             f"- [ ] The project builds, from a build actually run: {_run(folders, 'run build')}",
             f"- [ ] Every test that passed before still passes, from a test run actually made: {_run(folders, 'test')}; "
             "no test was edited, deleted or weakened", ""]

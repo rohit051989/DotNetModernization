@@ -97,16 +97,31 @@ concerns (the target framework, and each project's current framework, with how a
 its prerequisites, its places, the deployment values it needs, the tests that use its code, and the files it may change.
 
 **Every place, however many.** A work item lists at most 200 places in each of its lists. A longer list ends "... and N
-more: every place is in `<file>`", and that file holds every place of each list, in the same form: for GitHub Copilot
-`.github/platform-inputs/places/<work item>.md`, for Claude Code `.claude/conversion/places/<work item>.md`, the same
-text through the mechanics. A list cut with no pointer ("find them by the same pattern"), a pointer to a file that is
-not there, or a places file missing a place, is a gap. A list of 200 or fewer has no places file.
+more: every place is in `<file>`", and that file holds every place of each list, in the same form. Where each input
+set keeps them, one file per work item, named for the work item:
 
-**Unused code and vulnerabilities.** Under its default, report only, the work item changes nothing: "Report on these
-places, and change nothing at them", its output a report in the task's notes, and "Done when" asks for every place in
-the report, unchanged. Under acting on the findings, its instruction never removes a member any test project uses,
-whether or not the conversion builds that test project, and never edits a test to make a removal build. A report-only
-work item that asks for a change at its places, or a removal that does not check the tests first, is a gap.
+| Input set | Places files |
+|---|---|
+| GitHub Copilot | `.github/platform-inputs/places/<work item>.md` |
+| Claude Code | `.claude/conversion/places/<work item>.md` (the same text through the mechanics) |
+| Goal workflow (an installation's own, below) | `docs/requirements/modernization/places/<work item>.md`, and `places/WI-<nn>-<name>.md` for a needs-decision work item |
+
+They are never beside GitHub Copilot's work item, in `.github/upgrades/skills/`: every file there is taken as a work
+item. A React repository's are in the same places as a .NET one's. A list cut with no pointer ("find them by the same
+pattern"), a pointer to a file that is not there, or a places file missing a place, is a gap. A list of 200 or fewer
+has no places file.
+
+**Report-only resolutions.** A resolution marked "Report only" in the catalog (the resolution form; the export's
+`report_only: true`) changes nothing: its work item says "Report on these places, and change nothing at them", its
+output is a report in the task's notes (for Claude Code, the work item's commit message), and "Done when" asks for every
+place in the report, unchanged. The goal workflow lists its places in Key files as `reference`, never `modify`. The
+flag decides it, not the resolution's name: unused code and vulnerabilities' default, report only, carries it as a
+factory default, and an admin may mark or clear any resolution. A report-only work item that asks for a change at its
+places, or a work item that reports when its resolution is not marked, is a gap.
+
+**Unused code and vulnerabilities.** Its default is report only (above). Under acting on the findings, its instruction
+never removes a member any test project uses, whether or not the conversion builds that test project, and never edits a
+test to make a removal build. A removal that does not check the tests first is a gap.
 
 **The plan's order.** Every work item has a phase, from its catalog resolution: 1 project format, 2 replace
 framework-only dependencies, 3 libraries, 4 retarget and host applications, 5 platform and deployment, 6 decisions a

@@ -548,6 +548,7 @@ class FromARealRun(Switched):
         m = fixture()
         m["items"].append(_item("unused-code-and-vulnerabilities", "unused-code-and-vulnerabilities-report-only",
                                 file="src/A/B.cs", line=4, impact=False))
+        m["items"][-1]["resolution"]["report_only"] = True        # the catalog's flag decides, not the id
         files = self.build(m)[ID]
         wi = next(t for p, t in files.items() if p.endswith("applying-unused-code-and-vulnerabilities-report-only.md")
                   and p.startswith(goal_render.WORK_ITEMS_DIR + "/"))

@@ -70,9 +70,12 @@ every place is in" a places file, `places/<work item>.md` beside the decision sh
 list. A cut list with no pointer, a pointer to a file that is not there, or a places file missing a place, is a
 finding.
 
-**Unused code and vulnerabilities.** Under report only, the work item changes nothing at its places and reports them in
-the task's notes. Under acting on the findings, it never removes a member any test project uses, built in this
-conversion or not, and never edits a test to make a removal build. Otherwise it is a finding.
+**Report-only resolutions.** A work item that says "Report on these places, and change nothing at them" changes nothing at its
+places and reports every one of them in the task's notes. A change at one of them is a finding.
+
+**Unused code and vulnerabilities.** Under report only, the rule above. Under acting on the findings, it never removes a
+member any test project uses, built in this conversion or not, and never edits a test to make a removal build.
+Otherwise it is a finding.
 
 **The plan's order.** By phase: 1 project format, 2 replace framework-only dependencies, 3 libraries, 4 retarget and host
 applications, 5 platform and deployment, 6 decisions a person still has to make; within a phase, each project's

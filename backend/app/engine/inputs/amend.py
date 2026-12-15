@@ -160,7 +160,8 @@ def catalog_lookup(db, engagement_id: str):
             "resolution": {"id": res.id, "name": res.name, "guidance": res.engine_guidance,
                            "consumer_impact": res.consumer_impact, "container_ready": res.container_ready,
                            "phase": res.phase, **({"engagement_note": note} if note else {}),
-                           **({"confirm_design": True} if res.confirm_design else {})},
+                           **({"confirm_design": True} if res.confirm_design else {}),
+                           **({"report_only": True} if res.report_only else {})},
             "alternatives": [{"id": x.id, "name": x.name, "default": x.is_default} for x in resolutions if x.id != res.id],
             "occurrences": [], "impact": [],
         }, None

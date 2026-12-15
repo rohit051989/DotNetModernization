@@ -598,7 +598,8 @@ def adopt_recommendation(db: Session, items: list[dict], libraries: list[dict], 
         "id": chosen.id, "name": chosen.name, "guidance": chosen.engine_guidance, "consumer_impact": chosen.consumer_impact,
         "container_ready": chosen.container_ready, "phase": chosen.phase,
         **({"engagement_note": notes[chosen.id]} if notes.get(chosen.id) else {}),
-        **({"confirm_design": True} if chosen.confirm_design else {})}}
+        **({"confirm_design": True} if chosen.confirm_design else {}),
+        **({"report_only": True} if chosen.report_only else {})}}
     return [library if i["id"] == LIBRARY_ITEM else i for i in items]
 
 def windows_only_left(items: list[dict], references: list[dict]) -> list[dict]:
@@ -820,7 +821,9 @@ def collect(db: Session, repository: models.Repository) -> dict:
             # The engagement's note, after the master guidance; it adds to it and never stands in for it.
             **({"engagement_note": notes[x.id]} if notes.get(x.id) else {}),
             # Changes the design: the engine asks how to implement it before any code (render.design_section).
-            **({"confirm_design": True} if x.confirm_design else {})}
+            **({"confirm_design": True} if x.confirm_design else {}),
+            # Asks for a report, changes no code: places are for reference, the task asks for a report (render).
+            **({"report_only": True} if x.report_only else {})}
         by_decision = None
         if item_id == path_types.decision_item():
             # Each hardcoded path takes its own decision, else its category's (38-PATH-CLASSIFICATION.md Part I),

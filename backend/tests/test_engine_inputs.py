@@ -1170,6 +1170,9 @@ class LongListsAndClassicWebProjects(unittest.TestCase):
     def test_report_only_changes_nothing_and_reports(self):
         items = model()["items"]
         unused = _item("unused-code-and-vulnerabilities", "unused-code-and-vulnerabilities-report-only")
+        self.assertNotIn("Report on these places", render.render(model(items + [unused]))[
+            f"{paths.UPGRADE_SKILLS_DIR}/applying-unused-code-and-vulnerabilities-report-only.md"])   # the flag decides
+        unused["resolution"]["report_only"] = True
         text = render.render(model(items + [unused]))[
             f"{paths.UPGRADE_SKILLS_DIR}/applying-unused-code-and-vulnerabilities-report-only.md"]
         self.assertIn("Report on these places, and change nothing at them:", text)

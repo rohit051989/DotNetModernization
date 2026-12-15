@@ -197,7 +197,7 @@ def key_files(model: dict, wi: dict) -> list[dict]:
         places = [o for o in rendering.plan_item(item)["apply"] if o.get("file")]
     else:
         places = [o for o in item["occurrences"] if o.get("file")]
-    report = wi["status"] == READY and (item["resolution"] or {}).get("id") in rendering.REPORT_ONLY
+    report = wi["status"] == READY and rendering.report_only(item["resolution"])
     for occ in places:
         if report:                          # a report-only approach changes nothing: its places are read
             add(occ["file"], f"a place to report on: read it, never change it [SOURCED: {label}, Places]", "reference")

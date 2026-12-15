@@ -136,6 +136,7 @@ resolutions:
   name: Report only
   notes: null
   phase: 6
+  report_only: true
   status: active
   target_description: Unchanged code; the findings are listed in the work list
 scope: occurrence

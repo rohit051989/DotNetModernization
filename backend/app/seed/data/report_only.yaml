@@ -1,0 +1,9 @@
+# The factory resolutions that ask for a report and change no code: their report_only is set. A conversion lists their
+# work item's places for reference, never to change, and asks for a report of them (36-COPILOT-ENHANCED-CONVERSION
+# "Report-only resolutions"). Every other resolution is unset.
+#
+# A factory default, like confirm_design.yaml: the seed writes it through app/items/baseline.py and never over a
+# resolution edited in the UI since it was seeded. Admins set or clear the flag in the catalog's resolution form; the
+# catalog export (catalog/items/) records it.
+resolutions:
+  - unused-code-and-vulnerabilities-report-only   # unused-code-and-vulnerabilities: report, remove nothing

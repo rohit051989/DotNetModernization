@@ -1,0 +1,32 @@
+signal_support:
+  REACT_CLASS_COMPONENT:
+    extractor_name: ReactCodeExtractor
+    introduced_in_version: 1.0.0
+  REACT_CRA_SCRIPTS:
+    extractor_name: NpmProjectExtractor
+    introduced_in_version: 1.0.0
+  REACT_ENZYME_IMPORT:
+    extractor_name: ReactCodeExtractor
+    introduced_in_version: 1.0.0
+  REACT_JAVASCRIPT_PROJECT:
+    extractor_name: NpmProjectExtractor
+    introduced_in_version: 1.0.0
+  REACT_LEGACY_LIFECYCLE:
+    extractor_name: ReactCodeExtractor
+    introduced_in_version: 1.0.0
+  REACT_LINUX_DEPLOYMENT:
+    extractor_name: NpmProjectExtractor
+    introduced_in_version: 1.1.0
+  REACT_NPM_PACKAGE_DEPRECATED:
+    extractor_name: NpmProjectExtractor
+    introduced_in_version: 1.0.0
+  REACT_REDUX_CREATE_STORE:
+    extractor_name: ReactCodeExtractor
+    introduced_in_version: 1.0.0
+  REACT_SPA_IIS_HOSTING:
+    extractor_name: NpmProjectExtractor
+    introduced_in_version: 1.0.0
+  REACT_VERSION:
+    extractor_name: NpmProjectExtractor
+    introduced_in_version: 1.0.0
+tech_stack_id: npm

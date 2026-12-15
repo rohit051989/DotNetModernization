@@ -35,6 +35,7 @@ interface FormState {
   linux_compatible: boolean
   container_ready: boolean
   confirm_design: boolean
+  report_only: boolean
   phase: string
   engine_guidance: string
   notes: string
@@ -53,6 +54,7 @@ function toFormState(resolution?: ItemResolution): FormState {
     linux_compatible: resolution?.linux_compatible ?? true,
     container_ready: resolution?.container_ready ?? true,
     confirm_design: resolution?.confirm_design ?? false,
+    report_only: resolution?.report_only ?? false,
     phase: resolution?.phase ? String(resolution.phase) : '',
     engine_guidance: resolution?.engine_guidance ?? '',
     notes: resolution?.notes ?? '',
@@ -104,6 +106,7 @@ export function ResolutionForm({ mode, itemId, itemVersion, resolution, existing
       linux_compatible: form.linux_compatible,
       container_ready: form.container_ready,
       confirm_design: form.confirm_design,
+      report_only: form.report_only,
       ...(form.phase ? { phase: Number(form.phase) } : {}),
       engine_guidance: form.engine_guidance.trim() || null,
       notes: form.notes.trim() || null,
@@ -271,6 +274,21 @@ export function ResolutionForm({ mode, itemId, itemVersion, resolution, existing
                   <span className="block text-xs text-neutral-500">
                     It changes the design or the architecture (SOAP to REST, a UI rewrite): before changing any code, the
                     conversion's assistant asks the developer how to implement each of its work items.
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={form.report_only}
+                  onChange={(e) => update('report_only', e.target.checked)}
+                />
+                <span>
+                  Report only
+                  <span className="block text-xs text-neutral-500">
+                    It asks for a report and changes no code: a conversion lists its places for reference, never to
+                    change, and asks for a report of them.
                   </span>
                 </span>
               </label>

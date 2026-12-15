@@ -41,9 +41,30 @@ MAX_LIST = 200
 # delivers vault secrets (app.engine.deployment_assets), the instruction names that mechanism: the moved value goes
 # through it, never through a second one (Part N).
 VAULT_RESOLUTIONS = ("secret-in-repository-hashicorp-vault", "certificate-in-repository-hashicorp-vault")
-# Approaches that change no code and report: their places are read, never changed (the goal workflow's Key files list
-# them as reference), and their output is a report in the task's notes.
-REPORT_ONLY = ("unused-code-and-vulnerabilities-report-only",)
+
+
+def report_only(resolution: dict | None) -> bool:
+    """A resolution that changes no code and reports (its catalog resolution's report_only; 36 "Report-only
+    resolutions"): its places are read, never changed (the goal workflow's Key files list them as reference), and its
+    output is a report in the task's notes."""
+    return bool((resolution or {}).get("report_only"))
+
+
+def places_texts(resolution: dict | None) -> tuple[str, str, str]:
+    """A work item's Places introduction, the paragraph after its list, and its Done-when line for the places: to change
+    them, or, for a report-only resolution, to report on them and change nothing. Every renderer uses these."""
+    if report_only(resolution):
+        return ("Report on these places, and change nothing at them:",
+                "If a listed place no longer contains it (an earlier task already changed it), record it in the report "
+                "as gone. If you find the same kind of finding somewhere not listed, add it to the report, unchanged.",
+                "- [ ] Every listed place is in the report in the task's notes, and unchanged")
+    return ("Apply what to do above at these places, and only there:",
+            "If a listed place no longer contains it (an earlier task already changed it), change nothing there and "
+            "record it as not applicable. If you find the same pattern somewhere not listed, apply the same change "
+            "there and record it in the task's notes.",
+            "- [ ] Every listed place is changed, or recorded as not applicable with a reason")
+
+
 # A change, or a default answer, with no instruction yet. Never "leave unchanged": that would be an instruction, and a
 # wrong one for a change a person decided to make. The engine does not change it; a person supplies the instruction.
 NO_GUIDANCE = "no instruction is written for this change yet: do not change it; a person supplies the instruction"
@@ -804,17 +825,10 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
 
     plan = plan_item(item)
     where = places_path(skill_name(res["id"]))
-    report = res["id"] in REPORT_ONLY
-    out += ["", "## Places", "", "Report on these places, and change nothing at them:" if report
-            else "Apply what to do above at these places, and only there:", ""]
+    intro, after, done_places = places_texts(res)
+    out += ["", "## Places", "", intro, ""]
     out += _cut(_apply_lines(plan), where, " of the same kind")
-    out += ["",
-            "If a listed place no longer contains it (an earlier task already changed it), record it in the report as "
-            "gone. If you find the same kind of finding somewhere not listed, add it to the report, unchanged."
-            if report else
-            "If a listed place no longer contains it (an earlier task already changed it), change nothing there and "
-            "record it as not applicable. If you find the same pattern somewhere not listed, apply the same change "
-            "there and record it in the task's notes."]
+    out += ["", after]
     out += _other_decisions(item, where)
 
     if plan["parameters"]:
@@ -886,8 +900,7 @@ def _instruction(model: dict, item: dict, present: set[str], by_id: dict, entry:
         out += ["", "A change to a file not in this table needs a reason in the task's notes."]
 
     out += ["", "## Done when", "",
-            ("- [ ] Every listed place is in the report in the task's notes, and unchanged" if res["id"] in REPORT_ONLY
-             else "- [ ] Every listed place is changed, or recorded as not applicable with a reason"),
+            done_places,
             f"- [ ] {'The solution ' + _built(model) if _built(model) else 'The solution'} builds, from a build "
             "actually run",
             "- [ ] Every test that passed before still passes; no test was edited, deleted or weakened", ""]

@@ -325,6 +325,21 @@ class DevelopmentRepositoryTests(TempExportDirCase):
             self.assertTrue(status["installation"])
 
 
+class RepositoryStackFiles(unittest.TestCase):
+    def test_every_support_row_an_item_file_copies_is_in_its_stack_file(self):
+        """An item file's tech_stacks block copies the signal support its detection reads; the stack file
+        (tech-stacks/<id>.yaml) is the source an import reads first. A copy with no stack file behind it means the
+        export was committed without its stack files, and every export then writes one git does not have."""
+        stacks = {name: yaml.safe_load(text)["signal_support"]
+                  for name, text in catalog_export.read_support(catalog_export.DEFAULT_DIR).items()}
+        for path in sorted(catalog_export.DEFAULT_DIR.glob("*.yaml")):
+            for stack, block in (yaml.safe_load(path.read_text(encoding="utf-8")).get("tech_stacks") or {}).items():
+                for signal, row in (block.get("signal_support") or {}).items():
+                    with self.subTest(item=path.stem, stack=stack, signal=signal):
+                        self.assertIn(f"{stack}.yaml", stacks, f"{catalog_export.SUPPORT_FOLDER}/{stack}.yaml is missing")
+                        self.assertEqual(stacks[f"{stack}.yaml"].get(signal), row)
+
+
 class StatusCacheTests(TempExportDirCase):
     """A poll is a cache read unless a catalog row was written or an export
     ran — whatever process wrote it (the counter is bumped by triggers)."""

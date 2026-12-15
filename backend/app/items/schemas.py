@@ -364,6 +364,10 @@ class ResolutionWrite(BaseModel):
         default=None, description="Confirm the design before implementing: the resolution changes the design or the "
         "architecture (SOAP to REST), so a conversion's engine asks the developer how to implement it before changing any "
         "code (36-COPILOT-ENHANCED-CONVERSION \"Design questions before converting\"). Omit it to leave it unchanged.")
+    report_only: bool | None = Field(
+        default=None, description="Report only: the resolution asks for a report and changes no code, so a conversion "
+        "lists its work item's places for reference and asks for a report of them (36-COPILOT-ENHANCED-CONVERSION "
+        "\"Report-only resolutions\"). Omit it to leave it unchanged.")
     phase: int | None = Field(
         default=None, ge=1, le=6, description="Where its work item stands in a conversion's plan (36-COPILOT-ENHANCED-"
         "CONVERSION \"Phases\"): 1 project format, 2 libraries, 3 replace framework-only dependencies, 4 retarget and "
@@ -408,6 +412,7 @@ class ResolutionOut(BaseModel):
     notes: str | None
     engine_guidance: str | None = None
     confirm_design: bool = False
+    report_only: bool = False
     phase: int | None = None
     status: ItemStatus
     deleted_at: datetime.datetime | None

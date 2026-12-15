@@ -496,6 +496,14 @@ the content hash and the export). Admins set or clear it in the catalog (the res
 with the item's version check, and the change is in the activity record; a write that omits it
 leaves it unchanged.
 
+`report_only` BOOL (default false, 2026-12-15): "Report only". Set on a resolution that asks for
+a report and changes no code: a conversion lists its work item's places for reference, never to
+change, and asks for a report of them (36-COPILOT-ENHANCED-CONVERSION "Report-only resolutions").
+Factory defaults in `backend/app/seed/data/report_only.yaml` (unused-code-and-vulnerabilities'
+report-only resolution), seeded the same way as `confirm_design`: through the never-overwrite
+path, optional in the baseline, exported only where set, editable by admins in the resolution
+form with the version check; a write that omits it leaves it unchanged.
+
 Unique on `(item_id, name)`. **Exactly one** `is_default` per active item with any live,
 active resolution, guaranteed by the database, not just by the API: at most one by
 `uq_item_resolutions_one_default` (over live resolutions), at least one by the deferred

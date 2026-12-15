@@ -207,6 +207,8 @@ export interface ItemResolution {
   container_ready: boolean
   /** Changes the design or the architecture: a conversion's engine asks the developer how to implement it first. */
   confirm_design?: boolean
+  /** Asks for a report and changes no code: a conversion lists its places for reference and asks for a report. */
+  report_only?: boolean
   /** Where its work item stands in a conversion's plan, 1 to 6 (RESOLUTION_PHASES). Null: not set. */
   phase?: number | null
   /** Engine-facing guidance: what a conversion engine does to apply this resolution. None: it is not applied. */
@@ -241,6 +243,7 @@ export interface ResolutionWriteInput {
   linux_compatible: boolean
   container_ready: boolean
   confirm_design?: boolean
+  report_only?: boolean
   phase?: number | null
   engine_guidance?: string | null
   notes: string | null

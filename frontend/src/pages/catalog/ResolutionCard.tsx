@@ -48,6 +48,13 @@ export function ResolutionCard({ resolution, isLowestImpact, actions, highlight 
             design confirmed first
           </span>
         )}
+        {resolution.report_only && (
+          <span className="rounded border border-sky-200 bg-sky-50 px-1.5 text-[11px] text-sky-800"
+            title="Report only: a conversion lists its places for reference and asks for a report, changing no code."
+            data-testid="report-only">
+            report only
+          </span>
+        )}
         {isLowestImpact && !deleted && (
           <span className="text-[11px] font-medium text-emerald-700">lowest impact — presumptive</span>
         )}
