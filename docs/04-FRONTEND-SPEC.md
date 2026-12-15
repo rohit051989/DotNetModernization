@@ -475,7 +475,12 @@ only jumped down to it.
   - A notice, while editing and in the save's summary, when the draft leaves out a test project of a kept project (a
     project marked `isTest`, by what it references, that references a kept one): verification cannot run its tests.
     It never stops the save; the save's message repeats the server's warning (`TESTS_LEFT_OUT`, 2026-12-03).
-  - Save shows every problem together, or a summary of the change with an optional reason.
+  - Save shows every problem together, or a summary of the change with an optional reason. A changed scope prepares the
+    next conversion (36-COPILOT-ENHANCED-CONVERSION Part O, "A scope change"): the summary says which number, and that
+    the latest one is kept, superseded. When the latest discovery results cannot be used (the last scan failed, the
+    checkout moved since it, a job is running), the save is refused with the reason (`RESCAN_FIRST`) and **Rescan the
+    repository**, keeping the selection for the save after it. A save of the same projects as the current scope
+    creates nothing.
   - The treatment: Leave untouched, and "Retire — remove as dead code", disabled, "coming later".
   - Leaving the tab (or the page) with unsaved changes asks first.
   - The editor reads the whole scope at once rather than a page at a time: it checks the draft against every
@@ -533,7 +538,11 @@ preparation refused by the secret check offers **Redact and keep** (the owner's)
 are, it is checked again and kept; a completed one says its files are kept in the worktree, never committed, and lists
 what was redacted. There is no engine to choose for a repository or an engagement. A
 conversion prepared before both engines says "Prepared for one engine only" and how to add the other (rescan, while it
-has not been run; else start the next conversion). Each conversion lists the untracked files a person left in its
+has not been run; else start the next conversion). After a scope change (2026-12-16), the tab shows the current conversions first and the superseded ones
+apart, behind **Show N superseded conversions**, with how many of them were never run; each superseded one says
+"superseded by conversion N, scope changed on <date> by <person>", and the new one says the scope change that created
+it ("Created by"). While that preparation runs, the tab says so: the next conversion is being prepared from the latest
+discovery results, without discovery running again. Each conversion lists the untracked files a person left in its
 worktree, which never make it count as run, and says why one counts as run. A preparation that kept a conversion says
 its real cause, with the files behind a details toggle. A preparation whose inputs are incomplete (2026-11-24) says so,
 "Inputs incomplete", with each change named behind the details toggle (last-prepare.json's `incomplete`): a change whose

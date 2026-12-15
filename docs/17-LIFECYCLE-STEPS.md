@@ -85,6 +85,7 @@ combined string verbatim in `wf_step_registrations.owner_code`.
 | `phase0-repository-discovery` | 1 – 15 | Per repository | **Defined, active** |
 | `phase0-estate-consolidation` | 16 – 18 | Per engagement | **Defined, active** |
 | `conversion-verification` | 27 | Per conversion | **Defined, active**: a person starts it from the repository's Conversion section |
+| `conversion-rescope` | 15 (`conversion-preparation` only) | Per repository | **Defined, active**: saving a changed conversion scope starts it; it prepares the next conversion from the latest discovery results, without discovery (`36-COPILOT-ENHANCED-CONVERSION.md` Part O, "A scope change") |
 | `trackA-application` | 19 – 33 | Per application | Deferred |
 | `trackB-wave` | 34 – 42 | Per wave | Deferred |
 

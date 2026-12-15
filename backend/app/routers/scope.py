@@ -1,9 +1,11 @@
 """A repository's conversion scope (36-COPILOT-ENHANCED-CONVERSION.md Part O; app.scope): which of its projects its
 conversions cover, read by everyone and saved by its owner or an admin, from the machine it was registered on.
 
-Saving a changed scope prepares again a conversion that has not been run yet (the same discovery run a rescan
-starts, which refreshes it in place). A conversion already run keeps the scope it was prepared with; the new scope
-applies to the next one.
+Saving a changed scope always prepares the repository's next conversion (app.scope.change): the next number, its own
+branch and worktree, whether or not the current conversion has been run, which is kept and marked superseded. It runs
+only the step that reads the scope, as the short job conversion-rescope, on the latest completed discovery results; it
+is refused, offering a full rescan, when those results are not about the code as it is now. A save identical to the
+current scope saves nothing and creates nothing. A rescan is unchanged.
 """
 import uuid
 from typing import Annotated
@@ -13,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.errors import ErrorResponse
+from app.errors import ErrorResponse, error
 from app.scope import service
 
 router = APIRouter(prefix="/api", tags=["Conversion scope"])
@@ -54,9 +56,13 @@ class ScopeTotalsOut(BaseModel):
 
 
 class NextConversionScopeOut(BaseModel):
-    """What saving now does to the conversions."""
-    reprepares: int | None = Field(None, description="The conversion a save prepares again: the latest, not run yet.")
-    keeps: int | None = Field(None, description="The latest conversion, already run: it keeps the scope it was prepared with.")
+    """What saving a changed scope now does to the conversions."""
+    prepares: int = Field(description="The conversion a changed scope prepares: the next number, its own branch and worktree.")
+    supersedes: int | None = Field(None, description="The latest conversion, kept and marked superseded by it; None when "
+                                                     "there is none yet.")
+    refused: str | None = Field(None, description="Why a changed scope cannot be saved now (the latest discovery failed, "
+                                                  "the repository moved since it ran, a job is running), with the offer "
+                                                  "of a rescan; None when it can.")
     note: str
 
 
@@ -86,7 +92,10 @@ class ScopeSavedResultOut(BaseModel):
     version: int
     newlyExcluded: list[str]
     reIncluded: list[str]
-    reprepare_job_execution_id: str | None = None
+    unchanged: bool = Field(False, description="The same projects as the current scope: nothing saved, nothing created.")
+    conversion: int | None = Field(None, description="The conversion being prepared with this scope.")
+    supersedes: int | None = Field(None, description="The conversion it supersedes, kept as it is.")
+    prepare_job_execution_id: str | None = Field(None, description="The conversion-rescope job preparing it.")
     note: str
     warnings: list[ScopeWarningOut] = Field(
         [], description="Saved, with a consequence to know: test projects of kept projects left out (TESTS_LEFT_OUT), "
@@ -95,18 +104,20 @@ class ScopeSavedResultOut(BaseModel):
 
 def _on_save(db: Session, repository) -> NextConversionScopeOut:
     from app.routers import conversion
+    from app.scope import change
 
     snapshot, _ = conversion._snapshot(db, repository)
     latest = (snapshot.get("entries") or [None])[0]
+    number = latest["number"] + 1 if latest else 1
+    # Only the repository's machine can tell (its checkout, its jobs); elsewhere nobody can save it anyway.
+    refused = change.refusal(db, repository) if conversion._held_on(db, repository) is None else None
     if latest is None:
-        return NextConversionScopeOut(note="No conversion yet: the first one is prepared with this scope.")
-    if latest["state"] == "prepared":
-        return NextConversionScopeOut(reprepares=latest["number"],
-                                      note=f"Saving prepares conversion {latest['number']} again (it has not been run "
-                                           "yet), with this scope.")
-    return NextConversionScopeOut(keeps=latest["number"],
-                                  note=f"Conversion {latest['number']} has been run: it keeps the scope it was prepared "
-                                       "with. The new scope applies to the next one.")
+        note = f"Saving a changed scope prepares conversion {number}, the first, with it."
+    else:
+        note = (f"Saving a changed scope prepares conversion {number}, on its own branch and worktree, from the latest "
+                f"discovery results; conversion {latest['number']} is kept as it is, marked superseded.")
+    return NextConversionScopeOut(prepares=number, supersedes=latest["number"] if latest else None, refused=refused,
+                                  note=note + (f" {refused}" if refused else ""))
 
 
 @router.get(
@@ -124,10 +135,12 @@ def get_scope(repository_id: uuid.UUID, db: Session = Depends(get_db)):
 @router.put(
     "/repositories/{repository_id}/scope",
     response_model=ScopeSavedResultOut,
-    summary="Save the repository's conversion scope",
+    summary="Save the repository's conversion scope; a changed one prepares the next conversion",
     operation_id="save_conversion_scope",
     responses={404: _NOT_FOUND,
-               409: {"model": ErrorResponse, "description": "Someone else saved the scope first (STALE_COPY)."},
+               409: {"model": ErrorResponse, "description": "Someone else saved the scope first (STALE_COPY); or the latest "
+                                                           "discovery results cannot be used for a new conversion, "
+                                                           "saying why, with the offer of a rescan (RESCAN_FIRST)."},
                422: {"model": ErrorResponse, "description": "Every problem with the selection (SCOPE_INVALID), together."},
                428: {"model": ErrorResponse, "description": "The save names no version (VERSION_REQUIRED)."}},
 )
@@ -136,23 +149,30 @@ def save_scope(
     if_match: Annotated[str | None, Header(description="The scope's version the edit was made on (0 when none was "
                                                        "saved yet); a stale copy is refused (409 STALE_COPY).")] = None,
 ):
-    from app.repositories import service as repositories
     from app.routers import conversion
+    from app.scope import change
 
     repository = service.repository_or_404(db, repository_id)
     on_save = _on_save(db, repository)
-    saved = service.save(db, repository, payload.excluded, payload.reason, if_match)
-    changed = bool(saved["newlyExcluded"] or saved["reIncluded"])
-    job = None
-    if changed and on_save.reprepares is not None:
-        token = repositories.start_rescan(repository)
-        job = conversion._launch(db, background_tasks, conversion._DISCOVERY_JOB, {
-            "engagement_id": repository.engagement_id, "repository_id": str(repository.id), "ingest_token": token,
-            "prepare_conversion": True})
-        note = f"Saved. Conversion {on_save.reprepares} is being prepared again with this scope."
-    elif not changed:
-        note = "Saved: the same projects as before, so no conversion changes."
-    else:
-        note = "Saved. " + on_save.note.replace("Saving prepares", "The next preparation prepares")
-    note += "".join(f" {w['message']}" for w in saved.get("warnings") or [])
-    return ScopeSavedResultOut(**saved, reprepare_job_execution_id=job, note=note)
+
+    def guard():
+        # Checked again under the save's lock, before anything is written: a changed scope is never saved without
+        # the conversion it prepares.
+        if refused := change.refusal(db, repository):
+            db.rollback()
+            raise error(409, refused, code=change.REFUSED)
+
+    then = f"conversion {on_save.prepares} to be prepared" + (
+        f", superseding conversion {on_save.supersedes}" if on_save.supersedes is not None else "")
+    saved = service.save(db, repository, payload.excluded, payload.reason, if_match, guard=guard, then=then)
+    if saved["unchanged"]:
+        return ScopeSavedResultOut(**saved, note="Nothing saved: the same projects as the current scope, so no "
+                                                 "conversion is created.")
+    job = conversion._launch(db, background_tasks, change.JOB, {
+        "engagement_id": repository.engagement_id, "repository_id": str(repository.id),
+        "scope_version": str(saved["version"]), "run_token": str(uuid.uuid4())})
+    note = (f"Saved. Conversion {on_save.prepares} is being prepared with this scope, from the latest discovery results"
+            + (f"; conversion {on_save.supersedes} is kept, superseded by it." if on_save.supersedes is not None else ".")
+            + "".join(f" {w['message']}" for w in saved.get("warnings") or []))
+    return ScopeSavedResultOut(**saved, conversion=on_save.prepares, supersedes=on_save.supersedes,
+                               prepare_job_execution_id=job, note=note)

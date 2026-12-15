@@ -34,14 +34,21 @@ export interface ConversionScope {
   /** Excluded at the last save, no longer in the repository: dropped out. */
   gone: string[]
   totals: { projects: number; kept: number; excluded: number; workItemsOutOfScope: number; new: number }
-  on_save: { reprepares: number | null; keeps: number | null; note: string }
+  /** What saving a changed scope does: prepares the next conversion, superseding the latest (kept); `refused`: why a
+   * changed scope cannot be saved now, with the offer of a rescan, or null. */
+  on_save: { prepares: number; supersedes: number | null; refused: string | null; note: string }
 }
 
 export interface ScopeSaved {
   version: number
   newlyExcluded: string[]
   reIncluded: string[]
-  reprepare_job_execution_id: string | null
+  /** The same projects as the current scope: nothing saved, nothing created. */
+  unchanged: boolean
+  /** The conversion being prepared with this scope, and the one it supersedes. */
+  conversion: number | null
+  supersedes: number | null
+  prepare_job_execution_id: string | null
   note: string
   /** Saved, with a consequence to know: test projects of kept projects left out (TESTS_LEFT_OUT). */
   warnings?: { code: string; message: string; projects: string[] }[]

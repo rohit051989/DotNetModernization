@@ -1,0 +1,31 @@
+job_name: conversion-rescope
+version: 1
+description: "Prepares a repository's next conversion after its scope changed, from the latest completed discovery results, without running discovery again: only the step that reads the scope, conversion-preparation (36-COPILOT-ENHANCED-CONVERSION.md Part O, app.scope.change)."
+
+parameters:
+  - name: engagement_id
+    type: string
+    required: true
+    description: "The engagement this run belongs to."
+  - name: repository_id
+    type: string
+    required: true
+    description: "UUID of the registered repository whose scope changed."
+  - name: scope_version
+    type: string
+    required: true
+    description: "The version of the saved scope this conversion is prepared with: recorded in its conversion.json, with who changed the scope and when."
+  - name: run_token
+    type: string
+    required: true
+    description: "UUID per scope change, so each is a distinct job instance."
+
+# Why only this step (app.scope.change): conversion-preparation is the one step that reads the scope. Its toolchain
+# check, package plan, both engines' inputs (and an enabled extension's), in-scope.sln, record and stages all follow the
+# projects in scope. The discovery steps before it cover every project whatever the scope, and their latest completed
+# results are reused; the work list marks out-of-scope findings when it is read. The save refuses when those results
+# are not about the code as it is now (a failed scan, a moved checkout), offering a full rescan.
+stub_policy: continue
+
+flow:
+  - step: conversion-preparation

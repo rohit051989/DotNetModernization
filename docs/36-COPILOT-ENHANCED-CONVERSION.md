@@ -809,8 +809,48 @@ as dead code", disabled and marked "coming later". Left untouched means:
   - says in VERIFICATION.md how many projects were left out.
 - **The conversion's record** keeps the scope it was prepared with (`scope` in `conversion.json`).
 
-**Saving a changed scope** prepares a conversion that has not been run yet again, through the same discovery run a
-rescan starts. A conversion already run keeps the scope it was prepared with; the new scope applies to the next one.
+**A scope change** (2026-12-16, `app.scope.change`). Saving a scope that differs from the one saved before always
+prepares the repository's next conversion: the next number, its own branch and worktree, whether or not the current
+conversion has been run. A rescan is unchanged: the full discovery job, which keeps the current conversion's number and
+refreshes it in place when it has not been run.
+
+- **No discovery.** The new conversion is prepared by its own short job, `conversion-rescope`
+  (`backend/app/jobs/conversion-rescope.yaml`), which runs only the steps that read the scope, on the latest completed
+  discovery results. One step reads it: **conversion-preparation**. Everything the scope changes is inside it: the
+  toolchain check (the runtimes the projects in scope need, `app.toolchain`), the package step's plan (the kept
+  projects' packages, frameworks and tests), the inputs of both engines, of a React conversion and of an enabled
+  extension such as the goal workflow (a project left out is not in the model, `collect.py` and `stack.py`), the
+  conversion's own solution and the `OUT-OF-SCOPE.md` notes (`app.scope.files`), the record and runbook, and the stages
+  (`app.engine.stages`). The discovery steps do not read the scope, so their results are reused as they are:
+  impact-analysis covers every project's work items and the model drops those of a project left out when it is
+  built; item-detection and risk-scoring-tier-assignment cover every project; the work list marks a finding out of
+  scope when it is read (`app.results.views`), never stored. The package lookups are the latest discovery's too:
+  their age is not checked again (a rescan answers them afresh); the advisory check still runs.
+- **Refused, offering a rescan** (409 `RESCAN_FIRST`), saving nothing, when those results are not about the code as it
+  is now: the latest discovery run failed (some steps' results would be older than others, `app.results.last_scan`),
+  no discovery has completed, the checkout has moved to another commit since discovery scanned it, or a discovery or
+  a preparation of the repository is running. The scope tab says why and offers **Rescan the repository**; after the
+  rescan the same save prepares the next conversion. The job checks the results again before preparing, in case the
+  checkout moved in between: then it prepares nothing, and the Conversion tab says why.
+- **The previous conversion is kept**, marked `supersededBy` in its `conversion.json` (`{number, reason: "scope
+  changed", scopeVersion, by, on, at}`), never deleted: its branch, worktree, commits, runbook, scope, stages and any
+  verification stay as they are. The Conversion tab shows the current conversion and lists the superseded ones apart,
+  with how many of them were never run, each "superseded by conversion N, scope changed on <date> by <person>".
+- **The new conversion** starts with every stage waiting (review, external preparation where enabled, conversion; an
+  enabled extension's post-check has no result yet). Its `conversion.json` records the scope change that created it
+  (`scopeChange`: `{version, by, on, at, reason, excluded, supersedes}`), and so does `last-prepare.json`
+  (`scopeChange`). The Activity tab records the save ("…; conversion N to be prepared, superseding conversion M") and
+  the preparation ("prepare conversion after scope change").
+- **A save identical to the current scope** (the same projects excluded) saves nothing and creates nothing: the scope's
+  version stays, and no job runs.
+
+Rule 20: the work items, rules, decision sheet, addendum, scope, build and test commands, opening message and runbook do
+not change; only when a conversion is prepared, and which one, changes. The review skill gains two paragraphs, "A
+conversion prepared after a scope change says so" and "An earlier conversion with a different scope", following the
+reviewer's guide. Copilot: applied (`.github/skills/reviewing-the-preparation.md`); the new conversion's inputs are
+generated as any preparation's, with the new scope. Claude Code: applied, the same text
+(`.claude/skills/reviewing-the-preparation/SKILL.md`), through the same model and mechanics. React (both engines):
+applied, the same review skill. Goal workflow: applied; its input set is prepared with the new conversion, unchanged.
 
 **Backlog**, not built:
 

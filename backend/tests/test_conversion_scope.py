@@ -17,7 +17,8 @@ tests run in order: each builds on the scope the one before saved.
 - preparation writes the OUT-OF-SCOPE.md notes (never over a file already there) and one solution of exactly the
   kept projects, spread across several solutions and one in none; the package step runs, building it at the baseline
   and on the branch and testing every kept unit test project; the instructions leave the excluded projects out;
-- saving a changed scope prepares an unrun conversion again; a conversion already run keeps its scope;
+- saving a changed scope prepares the next conversion with the short job's one step (conversion-rescope), whether the
+  current one was run or not; the current one keeps its scope, marked superseded;
 - the verifier builds and tests that solution, at the base commit and on the branch, and the excluded projects'
   tests and findings are not counted;
 - a rescan keeps the scope, flags a new project, and drops an excluded project that is gone.
@@ -386,8 +387,9 @@ class ConversionScopeAtScale(unittest.TestCase):
         projects_of = lambda found: {o[1] for p in found.values() for o in p["occurrences"]}     # noqa: E731
         self.assertEqual(projects_of(everything), {kept_one, left_one})
         self.assertEqual(projects_of(scoped), {kept_one})
-        # Saving now would prepare it again: it has not been run.
-        self.assertEqual(self.client_get()["on_save"]["reprepares"], 1)
+        # Saving a changed scope now would prepare the next conversion, superseding this one, not yet run.
+        on_save = self.client_get()["on_save"]
+        self.assertEqual((on_save["prepares"], on_save["supersedes"]), (2, 1))
 
     def assert_msbuild_builds(self, wt: Path, kept: set[str]) -> None:
         """The real MSBuild reads the conversion's solution: it lists the kept projects, and its build of the solution
@@ -414,47 +416,64 @@ class ConversionScopeAtScale(unittest.TestCase):
         with on(self.ann[1], self.ann[0]):
             return client.request("GET", self.url).json()
 
-    def test_7_saving_a_changed_scope_prepares_an_unrun_conversion_again_and_a_run_one_keeps_its_scope(self):
+    def rescope(self, launched: dict) -> dict:
+        """What the conversion-rescope job a save launched runs: its one step, conversion-preparation, for real."""
+        from app.steps import conversion_preparation
+
+        context = type("Context", (), {"parameters": launched, "database_url": settings.database_url,
+                                       "job_execution_id": str(uuid.uuid4())})()
+        with mock.patch.object(convert, "check_advisories", return_value=[]), \
+                mock.patch.object(siblings, "detect", return_value=[]), stand_in_dotnet([], []):
+            result = conversion_preparation.run(context)
+        self.assertEqual(result.exit_status, "COMPLETED", result.exit_message)
+        attempt = json.loads((convert.conversions_dir(ENGAGEMENT, self.repo.slug) / conversion_preparation.LAST_PREPARE)
+                             .read_text(encoding="utf-8"))
+        self.assertEqual(attempt["status"], "prepared", attempt.get("message"))
+        return convert.record(ENGAGEMENT, self.repo.slug, attempt["number"])
+
+    def test_7_a_changed_scope_prepares_the_next_conversion_whether_the_current_one_was_run_or_not(self):
         launched = []
         back = path(synth.TESTS[0])                                           # re-include one test project
         excluded = {p["path"] for p in self.tree()["projects"] if p["excluded"]} - {back}
         self.assertEqual(scope.problems(self.projects, excluded), [])
         from app.routers import conversion as conversion_router
-        with mock.patch.object(conversion_router, "_launch", side_effect=lambda db, bt, job, params: launched.append(params) or "job-1"):
+        with mock.patch.object(conversion_router, "_launch", side_effect=lambda db, bt, job, params: launched.append((job, params)) or "job-1"):
             saved = self.save(self.ann, excluded, 1).json()
-        self.assertEqual(saved["reprepare_job_execution_id"], "job-1")
+        self.assertEqual((saved["prepare_job_execution_id"], saved["conversion"], saved["supersedes"]), ("job-1", 2, 1))
         self.assertEqual(saved["reIncluded"], [back])
-        self.assertTrue(launched[0]["prepare_conversion"])
-        self.assertNotIn("new_conversion", launched[0])
-        # What that discovery run ends with: the unrun conversion refreshed in place, with the new scope.
-        builds = []
-        with mock.patch.object(convert, "check_advisories", return_value=[]), \
-                mock.patch.object(siblings, "detect", return_value=[]), stand_in_dotnet(builds, []):
-            done = convert.prepare(self.db, ENGAGEMENT, self.repo.slug, when_run="keep", lookups_from_discovery=True)
-        self.assertEqual((done["action"], done["number"]), ("refreshed", 1))
+        job, params = launched[0]
+        self.assertEqual((job, params["scope_version"]), ("conversion-rescope", "2"))
+        # What that job runs: conversion 2, with the new scope; conversion 1 kept with its own, superseded.
+        done = self.rescope(params)
+        self.assertEqual(done["number"], 2)
         self.assertNotIn(back, done["scope"]["excluded"])
         self.assertIn(back, listed(Path(done["worktree"]) / "in-scope.sln"))
-        self.assertTrue(all(b[1] and back in b[1] for b in builds))
         self.assertFalse((Path(done["worktree"]) / back).parent.joinpath("OUT-OF-SCOPE.md").exists())
+        one = convert.record(ENGAGEMENT, self.repo.slug, 1)
+        self.assertIn(back, one["scope"]["excluded"])
+        self.assertEqual(one["supersededBy"]["number"], 2)
 
-        # Run: someone commits on the branch. A new save keeps conversion 1's scope; it applies to the next one.
+        # Run: someone commits on conversion 2's branch. A new save prepares conversion 3; conversion 2 keeps its scope.
         wt = Path(done["worktree"])
         (wt / "src" / "Web" / "converted.txt").write_text("converted\n", encoding="utf-8")
         git(wt, "add", "-A")
         git(wt, "-c", "user.name=Dev", "-c", "user.email=dev@client-a.example", "commit", "-qm", "convert")
         launched.clear()
-        with mock.patch.object(conversion_router, "_launch", side_effect=lambda *a: launched.append(a) or "job-2"):
+        with mock.patch.object(conversion_router, "_launch", side_effect=lambda db, bt, job, params: launched.append((job, params)) or "job-2"):
             again = self.save(self.ann, excluded | {back}, 2).json()
-        self.assertIsNone(again["reprepare_job_execution_id"])
-        self.assertEqual(launched, [])
-        self.assertIn("keeps the scope it was prepared with", again["note"])
-        self.assertEqual(convert.record(ENGAGEMENT, self.repo.slug, 1)["scope"]["excluded"], done["scope"]["excluded"])
+        self.assertEqual((again["prepare_job_execution_id"], again["conversion"], again["supersedes"]), ("job-2", 3, 2))
+        third = self.rescope(launched[0][1])
+        self.assertIn(back, third["scope"]["excluded"])
+        two = convert.record(ENGAGEMENT, self.repo.slug, 2)
+        self.assertEqual(two["scope"]["excluded"], done["scope"]["excluded"])
+        self.assertEqual(two["supersededBy"]["number"], 3)
+        self.assertEqual(convert.status(two)["state"], "run")
 
     def test_8_the_verifier_builds_and_tests_the_conversions_solution_and_does_not_count_the_excluded_projects(self):
         from app.engine import verifier
         from app.engine.verifier import rediscovery
 
-        rec = convert.record(ENGAGEMENT, self.repo.slug, 1)
+        rec = convert.record(ENGAGEMENT, self.repo.slug, 2)    # the one run (test 7)
         left = rec["scope"]["excluded"]
         kept_tests, left_test = [path(synth.TESTS[0]), self.LOOSE], path(synth.TESTS[25])   # Web's, and in no solution
         self.assertIn(left_test, left)
@@ -478,7 +497,7 @@ class ConversionScopeAtScale(unittest.TestCase):
 
         with mock.patch.object(rediscovery, "snapshot", side_effect=lambda *a, **k: next(snaps)), \
                 mock.patch.object(verifier, "build_and_test", side_effect=build_and_test):
-            report = convert.verify(self.db, ENGAGEMENT, self.repo.slug, "conversion/1", refresh_baseline=True)
+            report = convert.verify(self.db, ENGAGEMENT, self.repo.slug, "conversion/2", refresh_baseline=True)
 
         kept = set(self.all) - set(left)
         tip, base = next(b for b in built if b[0] == "clean"), next(b for b in built if b[0] == "measured")
@@ -496,7 +515,7 @@ class ConversionScopeAtScale(unittest.TestCase):
         self.assertTrue(written <= set(report["excludedPaths"]))
         scope_check = next(c for c in report["checks"] if c["id"] == "scope")
         self.assertEqual((scope_check["state"], report["scopeViolations"]), ("pass", []))   # nothing changed in one
-        md = (planner.RUNS / ENGAGEMENT / self.repo.slug / "verification" / "conversion-1" / "VERIFICATION.md").read_text(encoding="utf-8")
+        md = (planner.RUNS / ENGAGEMENT / self.repo.slug / "verification" / "conversion-2" / "VERIFICATION.md").read_text(encoding="utf-8")
         self.assertNotIn("Conversion done with", md)                 # not said which assistant: not named
         self.assertIn("## Conversion scope", md)
         self.assertIn(f"{len(left)} project(s) were left out of this conversion's scope", md)
@@ -543,8 +562,9 @@ class ConversionScopeAtScale(unittest.TestCase):
         self.db.expire_all()
         with mock.patch.object(convert, "check_advisories", return_value=[]),                 mock.patch.object(siblings, "detect", return_value=[]), stand_in_dotnet([], []):
             done = convert.prepare(self.db, ENGAGEMENT, self.repo.slug, when_run="next", lookups_from_discovery=True)
+        n = done["number"]
         both = done["engines"]
-        self.assertEqual((done["number"], both["claude-code"]["instructions"]), (2, claude.INSTRUCTIONS))
+        self.assertEqual((n, both["claude-code"]["instructions"]), (4, claude.INSTRUCTIONS))
         self.assertTrue(all(both[e]["prepared"] for e in ("github-copilot", "claude-code")))
         wt, left = Path(done["worktree"]), done["scope"]["excluded"]
         self.assertTrue((wt / ".github" / "copilot-instructions.md").exists())           # both engines' inputs
@@ -579,7 +599,7 @@ class ConversionScopeAtScale(unittest.TestCase):
             return {"built": True, "buildExit": 0, "projects": {p: {"ran": True, "exit": 0, "total": 4} for p in projects}, "trx": []}
 
         with mock.patch.object(rediscovery, "snapshot", side_effect=lambda *a, **k: json.loads(json.dumps(snapshot))),                 mock.patch.object(verifier, "build_and_test", side_effect=build_and_test):
-            report = convert.verify(self.db, ENGAGEMENT, self.repo.slug, "conversion/2", refresh_baseline=True,
+            report = convert.verify(self.db, ENGAGEMENT, self.repo.slug, f"conversion/{n}", refresh_baseline=True,
                                     assistant="claude-code")
         check = next(c for c in report["checks"] if c["id"] == "scope")
         self.assertEqual(check["state"], "fail")
@@ -587,8 +607,8 @@ class ConversionScopeAtScale(unittest.TestCase):
         self.assertEqual(report["scopeViolations"], [inside])
         self.assertEqual(report["verdict"], "NOT PROVEN")
         self.assertEqual((report["engine"], report["assistant"]), ("claude-code", "claude-code"))
-        self.assertEqual(convert.record(ENGAGEMENT, self.repo.slug, 2)["assistant"]["engine"], "claude-code")
-        md = (planner.RUNS / ENGAGEMENT / self.repo.slug / "verification" / "conversion-2" / "VERIFICATION.md").read_text(encoding="utf-8")
+        self.assertEqual(convert.record(ENGAGEMENT, self.repo.slug, n)["assistant"]["engine"], "claude-code")
+        md = (planner.RUNS / ENGAGEMENT / self.repo.slug / "verification" / f"conversion-{n}" / "VERIFICATION.md").read_text(encoding="utf-8")
         self.assertIn("Conversion done with: Claude Code.", md)
         self.assertIn("## Scope violations", md)
         self.assertIn(f"- `{inside}`", md)

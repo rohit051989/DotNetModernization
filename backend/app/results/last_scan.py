@@ -105,15 +105,20 @@ def waiting_scan(db: Session, repository_id: uuid.UUID) -> dict | None:
 
 
 PREPARATION = "conversion-preparation"
+RESCOPE = "conversion-rescope"
 
 
 def failed_preparation(db: Session, repository_id: uuid.UUID) -> dict | None:
-    """The repository's latest discovery run, when it completed but its conversion-preparation did not prepare: that
+    """The repository's latest discovery run (or preparation after a scope change, conversion-rescope, when that ran
+    later), when it completed but its conversion-preparation did not prepare: that
     step never fails the run (app.steps.conversion_preparation), so its failure is read from the attempt it recorded,
     the last_prepare the owner's machine published (app.results.conversions), for that same run. In failed_scan's shape,
     with `kind` "preparation" and no older results: the Conversion tab says the conversion it shows is the earlier one.
     Never a reason to refuse a preparation (refusal): the next rescan prepares again."""
-    latest = runtime.list_executions(db, job_name=DISCOVERY, repository_id=str(repository_id), limit=1)
+    # The preparation after a scope change runs as its own job (app.scope.change): whichever of the two ran last.
+    latest = sorted(runtime.list_executions(db, job_name=DISCOVERY, repository_id=str(repository_id), limit=1)
+                    + runtime.list_executions(db, job_name=RESCOPE, repository_id=str(repository_id), limit=1),
+                    key=lambda e: e.created_at, reverse=True)
     row = db.get(models.ConversionResult, repository_id)
     attempt = (row.last_prepare if row is not None else None) or {}
     if not latest or attempt.get("status") != "failed" or str(attempt.get("jobExecutionId")) != str(latest[0].id):

@@ -254,6 +254,23 @@ def _write_record(record: dict) -> None:
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 
 
+def record_scope_change(engagement_id: str, slug: str, number: int, previous: int | None, change: dict) -> None:
+    """After a scope change prepared conversion `number` (app.scope.change): its record says the scope change that
+    created it (`scopeChange`: the scope's version, who changed it, from which machine, when and why, and the conversion
+    it supersedes), and the conversion before it, `previous`, is marked superseded by it (`supersededBy`). Nothing else
+    of the previous one changes: its branch, worktree, commits, runbook and stages stay as they are, never deleted."""
+    new = record(engagement_id, slug, number)
+    if new is None:
+        return
+    new["scopeChange"] = {**change, "supersedes": previous}
+    _write_record(new)
+    old = record(engagement_id, slug, previous) if previous is not None else None
+    if old is not None and not old.get("supersededBy"):
+        old["supersededBy"] = {"number": number, "reason": "scope changed", "scopeVersion": change.get("version"),
+                               "by": change.get("by"), "on": change.get("on"), "at": change.get("at")}
+        _write_record(old)
+
+
 def worktree_state(worktree: Path, base: str) -> dict:
     """What has happened in a conversion's worktree since it was prepared, as the one check of whether it has been run
     reads it (not_run_because): {exists, onBaseline (its branch still starts from `base`), commits (on the branch after
@@ -552,7 +569,8 @@ def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, g
       untracked files where the new inputs would be written (named, files_in_the_way);
     - "new" (the command line): refreshes an unrun latest conversion, else starts the next one; untracked files in
       the way raise FilesInTheWay, before anything changes;
-    - "next" (the UI's "Start the next conversion"): always a new conversion; no existing one is changed.
+    - "next" (the UI's "Start the next conversion", and a scope change, app.scope.change): always a new conversion;
+      no existing one is changed (a scope change then marks the one before it superseded, record_scope_change).
 
     The conversion starts from the commit discovery scanned (`repository.ingest_commit_sha`), so its package step,
     instructions and runbook are about the code that was analysed — never from an earlier conversion's baseline.

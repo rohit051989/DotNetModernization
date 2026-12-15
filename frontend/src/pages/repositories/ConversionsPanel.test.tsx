@@ -311,3 +311,53 @@ describe('a failed preparation', () => {
     expect(screen.queryByTestId('conversion-older')).toBeNull()
   })
 })
+
+describe('a scope change', () => {
+  const base = {
+    branch: '', baseline: 'e89bc6a1', baseline_from: null, scanned_at: null, head: null, commits_beyond_inputs: 0, uncommitted: [],
+    worktree: 'D:/runs/wt', prepared_at: '2026-12-16T09:00:00Z', runbook_path: 'D:/runs/RUNBOOK.md', runbook: 'r', opening_message: 'm',
+    package_step: {}, left_for_agent: {}, verify_refusal: null, verification: null, verifying: false, plan: null,
+    superseded_plans: [], one_engine: null,
+    engines: { 'github-copilot': { prepared: true, usable: true, opening: 'first message', runbook: 'runbook' } },
+  }
+  const change = { version: 2, by: 'Ann (ann)', on: 'HOST-A', at: '2026-12-16T09:00:00+00:00', reason: 'pilot: App first', excluded: 1 }
+  const supersededBy = (number: number) => ({ number, reason: 'scope changed', scopeVersion: 2, by: 'Ann (ann)', on: 'HOST-A', at: '2026-12-16T09:00:00+00:00' })
+
+  it('shows the new conversion, says what created it, and lists the superseded ones with how many were never run', async () => {
+    api.listConversions.mockResolvedValue({
+      ...conversions({ at: '2026-12-16T09:00:00Z', status: 'prepared', number: 3, jobExecutionId: 'j3', message: 'x' }),
+      conversions: [
+        { ...base, number: 3, branch: 'conversion/3', state: 'prepared' as const, scope_change: { ...change, supersedes: 2 } },
+        { ...base, number: 2, branch: 'conversion/2', state: 'run' as const, commits_beyond_inputs: 1, superseded_by: supersededBy(3) },
+        { ...base, number: 1, branch: 'conversion/1', state: 'prepared' as const, superseded_by: supersededBy(2) },
+      ],
+      superseded: { count: 2, never_run: 1 },
+      preparation_job: { job_execution_id: 'j3', batch_status: 'COMPLETED' },
+    })
+    render(<ConversionsPanel repositoryId="r" refreshToken={0} />)
+    await act(async () => {})
+    expect(screen.getByTestId('conversion-3')).toBeTruthy()
+    expect(screen.queryByTestId('conversion-2')).toBeNull()                // listed apart, behind the toggle
+    expect(screen.getByTestId('conversion-created-by').textContent).toContain(
+      'a scope change: version 2, scope changed on 2026-12-16 by Ann (ann) (“pilot: App first”); supersedes conversion 2')
+    expect(screen.getByTestId('superseded-never-run').textContent).toContain('1 of them never run')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show 2 superseded conversions' }))
+    })
+    expect(screen.getByTestId('conversion-2').querySelector('[data-testid="conversion-superseded"]')?.textContent)
+      .toBe('superseded by conversion 3, scope changed on 2026-12-16 by Ann (ann)')
+    expect(screen.getByTestId('conversion-1')).toBeTruthy()
+    expect(screen.queryByTestId('rescope-running')).toBeNull()
+  })
+
+  it('says the next conversion is being prepared while the scope change runs, without discovery', async () => {
+    api.listConversions.mockResolvedValue({
+      ...conversions({ at: null, status: 'prepared', number: 1, jobExecutionId: null, message: 'x' }),
+      preparation_job: { job_execution_id: 'j2', batch_status: 'STARTED' },
+    })
+    render(<ConversionsPanel repositoryId="r" refreshToken={0} />)
+    await act(async () => {})
+    expect(screen.getByTestId('rescope-running').textContent).toContain('without discovery running again')
+    expect((screen.getByRole('button', { name: 'Start the next conversion' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+})

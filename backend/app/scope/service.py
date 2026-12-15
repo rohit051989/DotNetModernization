@@ -238,9 +238,14 @@ def owner(path: str, projects: list[str]) -> str | None:
 
 
 def save(db: Session, repository: models.Repository, excluded: list[str], reason: str | None,
-         if_match: str | None) -> dict:
+         if_match: str | None, guard=None, then: str | None = None) -> dict:
     """Saves the scope, or refuses with every problem listed (422 SCOPE_INVALID), a stale copy (409 STALE_COPY) or no
-    version (428). Returns the projects newly excluded and re-included, for the caller's summary."""
+    version (428). Returns the projects newly excluded and re-included, for the caller's summary.
+
+    A selection identical to the current scope (the same projects excluded) saves nothing: `unchanged`, the version as
+    it was, no activity record (app.scope.change: it creates no conversion). `guard()`, when given, is called once the
+    selection is known to change the scope and before anything is written: it raises to refuse the save. `then`: what
+    the save goes on to do, added to its activity record (the conversion it prepares)."""
     db.get(models.Repository, repository.id, with_for_update=True)      # one save at a time, a first one included
     scope = versions.locked(db, models.ConversionScope, repository.id)
     versions.check(db, scope.version if scope else None, if_match, SUBJECT, str(repository.id),
@@ -257,6 +262,12 @@ def save(db: Session, repository: models.Repository, excluded: list[str], reason
         raise errors(422, [{"field": "excluded", **f, "code": "SCOPE_INVALID", "problem": f["code"]} for f in found])
 
     before = (set(scope.excluded_projects) & paths) if scope else set()
+    if wanted == before:
+        db.rollback()
+        return {"newlyExcluded": [], "reIncluded": [], "version": scope.version if scope else 0, "warnings": [],
+                "unchanged": True}
+    if guard is not None:
+        guard()
     who = actors.current() or actors.SYSTEM
     if scope is None:
         scope = models.ConversionScope(repository_id=repository.id, version=0)
@@ -272,10 +283,11 @@ def save(db: Session, repository: models.Repository, excluded: list[str], reason
     warning = tests_warning(tests_left_out(repository, projects, wanted))
     activity.record(db, "save conversion scope", SUBJECT, str(repository.id),
                     summary=f"{len(wanted)} of {len(paths)} project(s) excluded; {len(out_now)} newly excluded, "
-                            f"{len(back_in)} re-included" + (f"; reason: {scope.reason}" if scope.reason else ""))
+                            f"{len(back_in)} re-included" + (f"; reason: {scope.reason}" if scope.reason else "")
+                            + (f"; {then}" if then else ""))
     db.commit()
     return {"newlyExcluded": out_now, "reIncluded": back_in, "version": scope.version,
-            "warnings": [warning] if warning else []}
+            "warnings": [warning] if warning else [], "unchanged": False}
 
 
 def repository_or_404(db: Session, repository_id: uuid.UUID) -> models.Repository:

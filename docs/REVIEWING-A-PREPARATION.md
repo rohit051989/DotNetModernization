@@ -4,7 +4,8 @@ For anyone asked to check a prepared conversion before it is run: a person at an
 working for them. It says what a correct preparation contains, what is missing on purpose, who decides what, and how
 to report a real gap. Read it before judging a preparation; most of what looks missing at first is absent by design.
 
-A conversion is prepared by the last step of a repository's scan (or by "Start the next conversion"). It is a branch
+A conversion is prepared by the last step of a repository's scan (or by "Start the next conversion", or, after its
+scope changed, by the short job `conversion-rescope`, from the latest scan's results). It is a branch
 and a worktree of the repository, the platform's own commits on it, and a folder of records beside it. Nothing in the
 repository is converted yet: the engine (GitHub Copilot or Claude Code) does that when a developer runs it.
 
@@ -336,7 +337,21 @@ Each stage before the conversion has its status on the Conversion tab (waiting, 
 reason, skipped with the reason); the review's findings are listed there, never applied, and its amendments with their
 outcome, who agreed each, and the platform fix each accepted one suggests.
 
+**A conversion prepared after a scope change says so.** Saving a changed scope prepares the next conversion, without a
+new scan: its `conversion.json` has `scopeChange` (the scope's version, who changed it, from which machine, when and
+why, how many projects it leaves out, and `supersedes`, the conversion before it), and so does `last-prepare.json`
+(`scopeChange`, its `message` ending "conversion N superseded"). The conversion before it has `supersededBy` (`number`,
+`reason` "scope changed", `scopeVersion`, `by`, `on`, `at`) and is otherwise unchanged. Its stages start at waiting. Its
+scope, in `conversion.json` (`scope`), the instructions' "Conversion scope" section and `in-scope.sln`, is the scope
+version `scopeChange` names; a difference between them is a gap.
+
 ## What is absent by design, and not a gap
+
+**An earlier conversion with a different scope.** After a scope change, the conversion before it is kept, superseded,
+with its own branch, worktree, commits, scope and stages: never deleted, and never refreshed by a later scan. The
+Conversion tab lists it apart, with how many superseded conversions were never run. Review the current conversion
+against its own scope; a project the earlier one covered and this one leaves out, or the reverse, is not a gap. Its
+package lookups are the latest scan's, as old as that scan: a scope change does not answer them again (a rescan does).
 
 **Design questions are not written into the inputs.** Some resolutions change the design, not only the code (a SOAP
 service becoming a REST API, a UI rewrite, a new hosting model): the catalog flags them "Confirm the design before

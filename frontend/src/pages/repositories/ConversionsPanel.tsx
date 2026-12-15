@@ -190,6 +190,12 @@ function SupersededPlans({ repositoryId, plans, refreshToken, label }: { reposit
   )
 }
 
+/** "scope changed on <date> by <person>", as the records word it (app.scope.change.describe). */
+function scopeChanged(change: { at: string | null; by: string | null }): string {
+  const day = change.at ? change.at.slice(0, 10) : 'an unknown date'
+  return `scope changed on ${day} by ${change.by ?? 'someone'}`
+}
+
 function ConversionCard({
   repositoryId,
   entry,
@@ -240,6 +246,11 @@ function ConversionCard({
           </span>
         )}
         {entry.verifying && <span className="text-[11px] text-sky-700">verifying…</span>}
+        {entry.superseded_by && (
+          <span className="rounded border border-neutral-300 bg-neutral-50 px-1.5 text-[11px] text-neutral-700" data-testid="conversion-superseded">
+            superseded by conversion {entry.superseded_by.number}, {scopeChanged(entry.superseded_by)}
+          </span>
+        )}
         {older && (
           <span className="rounded border border-red-200 bg-red-50 px-1.5 text-[11px] text-red-800" data-testid="conversion-older"
             title="The last preparation failed: this conversion is as an earlier preparation left it.">
@@ -276,6 +287,17 @@ function ConversionCard({
               </span>
             )}
           </dd>
+          {entry.scope_change && (
+            <>
+              <dt className="text-neutral-500">Created by</dt>
+              <dd data-testid="conversion-created-by">
+                a scope change: version {entry.scope_change.version}, {scopeChanged(entry.scope_change)}
+                {entry.scope_change.reason ? ` (“${entry.scope_change.reason}”)` : ''}
+                {entry.scope_change.supersedes ? `; supersedes conversion ${entry.scope_change.supersedes}` : ''}. Prepared from the
+                latest discovery results, without discovery running again.
+              </dd>
+            </>
+          )}
           <dt className="text-neutral-500">Scope</dt>
           <dd data-testid="conversion-scope">
             {entry.scope?.left_out
@@ -486,6 +508,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
   const [message, setMessage] = useState<string | null>(null)
   const [confirmNext, setConfirmNext] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [showSuperseded, setShowSuperseded] = useState(false)
 
   const load = useCallback(() => {
     listConversions(repositoryId)
@@ -500,7 +523,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
     load()
   }, [load, refreshToken])
 
-  const active = running(data?.discovery_job ?? null) || running(data?.verification_job ?? null)
+  const active = running(data?.discovery_job ?? null) || running(data?.preparation_job ?? null) || running(data?.verification_job ?? null)
   useEffect(() => {
     if (!active) return
     const timer = setInterval(load, 5000)
@@ -541,6 +564,10 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
 
   const last = data.last_prepare
   const next = data.next
+  // A scope change keeps the conversion it supersedes: the current ones first, the superseded ones listed apart.
+  const current = data.conversions.filter((c) => !c.superseded_by)
+  const superseded = data.conversions.filter((c) => !!c.superseded_by)
+  const neverRun = data.superseded?.never_run ?? superseded.filter((c) => c.state === 'prepared').length
   const from = next.starts_from ? next.starts_from.slice(0, 8) : 'the repository’s current commit'
   const subject = next.starts_from_subject ? ` (“${next.starts_from_subject}”)` : ''
 
@@ -555,6 +582,12 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
       {running(data.discovery_job) && (
         <p className="rounded border border-sky-200 bg-sky-50 px-2 py-1 text-xs text-sky-800">
           Discovery is running; it prepares the conversion when it ends.
+        </p>
+      )}
+      {running(data.preparation_job ?? null) && (
+        <p className="rounded border border-sky-200 bg-sky-50 px-2 py-1 text-xs text-sky-800" data-testid="rescope-running">
+          The scope changed: the next conversion is being prepared from the latest discovery results, without discovery running
+          again.
         </p>
       )}
       {last && (last.status === 'failed' || last.status === 'kept') && (
@@ -578,7 +611,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
         <button
           type="button"
           onClick={() => setConfirmNext(true)}
-          disabled={busy || running(data.discovery_job) || !!refusal}
+          disabled={busy || running(data.discovery_job) || running(data.preparation_job ?? null) || !!refusal}
           title={refusal ?? undefined}
           className="rounded border border-neutral-300 px-2 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
         >
@@ -593,7 +626,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
       {message && <p className="text-xs text-neutral-600">{message}</p>}
 
       <LimitedList
-        items={data.conversions}
+        items={current}
         name={(entry) => [`Conversion ${entry.number}`, entry.branch]}
         noun="conversions"
         empty={<p className="text-sm text-neutral-400">No conversion prepared yet. Discovery prepares one when it ends.</p>}
@@ -606,7 +639,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
                 repositoryId={repositoryId}
                 entry={entry}
                 refreshToken={refreshToken}
-                defaultOpen={entry === data.conversions[0]}
+                defaultOpen={entry === current[0]}
                 verifyBusy={busy || running(data.verification_job)}
                 onVerify={onVerify}
                 refusal={refusal}
@@ -618,6 +651,39 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
           </div>
         )}
       </LimitedList>
+
+      {superseded.length > 0 && (
+        <div className="space-y-2" data-testid="superseded-conversions">
+          <button type="button" onClick={() => setShowSuperseded(!showSuperseded)} className="text-xs text-violet-700 hover:underline">
+            {showSuperseded ? 'Hide' : 'Show'} {superseded.length} superseded conversion{superseded.length === 1 ? '' : 's'}
+          </button>
+          <span className="ml-2 text-xs text-neutral-500" data-testid="superseded-never-run">
+            {neverRun} of them never run. Each is kept as it was, with its branch, worktree and commits; a scope change superseded it.
+          </span>
+          {showSuperseded && (
+            <LimitedList items={superseded} name={(entry) => [`Conversion ${entry.number}`, entry.branch]} noun="conversions">
+              {(visible) => (
+                <div className="space-y-2 opacity-90">
+                  {visible.map((entry) => (
+                    <ConversionCard
+                      key={entry.number}
+                      repositoryId={repositoryId}
+                      entry={entry}
+                      refreshToken={refreshToken}
+                      defaultOpen={false}
+                      verifyBusy={busy || running(data.verification_job)}
+                      onVerify={onVerify}
+                      refusal={refusal}
+                      assistants={data.assistants && Object.keys(data.assistants).length > 0 ? data.assistants : ENGINE_NAMES}
+                      onChanged={load}
+                    />
+                  ))}
+                </div>
+              )}
+            </LimitedList>
+          )}
+        </div>
+      )}
 
       <SupersededPlans
         repositoryId={repositoryId}

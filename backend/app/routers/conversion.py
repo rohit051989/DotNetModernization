@@ -261,6 +261,7 @@ def get_conversion_evidence(plan_id: uuid.UUID, path: str = Query(..., min_lengt
 _DISCOVERY_JOB = "phase0-repository-discovery"
 _VERIFICATION_JOB = "conversion-verification"
 _BASELINE_JOB = "baseline-verification"
+_RESCOPE_JOB = "conversion-rescope"         # a scope change's preparation, without discovery (app.scope.change)
 
 
 class PrepareWarningsOut(BaseModel):
@@ -281,6 +282,8 @@ class PrepareAttemptOut(BaseModel):
     # A kept conversion's cause: "run" (commits beyond its inputs), "tracked changes" or "collision" (details names
     # the files).
     keptBecause: str | None = None
+    # A preparation after a scope change (app.scope.change): the scope change it was asked for.
+    scopeChange: dict | None = None
 
 
 class VerificationOut(BaseModel):
@@ -319,6 +322,7 @@ class CurrentConversionOut(BaseModel):
     verification_job: JobRefOut | None = None
     last_prepare: PrepareAttemptOut | None = None
     discovery_job: JobRefOut | None = None
+    preparation_job: JobRefOut | None = None    # the latest preparation after a scope change (conversion-rescope)
     held: "ConversionsHeldOut | None" = None
 
 
@@ -376,6 +380,10 @@ class ConversionEntryOut(BaseModel):
     # An installation-specific extension's path (app.extensions), when one is enabled: [{id, name, prepared, notPrepared,
     # needsDecision, runbook, check}], offered straight after preparation, whatever the stage. [] without one.
     extensions: list[dict] = []
+    # A scope change (app.scope.change): the one that created this conversion ({version, by, on, at, reason, excluded,
+    # supersedes}), and the later conversion that superseded this one ({number, reason, scopeVersion, by, on, at}).
+    scope_change: dict | None = None
+    superseded_by: dict | None = None
 
 
 class InstructionOut(BaseModel):
@@ -399,11 +407,19 @@ class NextConversionOut(BaseModel):
     last_scanned_at: str | None = None
 
 
+class SupersededOut(BaseModel):
+    """The conversions a scope change superseded: kept as they are, listed below the current ones."""
+    count: int = 0
+    never_run: int = 0                      # of them, the ones nobody ran (still prepared)
+
+
 class ConversionsOut(BaseModel):
-    conversions: list[ConversionEntryOut]   # newest first
+    conversions: list[ConversionEntryOut]   # newest first, superseded ones included (each says so)
+    superseded: SupersededOut = SupersededOut()
     next: NextConversionOut
     last_prepare: PrepareAttemptOut | None = None
     discovery_job: JobRefOut | None = None
+    preparation_job: JobRefOut | None = None     # the latest preparation after a scope change (conversion-rescope)
     verification_job: JobRefOut | None = None
     other_plans: list[PlanRefOut] = []       # package-step plans not tied to a conversion (experiments)
     held: "ConversionsHeldOut | None" = None  # on another machine: as it last published them
@@ -481,6 +497,7 @@ def get_current_conversion(repository_id: uuid.UUID, db: Session = Depends(get_d
     out = CurrentConversionOut(
         last_prepare=_prepare_attempt(snapshot),
         discovery_job=_job_ref(db, _DISCOVERY_JOB, repository_id),
+        preparation_job=_job_ref(db, _RESCOPE_JOB, repository_id),
         verification_job=_job_ref(db, _VERIFICATION_JOB, repository_id),
         held=held_out)
     if not snapshot["entries"]:
@@ -571,13 +588,16 @@ def list_conversions(repository_id: uuid.UUID, db: Session = Depends(get_db)):
             superseded_plans=[ref(p) for p in mine if p is not current]))
 
     number = (snapshot["entries"][0]["number"] + 1) if snapshot["entries"] else 1
+    superseded = [e for e in entries if e.superseded_by]
     return ConversionsOut(
         conversions=entries,
+        superseded=SupersededOut(count=len(superseded), never_run=sum(1 for e in superseded if e.state == "prepared")),
         next=NextConversionOut(number=number, branch=f"conversion/{number}", starts_from=snapshot["next"]["starts_from"],
                                starts_from_subject=snapshot["next"]["starts_from_subject"], last_scanned=repo.ingest_commit_sha,
                                last_scanned_at=repo.last_scanned_at.isoformat() if repo.last_scanned_at else None),
         last_prepare=_prepare_attempt(snapshot),
         discovery_job=_job_ref(db, _DISCOVERY_JOB, repository_id),
+        preparation_job=_job_ref(db, _RESCOPE_JOB, repository_id),
         verification_job=_job_ref(db, _VERIFICATION_JOB, repository_id),
         other_plans=[ref(p) for p in plans if str(p.id) not in tied],
         held=held_out, assistants=_assistants())

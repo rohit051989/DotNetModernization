@@ -27,14 +27,17 @@ function scopeWith(excluded: string[], version: number): ConversionScope {
     projects,
     gone: [],
     totals: { projects: 4, kept: 4 - excluded.length, excluded: excluded.length, workItemsOutOfScope: 0, new: 0 },
-    on_save: { reprepares: null, keeps: null, note: 'No conversion yet: the first one is prepared with this scope.' },
+    on_save: { prepares: 1, supersedes: null, refused: null, note: 'Saving a changed scope prepares conversion 1, the first, with it.' },
   }
 }
 
-const server = vi.hoisted(() => ({ scope: null as unknown, save: vi.fn() }))
+const server = vi.hoisted(() => ({ scope: null as unknown, save: vi.fn(), rescan: vi.fn() }))
 vi.mock('../../api/scope', () => ({
   getConversionScope: () => Promise.resolve(server.scope),
   saveConversionScope: (...args: unknown[]) => server.save(...args),
+}))
+vi.mock('../../api/repositories', () => ({
+  rescanRepository: (...args: unknown[]) => server.rescan(...args),
 }))
 
 import { ApiError } from '../../api/client'
@@ -114,7 +117,7 @@ describe('RepositoryScopeSection', () => {
     expect(screen.getByTestId('scope-summary').textContent).toContain('Excluding 1 project:Old (4 work items)')
     expect(screen.getByTestId('scope-summary').textContent).toContain('4 work items move out of scope; 0 work items move back into scope.')
     fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Retired next year' } })
-    server.save.mockResolvedValue({ version: 1, newlyExcluded: [P('Old')], reIncluded: [], reprepare_job_execution_id: null, note: 'Saved.' })
+    server.save.mockResolvedValue({ version: 1, newlyExcluded: [P('Old')], reIncluded: [], unchanged: false, conversion: 1, supersedes: null, prepare_job_execution_id: 'job-1', note: 'Saved.' })
     server.scope = scopeWith([P('Old')], 1)
     await click(button('Save scope'))
     expect(server.save).toHaveBeenCalledWith('r', [P('Old')], 'Retired next year', 0)
@@ -134,7 +137,7 @@ describe('RepositoryScopeSection', () => {
     expect(screen.queryByTestId('scope-warnings')).toBeNull()
     await click(button('Save…'))
     expect(within(screen.getByTestId('scope-summary')).getByTestId('scope-tests-left-out')).toBeTruthy()
-    server.save.mockResolvedValue({ version: 1, newlyExcluded: [P('Old')], reIncluded: [], reprepare_job_execution_id: null, note: 'Saved.', warnings: [] })
+    server.save.mockResolvedValue({ version: 1, newlyExcluded: [P('Old')], reIncluded: [], unchanged: false, conversion: 1, supersedes: null, prepare_job_execution_id: 'job-1', note: 'Saved.', warnings: [] })
     await click(button('Save scope'))
     expect(server.save).toHaveBeenCalledWith('r', [P('Old')], null, 0)
   })
@@ -176,5 +179,22 @@ describe('RepositoryScopeSection', () => {
     await click(within(screen.getByTestId('scope-stale')).getByRole('button', { name: 'Reload' }))
     expect(box('Project Web').checked).toBe(false)
     expect(box('Project Old').checked).toBe(true)
+  })
+
+  it('a save the latest discovery results cannot prepare from is refused, offering a rescan', async () => {
+    server.save.mockRejectedValue(new ApiError(409, 'Not saved: the repository has moved since discovery scanned it. Rescan the '
+      + 'repository (the full discovery), then save the scope again.', [], [{ code: 'RESCAN_FIRST' }]))
+    server.rescan.mockResolvedValue({ job_execution_id: 'job-2' })
+    await open()
+    await click(box('Project Old'))
+    await click(button('Save…'))
+    await click(button('Save scope'))
+    const refused = screen.getByTestId('scope-rescan-first')
+    expect(refused.textContent).toContain('moved since discovery scanned it')
+    expect(screen.queryByTestId('scope-stale')).toBeNull()
+    await click(within(refused).getByRole('button', { name: 'Rescan the repository' }))
+    expect(server.rescan).toHaveBeenCalledWith('r')
+    expect(screen.queryByTestId('scope-rescan-first')).toBeNull()
+    expect(box('Project Old').checked).toBe(false)          // the selection is kept for the next save
   })
 })

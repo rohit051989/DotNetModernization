@@ -146,6 +146,30 @@ export interface PrepareAttempt {
   /** A kept conversion's cause: 'run' (commits beyond its inputs), 'tracked changes' or 'collision'; `details` names
    * the files. */
   keptBecause?: string | null
+  /** A preparation after a scope change (conversion-rescope): the scope change it was asked for. */
+  scopeChange?: ScopeChange | null
+}
+
+/** A scope change that created a conversion (36-COPILOT-ENHANCED-CONVERSION.md Part O, "A scope change"). */
+export interface ScopeChange {
+  version: number
+  by: string | null
+  on: string | null
+  at: string | null
+  reason: string | null
+  excluded: number
+  /** The conversion it superseded, kept as it is; absent for the first one. */
+  supersedes?: number | null
+}
+
+/** The later conversion that superseded this one, after a scope change. */
+export interface SupersededBy {
+  number: number
+  reason: string
+  scopeVersion: number | null
+  by: string | null
+  on: string | null
+  at: string | null
 }
 
 export interface ConversionVerification {
@@ -237,6 +261,10 @@ export interface ConversionEntry {
   /** An installation-specific extension's path, when one is enabled on the repository's machine: its runbook section,
    * offered straight after preparation whatever the stage, and its post-check's last result. Empty without one. */
   extensions?: ConversionExtension[]
+  /** The scope change that created this conversion, if one did. */
+  scope_change?: ScopeChange | null
+  /** The later conversion that superseded this one after a scope change: kept, listed with the superseded ones. */
+  superseded_by?: SupersededBy | null
 }
 
 /** One installation-specific extension's path of a conversion. */
@@ -383,8 +411,12 @@ export interface Conversions {
   next: NextConversion
   last_prepare: PrepareAttempt | null
   discovery_job: JobRef | null
+  /** The latest preparation after a scope change (conversion-rescope): no discovery, only conversion-preparation. */
+  preparation_job?: JobRef | null
   verification_job: JobRef | null
   other_plans: PlanRef[]
+  /** The conversions a scope change superseded, and how many of them were never run. */
+  superseded?: { count: number; never_run: number }
   held?: ConversionsHeld | null
   /** The assistants Verify offers here: both engines, and the external tool while this machine enables it. */
   assistants?: Record<string, string>

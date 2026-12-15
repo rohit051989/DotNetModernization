@@ -65,7 +65,7 @@ RULES: dict[tuple[str, str], str] = {
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/external/redact"): OWNER,
     # An installation-specific extension's post-check (app.extensions): reads its worktree and records the result.
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/extensions/{extension_id}/check"): OWNER,
-    # Which of its projects its conversions cover: saving prepares an unrun conversion again, on its machine.
+    # Which of its projects its conversions cover: saving a changed one prepares the next conversion, on its machine.
     ("PUT", "/api/repositories/{repository_id}/scope"): OWNER,
     # The LLM category mapping (38-PATH-CLASSIFICATION.md Part F): reading the agent's answers file, and preparing the
     # pack again, both in the repository's run output.

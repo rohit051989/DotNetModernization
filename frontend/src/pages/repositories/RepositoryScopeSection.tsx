@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
+import { rescanRepository } from '../../api/repositories'
 import { getConversionScope, saveConversionScope } from '../../api/scope'
 import { LimitedList } from '../../components/LimitedList'
 import { useToast } from '../../components/Toast'
@@ -35,6 +36,9 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
   const [reviewing, setReviewing] = useState(false)
   const [refused, setRefused] = useState<ScopeProblem[] | null>(null)
   const [stale, setStale] = useState<string | null>(null)
+  /** Why the latest discovery results cannot prepare a new conversion (RESCAN_FIRST): saved nothing; a rescan is offered. */
+  const [rescanFirst, setRescanFirst] = useState<string | null>(null)
+  const [rescanning, setRescanning] = useState(false)
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [loads, setLoads] = useState(0)
@@ -181,6 +185,9 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
       if (error instanceof ApiError && error.status === 422 && error.code === 'SCOPE_INVALID') {
         setRefused(error.rawDetail as ScopeProblem[])
         setReviewing(false)
+      } else if (error instanceof ApiError && error.status === 409 && error.code === 'RESCAN_FIRST') {
+        setRescanFirst(error.message)
+        setReviewing(false)
       } else if (error instanceof ApiError && error.status === 409) {
         setStale(error.message)
         setReviewing(false)
@@ -189,6 +196,19 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
       }
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function rescan() {
+    setRescanning(true)
+    try {
+      await rescanRepository(repositoryId)
+      setRescanFirst(null)
+      showToast('success', 'Rescan started: the full discovery. Save the scope again once it ends; your selection is kept.')
+    } catch (error) {
+      showToast('error', error instanceof ApiError ? error.message : 'Could not start the rescan.')
+    } finally {
+      setRescanning(false)
     }
   }
 
@@ -246,6 +266,16 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
             }}
           >
             Reload
+          </button>
+        </div>
+      )}
+
+      {rescanFirst && (
+        <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" data-testid="scope-rescan-first">
+          {rescanFirst}{' '}
+          <button type="button" className="text-violet-700 hover:underline disabled:opacity-50" onClick={rescan}
+            disabled={rescanning || !!refusal} title={refusal ?? undefined}>
+            Rescan the repository
           </button>
         </div>
       )}

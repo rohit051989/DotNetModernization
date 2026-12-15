@@ -129,6 +129,9 @@ def local_snapshot(repo: models.Repository) -> dict:
             "package_step": rec.get("packageStep") or {}, "left_for_agent": rec.get("leftForAgent") or {},
             "verify_refusal": convert.verify_refusal(rec), "verification": _verification(rec, s),
             "plan_id": rec.get("planId"),
+            # A scope change (app.scope.change): the one that created this conversion, and the later conversion that
+            # superseded this one, each {version, by, on, at, ...}; None when neither happened.
+            "scope_change": rec.get("scopeChange"), "superseded_by": rec.get("supersededBy"),
             # The scope it was prepared with (36-COPILOT-ENHANCED-CONVERSION Part O): kept once it has been run.
             "scope": {"left_out": len((rec.get("scope") or {}).get("excluded") or []),
                       "projects": (rec.get("scope") or {}).get("projects"),

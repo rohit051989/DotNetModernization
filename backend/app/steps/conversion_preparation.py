@@ -23,8 +23,13 @@ the branch and worktree, the package step, the engine's inputs under .github, an
   (packages.config on .NET 5 and later), are not instructions the engine follows: it is told not to make them. The
   preparation completes, and `incomplete` names each one, for the Conversion tab.
 
+- After a scope change it is the only step of its own short job, conversion-rescope (app.scope.change): it prepares the
+  next conversion from the latest completed discovery results, always a new one, records in it the scope change that
+  created it, marks the conversion before it superseded, and records the change on the Activity tab. It first checks
+  again that those results are still about the code as it is now; if not, it prepares nothing and says why.
+
 Parameters: `prepare_conversion` (default true; the verifier's isolated re-discovery sets false), `new_conversion`
-(default false).
+(default false), `scope_version` (set by conversion-rescope only: the saved scope's version).
 """
 import datetime
 import json
@@ -69,7 +74,7 @@ def problem(error: Exception) -> tuple[str, list[str]]:
         return (f"Refused, {what}: {len(findings)} finding(s) in {len(files)} file(s). Nothing was written.", details)
     from app.engine.convert import ResultsMixed
 
-    if isinstance(error, ResultsMixed):      # already a sentence that says what to do
+    if isinstance(error, (ResultsMixed, scope_change_refused)):      # already a sentence that says what to do
         return str(error), []
     lines = [line for line in str(error).splitlines() if line.strip()] or [""]
     return f"{type(error).__name__}: {lines[0]}"[:300], [line.strip() for line in lines[1:]]
@@ -98,6 +103,25 @@ def _check_toolchain(db, repository) -> None:
         db.rollback()
 
 
+class scope_change_refused(RuntimeError):     # noqa: N801 - read as a sentence where it is raised
+    """The latest discovery results are not about the code as it is now: no conversion prepared after a scope change."""
+
+
+def _record_scope_change(db, repository, number: int, previous: int | None, change: dict) -> None:
+    """The new conversion's record says the scope change that created it; the one before it is marked superseded by
+    it (app.engine.convert.record_scope_change); and the Activity tab records it, as the platform's own work."""
+    from app.auth import activity
+    from app.engine import convert
+    from app.scope import change as scope_change
+
+    convert.record_scope_change(repository.engagement_id, repository.slug, number, previous, change)
+    activity.record(db, "prepare conversion after scope change", "conversion_scope", str(repository.id),
+                    summary=f"conversion {number} prepared with scope version {change['version']} "
+                            f"({scope_change.describe(change)})"
+                            + (f"; conversion {previous} kept, superseded by it" if previous is not None else ""))
+    db.commit()
+
+
 def run(context: StepContext) -> StepResult:
     params = context.parameters
     if params.get("prepare_conversion", True) in (False, "false", "False", 0):
@@ -110,15 +134,30 @@ def run(context: StepContext) -> StepResult:
 
     engine = make_engine(context.database_url)
     db = sessionmaker(bind=engine)()
-    attempt = {"at": _now(), "jobExecutionId": context.job_execution_id, "newConversion": bool(params.get("new_conversion"))}
+    rescope = params.get("scope_version") not in (None, "")
+    attempt = {"at": _now(), "jobExecutionId": context.job_execution_id,
+               "newConversion": rescope or params.get("new_conversion") in (True, "true", "True", 1)}
     repository = None
     try:
         repository = db.get(models.Repository, repository_id)
         if repository is None:
             return StepResult(exit_status="NOOP", exit_message=f"repository '{repository_id}' does not exist")
+        change, previous = None, None
+        if rescope:
+            from app.scope import change as scope_change
+
+            # The save checked this; the checkout may have moved since. Prepared from results about other code, never.
+            if refused := scope_change.refusal(db, repository, running_ok=True):
+                raise scope_change_refused(refused.replace("Not saved: ", "Not prepared: ", 1))
+            change = scope_change.of_scope(db, repository)
+            attempt["scopeChange"] = change
+            previous = (convert.records(repository.engagement_id, repository.slug) or [{}])[-1].get("number")
         _check_toolchain(db, repository)
+        # A rescan's preparation refreshes an unrun conversion (keep); "Start the next conversion" and a scope change
+        # always make a new one (next). A scope change reuses the latest discovery's package lookups, as it reuses the
+        # rest of its results: their age is not checked again (a rescan answers them afresh); advisories still are.
         result = convert.prepare(db, repository.engagement_id, repository.slug,
-                                 when_run="next" if params.get("new_conversion") in (True, "true", "True", 1) else "keep",
+                                 when_run="next" if attempt["newConversion"] else "keep",
                                  lookups_from_discovery=True)
         step = result.get("packageStep") or {}
         attempt.update(status=result["action"], number=result.get("number"), branch=result.get("branch"),
@@ -137,6 +176,10 @@ def run(context: StepContext) -> StepResult:
             # Changes the engine is told not to make for want of an instruction, each named: the person preparing the
             # conversion sees the inputs are incomplete before running it.
             attempt["incomplete"] = result["incompleteInputs"]
+        if change is not None and result["action"] == "prepared":
+            _record_scope_change(db, repository, result["number"], previous, change)
+            if previous is not None:
+                attempt["message"] += f"; conversion {previous} superseded"
         record_attempt(repository.engagement_id, repository.slug, attempt)
         shared_conversions.publish_after_step(db, repository)
         return StepResult(exit_status="COMPLETED", exit_message=attempt["message"])
