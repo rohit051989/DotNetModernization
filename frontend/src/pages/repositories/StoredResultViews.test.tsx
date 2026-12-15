@@ -195,7 +195,7 @@ describe('stored result views', () => {
       expect(screen.getByText('24 work items')).toBeTruthy()
       expect(screen.getByText('1 not applicable for this engagement')).toBeTruthy()
       expect(screen.getAllByText('not applicable for this engagement')).toHaveLength(1)
-      expect(screen.getAllByText('WCF service')).toHaveLength(19)
+      expect(screen.getAllByText('WCF service')).toHaveLength(9)          // a page of 10 rows, one of them the other item
     } finally {
       server.totals = before.totals
       server.work[0] = before.row
@@ -203,15 +203,19 @@ describe('stored result views', () => {
     }
   })
 
-  it('the work list shows 20 rows with their first files, and asks for more when told to', async () => {
+  it('the work list shows 10 rows with their first files, and asks for more when told to', async () => {
     await show(<StoredWorkListView artifactId="w" head={{ summary: { found: 25 } }} localPath={null} />)
-    expect(screen.getAllByText('WCF service')).toHaveLength(20)
+    expect(screen.getAllByText('WCF service')).toHaveLength(10)
     expect(screen.getByText('50 occurrences')).toBeTruthy()
     expect(screen.getByText('src/P0/A.cs:3')).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show 10 more · 15 remaining' }))
+    })
+    expect(screen.getAllByText('WCF service')).toHaveLength(20)
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: '+5 more' }))
     })
     expect(screen.getAllByText('WCF service')).toHaveLength(25)
-    expect(server.calls.filter((c) => c.startsWith('work'))).toEqual(['work:0:20', 'work:20:5'])
+    expect(server.calls.filter((c) => c.startsWith('work'))).toEqual(['work:0:10', 'work:10:10', 'work:20:5'])
   })
 })

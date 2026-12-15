@@ -56,7 +56,10 @@ describe('RepositoryTestsSection', () => {
     const project = (await screen.findByText('src/A/A.csproj')).closest('tr')!
     expect([...project.querySelectorAll('sup')].map((s) => s.textContent)).toEqual(['1', '2'])
 
-    // A file past the first 20 keeps its number once shown.
+    // A file past the first page keeps its number once shown.
+    await act(async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Show 10 more · 15 remaining' }))
+    })
     await act(async () => {
       fireEvent.click(await screen.findByRole('button', { name: '+5 more' }))
     })

@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
 from app import platform_version
+from app.config import settings
 from app.db import SessionLocal
 
 router = APIRouter(prefix="/api", tags=["Health"])
@@ -12,7 +13,7 @@ router = APIRouter(prefix="/api", tags=["Health"])
 
 class HealthStatus(BaseModel):
     model_config = ConfigDict(
-        json_schema_extra={"examples": [{"status": "ok", "database": "connected", "version": "0.3.0"}]}
+        json_schema_extra={"examples": [{"status": "ok", "database": "connected", "version": "0.3.0", "list_page_size": 10}]}
     )
 
     status: Literal["ok"] = Field(description="Always 'ok' — the process is up and answering requests.")
@@ -20,6 +21,7 @@ class HealthStatus(BaseModel):
         description="Result of a real `SELECT 1` against the database, checked on every call."
     )
     version: str = Field(description="The running API version.")
+    list_page_size: int = Field(default=10, description="LIST_PAGE_SIZE: how many items a list shows before 'Show more', and the size above which it gets a filter box. The UI reads it once at start.")
     platform_update: str | None = Field(default=None, description="Set once the admin has updated the database while "
                                                                   "this backend runs (app.platform_version): what to do. "
                                                                   "Until then, this backend refuses changes.")
@@ -50,4 +52,4 @@ def health() -> HealthStatus:
 
     changed = platform_version.updated()
     return HealthStatus(status="ok", database=database_status, version="0.3.0",
-                        platform_update=changed["message"] if changed else None)
+                        list_page_size=settings.list_page_size, platform_update=changed["message"] if changed else None)

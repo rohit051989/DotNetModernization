@@ -37,6 +37,8 @@ export interface HealthStatus {
   status: string
   database: 'connected' | 'error'
   version: string
+  /** The backend's LIST_PAGE_SIZE: items a list shows before "Show more", and the size above which it gets a filter box. */
+  list_page_size?: number
   /** Set once the admin has updated the database while this backend runs: what to do. It refuses changes until then. */
   platform_update?: string | null
 }

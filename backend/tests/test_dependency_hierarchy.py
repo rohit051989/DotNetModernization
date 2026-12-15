@@ -95,13 +95,15 @@ class HierarchyReadTests(unittest.TestCase):
         web = out.roots[0]
         self.assertEqual((web.kind, web.child_count, web.referenced_by), ("application", 26, 0))
 
-    def test_children_come_twenty_at_a_time_projects_first(self):
+    def test_children_come_a_page_at_a_time_projects_first(self):
+        # A page is LIST_PAGE_SIZE (10 by default); the node has 26 children, so the first page is full.
+        page = service.PAGE
         first = service.children(self.db, self.rid, "project:src/Web/Web.csproj", service.View())
-        self.assertEqual((first.total, len(first.items)), (26, 20))
+        self.assertEqual((first.total, len(first.items)), (26, min(page, 26)))
         self.assertEqual(first.items[0].node.name, "Shared")
         self.assertEqual((first.items[0].edge.kind, first.items[0].edge.declared_line), ("project_reference", 7))
-        rest = service.children(self.db, self.rid, "project:src/Web/Web.csproj", service.View(), offset=20)
-        self.assertEqual(len(rest.items), 6)
+        rest = service.children(self.db, self.rid, "project:src/Web/Web.csproj", service.View(), offset=len(first.items))
+        self.assertEqual(len(rest.items), min(page, 26 - len(first.items)))
         self.assertFalse({i.node.id for i in first.items} & {i.node.id for i in rest.items})
 
     def test_a_shared_library_is_one_node_that_says_how_many_reference_it(self):

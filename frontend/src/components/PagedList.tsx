@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { LIST_PAGE, ListControls } from './LimitedList'
+import { listPage } from '../listSettings'
+import { ListControls } from './LimitedList'
 
 /** One page of a list the server pages (backend app.results.paging): the items before the filter box's text
  * (`total`), those it matches (`matching`), and the page itself. */
@@ -41,17 +42,15 @@ interface PagedOptions<T> {
   onTermChange?: (term: string) => void
   /** Replaces the filter box's placeholder. */
   placeholder?: string
-  /** Shows the filter box whatever the list's size (it is otherwise shown for more than one page). */
-  alwaysFilter?: boolean
 }
 
 /**
- * LimitedList for a list the server pages: the first 20 items, then "+N more", "Show 20 more · N remaining" and
- * "Show all", each asking the server for what is needed; "Show less" returns to 20. A list of more than 20 gets a
- * filter box, matched by the server, so one item among thousands is found without loading them. `resetKey` names
+ * LimitedList for a list the server pages: the first page of items (10 by default), then "+N more", "Show 10 more · N
+ * remaining" and "Show all", each asking the server for what is needed; "Show less" returns to the first page. A list
+ * of more than a page gets a filter box, matched by the server, so one item among thousands is found without loading them. `resetKey` names
  * what the list is of (a repository, a checkbox's state): when it changes, the list starts again.
  */
-export function usePagedList<T>(load: PageLoader<T>, resetKey: string, { noun = 'items', initial = null, filterable = true, onTermChange, placeholder, alwaysFilter = false }: PagedOptions<T> = {}) {
+export function usePagedList<T>(load: PageLoader<T>, resetKey: string, { noun = 'items', initial = null, filterable = true, onTermChange, placeholder }: PagedOptions<T> = {}) {
   const [items, setItems] = useState<T[]>(initial?.items ?? [])
   const [total, setTotal] = useState<number | null>(initial ? initial.total : null)
   const [matching, setMatching] = useState(initial?.matching ?? 0)
@@ -103,7 +102,7 @@ export function usePagedList<T>(load: PageLoader<T>, resetKey: string, { noun = 
     }
     setItems([])
     setTotal(null)
-    void fetchPage('', 0, LIST_PAGE, false)
+    void fetchPage('', 0, listPage(), false)
   }, [resetKey, fetchPage])
 
   // The filter box's text, once typing pauses.
@@ -113,13 +112,14 @@ export function usePagedList<T>(load: PageLoader<T>, resetKey: string, { noun = 
     const timer = setTimeout(() => {
       setTerm(value)
       termChanged.current?.(value)
-      void fetchPage(value, 0, LIST_PAGE, false)
+      void fetchPage(value, 0, listPage(), false)
     }, DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [filter, term, fetchPage])
 
   const remaining = Math.max(matching - items.length, 0)
-  const showFilter = filterable && (alwaysFilter ? (total ?? 0) > 0 : (total ?? 0) > LIST_PAGE)
+  // Only a list of more than one page gets a filter box: one of a page or fewer is all in view already.
+  const showFilter = filterable && (total ?? 0) > listPage()
 
   const filterBox = showFilter ? (
     <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -149,15 +149,15 @@ export function usePagedList<T>(load: PageLoader<T>, resetKey: string, { noun = 
     error,
     filterBox,
     noMatch,
-    reload: () => void fetchPage(term, 0, Math.max(items.length, LIST_PAGE), false),
+    reload: () => void fetchPage(term, 0, Math.max(items.length, listPage()), false),
     controls: (
       <ListControls
         remaining={remaining}
-        expanded={items.length > LIST_PAGE}
+        expanded={items.length > listPage()}
         onMore={(n) => void fetchPage(term, items.length, n, true)}
         onAll={() => void fetchPage(term, items.length, remaining, true)}
         onLess={() => {
-          setItems((current) => current.slice(0, LIST_PAGE))
+          setItems((current) => current.slice(0, listPage()))
         }}
       />
     ),

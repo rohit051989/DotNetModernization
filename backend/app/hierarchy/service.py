@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.hierarchy.schemas import (
     ChildOut,
     ChildrenOut,
@@ -34,7 +35,10 @@ from app.hierarchy.schemas import (
 from app.results.paging import PageOut, PageParams, page
 
 SHOWS = ("all", "internal", "external", "projects")
-PAGE = 20
+# A page of children (and the first page of a node's parents): the platform-wide list page size (LIST_PAGE_SIZE).
+PAGE = settings.list_page_size
+# The most matches the graph's find box returns. A result cap, not a page, so it does not follow LIST_PAGE_SIZE.
+SEARCH_MATCHES = 20
 TYPE_ORDER = {"project": 0, "package": 1, "assembly": 2}
 
 
@@ -239,7 +243,7 @@ def search(db: Session, repository_id: uuid.UUID, query: str, view: View) -> Sea
     rows = db.execute(text(f"""
         SELECT {_NODE_COLUMNS} FROM hierarchy_nodes n WHERE n.repository_id = :rid AND lower(n.name) LIKE :p
         ORDER BY (lower(n.name) = :exact) DESC, CASE n.node_type WHEN 'project' THEN 0 WHEN 'package' THEN 1 ELSE 2 END, lower(n.name), n.node_id
-        LIMIT :limit"""), {"rid": repository_id, "p": pattern, "exact": query.strip().lower(), "limit": PAGE}).all()
+        LIMIT :limit"""), {"rid": repository_id, "p": pattern, "exact": query.strip().lower(), "limit": SEARCH_MATCHES}).all()
     if not rows:
         return SearchOut(query=query, total=total, matches=[])
 

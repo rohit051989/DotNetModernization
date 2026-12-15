@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { HierarchyChild, HierarchyEdgeKind, HierarchyNode } from '../../../types/hierarchy'
+import { resetListPage, setListPage } from '../../../listSettings'
 import { addChildren, collapse, expand, initialState, needsLoad, pin, showMore, visibleGraph } from './structureModel'
 
 function node(id: string, extra: Partial<HierarchyNode> = {}): HierarchyNode {
@@ -79,21 +80,35 @@ describe('structureModel', () => {
     expect(visibleGraph(state).nodes.map((n) => n.id)).toContain(SHARED)
   })
 
-  it('shows the first 20 children, then "+N more", 20 more at a time', () => {
+  it('shows the first 10 children, then "+N more", 10 more at a time', () => {
     const many = Array.from({ length: 45 }, (_, i) => child(WEB, `package:p${String(i).padStart(2, '0')}@1.0.0`, 'package_reference'))
-    let state = addChildren(expand(initialState(roots), WEB), WEB, 45, many.slice(0, 20))
-    expect(visibleGraph(state).nodes).toHaveLength(22)
-    expect(visibleGraph(state).more).toEqual({ [WEB]: 25 })
+    let state = addChildren(expand(initialState(roots), WEB), WEB, 45, many.slice(0, 10))
+    expect(visibleGraph(state).nodes).toHaveLength(12)
+    expect(visibleGraph(state).more).toEqual({ [WEB]: 35 })
     state = showMore(state, WEB)
     expect(needsLoad(state, WEB)).toBe(true)
-    state = addChildren(state, WEB, 45, many.slice(20, 40))
-    expect(visibleGraph(state).more).toEqual({ [WEB]: 5 })
-    expect(visibleGraph(state).nodes).toHaveLength(42)
+    state = addChildren(state, WEB, 45, many.slice(10, 20))
+    expect(visibleGraph(state).more).toEqual({ [WEB]: 25 })
+    expect(visibleGraph(state).nodes).toHaveLength(22)
+  })
+
+  it('shows as many children at a time as the configured list size', () => {
+    setListPage(4)
+    try {
+      const many = Array.from({ length: 9 }, (_, i) => child(WEB, `package:p${i}@1.0.0`, 'package_reference'))
+      let state = addChildren(expand(initialState(roots), WEB), WEB, 9, many.slice(0, 4))
+      expect(visibleGraph(state).more).toEqual({ [WEB]: 5 })
+      state = showMore(state, WEB)
+      state = addChildren(state, WEB, 9, many.slice(4, 8))
+      expect(visibleGraph(state).more).toEqual({ [WEB]: 1 })
+    } finally {
+      resetListPage()
+    }
   })
 
   it('a pinned child shows beyond the first page, as a search reveals it', () => {
     const many = Array.from({ length: 30 }, (_, i) => child(WEB, `package:p${i}@1.0.0`, 'package_reference'))
-    let state = addChildren(expand(initialState(roots), WEB), WEB, 30, many.slice(0, 20))
+    let state = addChildren(expand(initialState(roots), WEB), WEB, 30, many.slice(0, 10))
     state = pin(state, WEB, many[27])
     expect(visibleGraph(state).nodes.map((n) => n.id)).toContain('package:p27@1.0.0')
   })

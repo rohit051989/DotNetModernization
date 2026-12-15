@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { listPage } from '../listSettings'
 
-/** How many items a list shows before it is asked for more (release 6). */
-export const LIST_PAGE = 20
+// How many items a list shows before it is asked for more, and the size above which it gets a filter box: the
+// backend's LIST_PAGE_SIZE (default 10), in listSettings: read with listPage() where it is used.
 
 interface LimitOptions<T> {
-  /** The names a person sees for an item: what the filter box matches on. With it, a list of more than LIST_PAGE
-   * items gets a filter box. */
+  /** The names a person sees for an item: what the filter box matches on. With it, a list of more than one page
+   * gets a filter box. */
   name?: (item: T) => string | readonly (string | null | undefined)[] | null | undefined
   /** What the items are, for the filter box's label and the empty-result line: "projects", "SOAP calls". */
   noun?: string
@@ -31,9 +32,9 @@ function names<T>(item: T, name: NonNullable<LimitOptions<T>['name']>): string {
  * none), and the line for a filter that matches nothing. LimitedList is this hook, rendered.
  */
 export function useLimitedList<T>(items: readonly T[], { name, noun = 'items' }: LimitOptions<T> = {}) {
-  const [shown, setShown] = useState(LIST_PAGE)
+  const [shown, setShown] = useState(listPage())
   const [filter, setFilter] = useState('')
-  const filterable = name !== undefined && items.length > LIST_PAGE
+  const filterable = name !== undefined && items.length > listPage()
   const term = filterable ? filter.trim().toLowerCase() : ''
   const matching = useMemo(() => (term && name ? items.filter((item) => names(item, name).includes(term)) : [...items]), [items, name, term])
   const visible = matching.slice(0, shown)
@@ -46,7 +47,7 @@ export function useLimitedList<T>(items: readonly T[], { name, noun = 'items' }:
         value={filter}
         onChange={(e) => {
           setFilter(e.target.value)
-          setShown(LIST_PAGE)
+          setShown(listPage())
         }}
         placeholder={`Filter ${items.length} ${noun}…`}
         aria-label={`Filter ${noun}`}
@@ -69,20 +70,21 @@ export function useLimitedList<T>(items: readonly T[], { name, noun = 'items' }:
     controls: (
       <ListControls
         remaining={remaining}
-        expanded={shown > LIST_PAGE}
+        expanded={shown > listPage()}
         onMore={(n) => setShown((s) => s + n)}
         onAll={() => setShown(matching.length)}
-        onLess={() => setShown(LIST_PAGE)}
+        onLess={() => setShown(listPage())}
       />
     ),
-    hasControls: remaining > 0 || shown > LIST_PAGE,
+    hasControls: remaining > 0 || shown > listPage(),
   }
 }
 
 /**
- * Any list in the UI: its first 20 items, then, below it, "+N more" when 20 or fewer remain, or "Show 20 more · N
- * remaining" with "Show all" when more do; once more are shown, "Show less" returns to 20. A list of more than 20
- * items with names gets a filter box that matches on them, so one item among hundreds is found without paging.
+ * Any list in the UI: its first page of items (10 by default), then, below it, "+N more" when a page or fewer
+ * remain, or "Show 10 more · N remaining" with "Show all" when more do; once more are shown, "Show less" returns to
+ * the first page. A list of more than a page of items with names gets a filter box that matches on them, so one item
+ * among hundreds is found without paging; a list of a page or fewer has none.
  * A grouped summary line passed as an item counts as one; a list nested inside an item is limited on its own.
  */
 export function LimitedList<T>({ items, children, name, noun, empty, className }: LimitedListProps<T>) {
@@ -115,15 +117,15 @@ export function ListControls({
   const button = 'text-xs text-violet-600 hover:text-violet-800 hover:underline'
   return (
     <div className="mt-1.5 flex flex-wrap items-center gap-3">
-      {remaining > 0 && remaining <= LIST_PAGE && (
+      {remaining > 0 && remaining <= listPage() && (
         <button type="button" onClick={onAll} className={button}>
           +{remaining} more
         </button>
       )}
-      {remaining > LIST_PAGE && (
+      {remaining > listPage() && (
         <>
-          <button type="button" onClick={() => onMore(LIST_PAGE)} className={button}>
-            Show {LIST_PAGE} more · {remaining} remaining
+          <button type="button" onClick={() => onMore(listPage())} className={button}>
+            Show {listPage()} more · {remaining} remaining
           </button>
           <button type="button" onClick={onAll} className={button}>
             Show all

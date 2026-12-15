@@ -3,7 +3,8 @@ import { getSignalIndex } from '../../api/items'
 import type { SignalIndexEntry, SignalReference } from '../../types/items'
 import { EmptyState } from '../../components/EmptyState'
 import { IdentifierText } from '../../components/IdentifierText'
-import { LIST_PAGE, LimitedList } from '../../components/LimitedList'
+import { LimitedList } from '../../components/LimitedList'
+import { listPage } from '../../listSettings'
 import { ExclusionOnlyBadge, SignalStateBadge, UnregisteredBadge } from '../../components/Badge'
 
 type ReferencedFilter = 'all' | 'referenced' | 'unreferenced'
@@ -165,7 +166,7 @@ export function SignalIndexView({ refreshToken, selectedSignal, onSelectSignal, 
       setSearch('')
       return
     }
-    if (filtered.findIndex((e) => e.name === target) >= LIST_PAGE && search !== target) {
+    if (filtered.findIndex((e) => e.name === target) >= listPage() && search !== target) {
       // The table shows its first rows only; searching for the signal brings
       // it into them, and this effect runs again and scrolls.
       setSearch(target)

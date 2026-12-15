@@ -75,6 +75,10 @@ class Settings(BaseSettings):
     # per-repository overrides live in the database (python -m app.workflow.time_limits).
     step_timeout_seconds: int = 3600
     step_stall_seconds: int = 900
+    # How many items a list shows before "Show more", and the size above which a list gets a filter box: one number
+    # for both, so the UI and every server-paged list agree (app.results.paging, the UI's LimitedList and PagedList).
+    # Optional, default 10. The UI reads it from /api/health. At most 500, the most one request may ask for.
+    list_page_size: int = Field(default=10, ge=1, le=500)
     # A step that waits for something outside the platform (the LLM category mapping's answers): how often this
     # backend checks whether it is resolved (app.workflow.waiting), and how many days the LLM step waits before the
     # execution continues without its answers. Optional, with these defaults.
