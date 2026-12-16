@@ -4,7 +4,7 @@ Two roles:
 - admin: everything, including the catalog, users, engagements, decisions and confirmations;
 - developer: registers repositories, and acts on the ones they own.
 
-A repository's owner (the developer who registered it) may rescan it, edit it, prepare and verify its conversions, save its conversion scope,
+A repository's owner (the developer who registered it) may rescan it, edit it, prepare and verify its conversions, remove a superseded one nobody ran, save its conversion scope,
 resume or stop its jobs, and delete it (restoring a soft-deleted one is an admin's, CLAUDE.md rule 7). Everyone else sees it read-only. A repository with no owner yet (registered
 before sign-in existed) is acted on only by an admin, until one assigns an owner.
 
@@ -55,6 +55,8 @@ RULES: dict[tuple[str, str], str] = {
     ("POST", "/api/repositories/{repository_id}/deletion"): OWNER,
     ("POST", "/api/repositories/{repository_id}/conversions"): OWNER,
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/verify"): OWNER,
+    # A superseded conversion nobody ran: its worktree and branch, on its machine (app.engine.convert.remove_superseded).
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/removal"): OWNER,
     # Builds and tests its npm projects, on its machine.
     ("POST", "/api/repositories/{repository_id}/baseline-verification"): OWNER,
     # The stages before the conversion (app.engine.stages): Check result reads the evidence in its worktree; a skip,
@@ -86,6 +88,7 @@ ON_ITS_MACHINE = {
     ("POST", "/api/repositories/{repository_id}/deletion"),
     ("POST", "/api/repositories/{repository_id}/conversions"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/verify"),
+    ("POST", "/api/repositories/{repository_id}/conversions/{number}/removal"),
     ("POST", "/api/repositories/{repository_id}/baseline-verification"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/check"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/{stage}/skip"),

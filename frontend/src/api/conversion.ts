@@ -1,6 +1,6 @@
 import { api, apiUrl } from './client'
 import type { ConversionEngine } from '../types/catalog'
-import type { ConversionInstruction, ConversionStage, Conversions, ExtensionCheck, RepositoryConversion, StageName } from '../types/conversion'
+import type { ConversionInstruction, ConversionRemoved, ConversionStage, Conversions, ExtensionCheck, RepositoryConversion, StageName } from '../types/conversion'
 
 /** The repository's conversion plan (the newest, or `planId`), its units in
  * order, and the test results before and after. 409 until a plan exists. */
@@ -38,6 +38,15 @@ export function verifyConversion(repositoryId: string, number: number, assistant
   return api.post<{ job_execution_id: string }>(
     `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/verify`,
     { assistant },
+  )
+}
+
+/** Removes a superseded conversion nobody ran: its worktree and branch are deleted, its record stays, marked removed.
+ * `confirm` repeats its number: the server refuses a confirmation that names another. */
+export function removeSupersededConversion(repositoryId: string, number: number) {
+  return api.post<{ number: number; branch: string; worktree: string; removed: ConversionRemoved }>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/removal`,
+    { confirm: number },
   )
 }
 

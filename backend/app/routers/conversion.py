@@ -340,7 +340,7 @@ class ConversionEntryOut(BaseModel):
     """One conversion of the repository, as the Conversion section lists it."""
     number: int
     branch: str
-    state: str                          # prepared, run or verified
+    state: str                          # prepared, run, verified or removed (a superseded one nobody ran)
     baseline: str                       # the commit it starts from
     baseline_from: str | None = None    # "the commit discovery scanned", "the --baseline given", ...
     scanned_at: str | None = None
@@ -384,6 +384,9 @@ class ConversionEntryOut(BaseModel):
     # supersedes}), and the later conversion that superseded this one ({number, reason, scopeVersion, by, on, at}).
     scope_change: dict | None = None
     superseded_by: dict | None = None
+    # Removed from the Conversion tab (app.engine.convert.remove_superseded): {by, on, at, worktree, branch}. Its
+    # worktree and branch are gone; its record, runbook and stages stay.
+    removed: dict | None = None
 
 
 class InstructionOut(BaseModel):
@@ -410,7 +413,8 @@ class NextConversionOut(BaseModel):
 class SupersededOut(BaseModel):
     """The conversions a scope change superseded: kept as they are, listed below the current ones."""
     count: int = 0
-    never_run: int = 0                      # of them, the ones nobody ran (still prepared)
+    never_run: int = 0                      # of them, the ones nobody ran (still prepared), removed ones excluded
+    removed: int = 0                        # of them, the ones removed (their worktree and branch deleted)
 
 
 class ConversionsOut(BaseModel):
@@ -591,7 +595,8 @@ def list_conversions(repository_id: uuid.UUID, db: Session = Depends(get_db)):
     superseded = [e for e in entries if e.superseded_by]
     return ConversionsOut(
         conversions=entries,
-        superseded=SupersededOut(count=len(superseded), never_run=sum(1 for e in superseded if e.state == "prepared")),
+        superseded=SupersededOut(count=len(superseded), never_run=sum(1 for e in superseded if e.state == "prepared"),
+                                 removed=sum(1 for e in superseded if e.state == "removed")),
         next=NextConversionOut(number=number, branch=f"conversion/{number}", starts_from=snapshot["next"]["starts_from"],
                                starts_from_subject=snapshot["next"]["starts_from_subject"], last_scanned=repo.ingest_commit_sha,
                                last_scanned_at=repo.last_scanned_at.isoformat() if repo.last_scanned_at else None),
@@ -647,6 +652,9 @@ def _record_or_404(repo: models.Repository, number: int) -> dict:
     rec = convert.record(repo.engagement_id, repo.slug, number)
     if rec is None:
         raise error(404, f"{repo.slug} has no conversion {number}", code="NOT_FOUND")
+    if rec.get("removed"):
+        # Every caller acts on the worktree, which a removal deleted.
+        raise error(409, f"Conversion {number} was removed: its worktree and branch were deleted.", code="REMOVED")
     return rec
 
 
@@ -822,6 +830,64 @@ def verify_conversion(repository_id: uuid.UUID, number: int, payload: VerifyIn, 
     return LaunchedOut(job_execution_id=_launch(db, background_tasks, _VERIFICATION_JOB, {
         "engagement_id": repo.engagement_id, "repository_id": str(repo.id), "conversion": str(number),
         "assistant": payload.assistant, "run_token": str(uuid.uuid4())}))
+
+
+class RemovalIn(BaseModel):
+    confirm: int                        # the conversion's number again: the confirmation the Conversion tab asks for
+
+
+class RemovedOut(BaseModel):
+    number: int
+    branch: str
+    worktree: str
+    removed: dict                       # {by, on, at, worktree, branch, branchKept?}
+
+
+# Jobs that read or write a repository's conversions: a removal waits for them (app.engine.convert.remove_superseded).
+_CONVERSION_JOBS = (_DISCOVERY_JOB, _RESCOPE_JOB, _VERIFICATION_JOB)
+
+
+@router.post(
+    "/repositories/{repository_id}/conversions/{number}/removal",
+    response_model=RemovedOut,
+    summary="Remove a superseded conversion that was never run: its worktree and branch go, its record stays",
+    operation_id="remove_superseded_conversion",
+    responses={404: {"model": ErrorResponse, "description": "Repository or conversion not found."},
+               409: {"model": ErrorResponse, "description": "Refused: not superseded, run, already removed, untracked "
+                                                            "files in its worktree, or a job of the repository is running."},
+               422: {"model": ErrorResponse, "description": "The confirmation does not name this conversion."}},
+)
+def remove_superseded_conversion(repository_id: uuid.UUID, number: int, payload: RemovalIn, db: Session = Depends(get_db)):
+    """Owner or admin, on the repository's machine (app.auth.policy). Only a conversion a scope change superseded and
+    that nobody ran (app.engine.convert.removal_refusal); recorded in the Activity tab, with who and from which machine,
+    and published for every other machine."""
+    from app.auth import activity, actor as actors
+    from app.engine import convert
+    from app.workflow.runtime import service as runtime_service
+
+    repo = _repository(db, repository_id)
+    if payload.confirm != number:
+        raise error(422, f"Not removed: the confirmation names conversion {payload.confirm}, not {number}.",
+                    field="confirm", code="CONFIRMATION")
+    if convert.record(repo.engagement_id, repo.slug, number) is None:
+        raise error(404, f"{repo.slug} has no conversion {number}", code="NOT_FOUND")
+    for job in _CONVERSION_JOBS:
+        latest = runtime_service.list_executions(db, job_name=job, repository_id=str(repository_id), limit=1)
+        if latest and latest[0].batch_status in ("STARTING", "STARTED", "WAITING"):
+            raise error(409, f"Not removed: a {job} job of this repository is running. Remove it once the job ends.",
+                        code="JOB_RUNNING")
+    who = actors.current()
+    try:
+        rec = convert.remove_superseded(repo, number, by=who.label() if who else None, host=who.hostname if who else None)
+    except convert.RemovalRefused as refused:
+        raise error(409, f"Not removed: {refused}.", code="REMOVAL_REFUSED") from refused
+    activity.record(db, "remove superseded conversion", "repository", str(repo.id),
+                    summary=f"conversion {number} removed: worktree {rec['worktree']} and branch {rec['branch']} "
+                            "deleted; its record kept" + (f" ({rec['removed']['branchKept']})"
+                                                          if rec["removed"].get("branchKept") else ""))
+    shared.publish(db, repo)
+    db.commit()
+    return RemovedOut(number=number, branch=rec["branch"], worktree=rec["worktree"], removed=rec["removed"])
 
 
 class BaselineRunIn(BaseModel):

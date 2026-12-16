@@ -75,7 +75,7 @@ def _one_engine(rec: dict, s: dict) -> dict | None:
     """For a conversion prepared before every conversion got both engines' inputs: {engine, missing, how} — the engine
     it has, the one it lacks, and how to add it. None for one prepared for both. Nothing adds it on its own: an unrun
     one gains it at its next rescan or prepare; a run one keeps its one engine, and the next conversion has both."""
-    if rec.get("engines"):
+    if rec.get("engines") or s["state"] == "removed":
         return None
     only = engines.of_record(rec)
     missing = next(e for e in engines.ENGINES if e != only)
@@ -132,6 +132,9 @@ def local_snapshot(repo: models.Repository) -> dict:
             # A scope change (app.scope.change): the one that created this conversion, and the later conversion that
             # superseded this one, each {version, by, on, at, ...}; None when neither happened.
             "scope_change": rec.get("scopeChange"), "superseded_by": rec.get("supersededBy"),
+            # A superseded conversion nobody ran, removed from the Conversion tab (app.engine.convert.remove_superseded):
+            # {by, on, at, worktree, branch}; its record stays.
+            "removed": rec.get("removed"),
             # The scope it was prepared with (36-COPILOT-ENHANCED-CONVERSION Part O): kept once it has been run.
             "scope": {"left_out": len((rec.get("scope") or {}).get("excluded") or []),
                       "projects": (rec.get("scope") or {}).get("projects"),

@@ -541,7 +541,10 @@ conversion prepared before both engines says "Prepared for one engine only" and 
 has not been run; else start the next conversion). After a scope change (2026-12-16), the tab shows the current conversions first and the superseded ones
 apart, behind **Show N superseded conversions**, with how many of them were never run; each superseded one says
 "superseded by conversion N, scope changed on <date> by <person>", and the new one says the scope change that created
-it ("Created by"). While that preparation runs, the tab says so: the next conversion is being prepared from the latest
+it ("Created by"). A superseded one nobody ran offers **Remove conversion N** (its owner or an admin, on the
+repository's machine; disabled with the reason for anyone else, and not offered on another machine): a confirmation
+names its worktree and branch, which are deleted; it stays listed as `removed`, by whom and when, and the count of
+superseded conversions says how many were removed. While that preparation runs, the tab says so: the next conversion is being prepared from the latest
 discovery results, without discovery running again. Each conversion lists the untracked files a person left in its
 worktree, which never make it count as run, and says why one counts as run. A preparation that kept a conversion says
 its real cause, with the files behind a details toggle. A preparation whose inputs are incomplete (2026-11-24) says so,

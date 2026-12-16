@@ -5,11 +5,12 @@ import type { Toolchain } from '../../types/toolchain'
 import { ConversionsPanel, preparationProblem } from './ConversionsPanel'
 import { resetEngineViewForTests } from './engineView'
 
-const api = vi.hoisted(() => ({ listConversions: vi.fn(), verifyConversion: vi.fn(), listConversionInstructions: vi.fn() }))
+const api = vi.hoisted(() => ({ listConversions: vi.fn(), verifyConversion: vi.fn(), listConversionInstructions: vi.fn(), removeSupersededConversion: vi.fn() }))
 vi.mock('../../api/conversion', () => ({
   listConversions: api.listConversions,
   startNextConversion: vi.fn(),
   verifyConversion: api.verifyConversion,
+  removeSupersededConversion: api.removeSupersededConversion,
   listConversionInstructions: api.listConversionInstructions,
   getRepositoryConversion: vi.fn(),
   evidenceHref: (url: string) => url,
@@ -359,5 +360,58 @@ describe('a scope change', () => {
     await act(async () => {})
     expect(screen.getByTestId('rescope-running').textContent).toContain('without discovery running again')
     expect((screen.getByRole('button', { name: 'Start the next conversion' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  const removedMark = { by: 'Ann (ann)', on: 'HOST-A', at: '2026-12-16T10:00:00+00:00', worktree: 'D:/runs/1/wt', branch: 'conversion/1' }
+  const threeConversions = (one: object) => ({
+    ...conversions({ at: '2026-12-16T09:00:00Z', status: 'prepared', number: 3, jobExecutionId: 'j3', message: 'x' }),
+    conversions: [
+      { ...base, number: 3, branch: 'conversion/3', state: 'prepared' as const, scope_change: { ...change, supersedes: 2 } },
+      { ...base, number: 2, branch: 'conversion/2', state: 'run' as const, commits_beyond_inputs: 1, superseded_by: supersededBy(3) },
+      { ...base, number: 1, branch: 'conversion/1', worktree: 'D:/runs/1/wt', superseded_by: supersededBy(2), ...one },
+    ],
+  })
+
+  async function showSuperseded(data: object, refusal: string | null = null) {
+    api.listConversions.mockResolvedValue(data)
+    render(<ConversionsPanel repositoryId="r" refreshToken={0} refusal={refusal} />)
+    await act(async () => {})
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show 2 superseded conversions' }))
+    })
+  }
+
+  it('offers removal only for a superseded conversion nobody ran, and removes it after the confirmation', async () => {
+    await showSuperseded({ ...threeConversions({ state: 'prepared' }), superseded: { count: 2, never_run: 1, removed: 0 } })
+    expect(screen.getByTestId('conversion-3').querySelector('[data-testid="remove-conversion"]')).toBeNull()   // current
+    expect(screen.getByTestId('conversion-2').querySelector('[data-testid="remove-conversion"]')).toBeNull()   // run
+    api.removeSupersededConversion.mockResolvedValue({ number: 1, branch: 'conversion/1', worktree: 'D:/runs/1/wt', removed: removedMark })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove conversion 1' }))
+    })
+    expect(api.removeSupersededConversion).not.toHaveBeenCalled()             // asks first
+    expect(screen.getByText(/Deletes conversion 1's worktree, D:\/runs\/1\/wt, and its branch, conversion\/1/)).toBeTruthy()
+    api.listConversions.mockResolvedValue({ ...threeConversions({ state: 'removed', removed: removedMark }), superseded: { count: 2, never_run: 0, removed: 1 } })
+    await act(async () => {
+      fireEvent.click(screen.getAllByRole('button', { name: 'Remove conversion 1' }).at(-1)!)
+    })
+    expect(api.removeSupersededConversion).toHaveBeenCalledWith('r', 1)
+    expect(screen.getByText(/Conversion 1 removed: its worktree and branch conversion\/1 were deleted/)).toBeTruthy()
+    expect(screen.getByTestId('superseded-never-run').textContent).toContain('0 of them never run, 1 removed')
+    const one = screen.getByTestId('conversion-1')
+    expect(one.querySelector('[data-testid="conversion-removed"]')?.textContent).toBe('removed on 2026-12-16 by Ann (ann)')
+    expect(one.querySelector('[data-testid="conversion-removed-details"]')?.textContent).toContain('Its record and runbook are kept')
+    expect(one.querySelector('[data-testid="remove-conversion"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Verify conversion 1' })).toBeNull()
+  })
+
+  it('a person who may not act on the repository sees the removal disabled, saying why; another machine is not offered it', async () => {
+    await showSuperseded(threeConversions({ state: 'prepared' }), 'Only this repository\'s owner, Ann, or an admin may do this.')
+    const button = screen.getByRole('button', { name: 'Remove conversion 1' }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toContain("Only this repository's owner")
+    cleanup()
+    await showSuperseded({ ...threeConversions({ state: 'prepared' }), held: { held_on: "on Ann's machine, HOST-A", as_of: null } })
+    expect(screen.queryByRole('button', { name: 'Remove conversion 1' })).toBeNull()
   })
 })

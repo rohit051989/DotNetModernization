@@ -120,7 +120,8 @@ export interface RepositoryConversion {
 }
 
 /** The repository's current conversion (36-COPILOT-ENHANCED-CONVERSION Part N). */
-export type ConversionState = 'prepared' | 'run' | 'verified'
+/** removed: a superseded conversion nobody ran, whose worktree and branch were deleted (its record stays). */
+export type ConversionState = 'prepared' | 'run' | 'verified' | 'removed'
 
 export interface JobRef {
   job_execution_id: string
@@ -160,6 +161,17 @@ export interface ScopeChange {
   excluded: number
   /** The conversion it superseded, kept as it is; absent for the first one. */
   supersedes?: number | null
+}
+
+/** A superseded conversion nobody ran, removed from the Conversion tab: who, from which machine, when, and what went. */
+export interface ConversionRemoved {
+  by: string | null
+  on: string | null
+  at: string
+  worktree: string
+  branch: string
+  /** Set when git could not delete the branch: delete it by hand. */
+  branchKept?: string
 }
 
 /** The later conversion that superseded this one, after a scope change. */
@@ -265,6 +277,8 @@ export interface ConversionEntry {
   scope_change?: ScopeChange | null
   /** The later conversion that superseded this one after a scope change: kept, listed with the superseded ones. */
   superseded_by?: SupersededBy | null
+  /** Removed (its worktree and branch deleted, its record kept); only a superseded one nobody ran. */
+  removed?: ConversionRemoved | null
 }
 
 /** One installation-specific extension's path of a conversion. */
@@ -416,7 +430,7 @@ export interface Conversions {
   verification_job: JobRef | null
   other_plans: PlanRef[]
   /** The conversions a scope change superseded, and how many of them were never run. */
-  superseded?: { count: number; never_run: number }
+  superseded?: { count: number; never_run: number; removed?: number }
   held?: ConversionsHeld | null
   /** The assistants Verify offers here: both engines, and the external tool while this machine enables it. */
   assistants?: Record<string, string>

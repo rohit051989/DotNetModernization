@@ -15,9 +15,16 @@ Only `dotnet build`/`dotnet test`, the advisory check and sibling detection are 
   those never run;
 - saving a scope identical to the current one saves and creates nothing;
 - a repository that moved since discovery, and one whose last scan failed, refuse the save with the offer of a rescan,
-  saving nothing; after the rescan the same save prepares the next conversion.
+  saving nothing; after the rescan the same save prepares the next conversion;
+- with superseded conversions present (unrun, run, and one refreshed before it was superseded), a rescan refreshes only
+  the current unrun conversion: every file of each superseded one (record, runbook, worktree), its branch, its
+  worktree's status and its stored stages are byte for byte and time for time as they were;
+- a superseded conversion nobody ran can be removed from the Conversion tab (app.engine.convert.remove_superseded): its
+  worktree and branch go, its record stays marked removed, by whom, from which machine and when, and the Activity tab
+  records it. Refused for the current conversion, a run one, a wrong confirmation, a worktree with a person's untracked
+  file, while a job of the repository runs, for someone who is not its owner, and for an admin on another machine.
 
-Uses stdlib unittest. About three minutes: three discovery runs.
+Uses stdlib unittest. About six minutes: five discovery runs.
 """
 import contextlib
 import datetime
@@ -114,6 +121,11 @@ class ScopeChangePreparesANewConversion(unittest.TestCase):
                                           host_names=[cls.ann[1]], password=PASSWORD, must_change_password=False).id
         cls.db.add(models.Engagement(id=ENGAGEMENT, client_name="Test engagement (scope change)",
                                      target_platform="Linux / OpenShift Container Platform 4", default_posture="lift-and-shift"))
+        cls.other = (rf"CORP\cal{tag}", cls.ann[1], f"cal-{tag}")           # a developer, not the owner, same machine
+        cls.admin = (rf"CORP\bea{tag}", f"HOST-B-{tag}", f"bea-{tag}")      # an admin on another machine
+        cls.others = [service.create_user(cls.db, login=login, name=login, windows_account=account, role=role,
+                                          host_names=[host], password=PASSWORD, must_change_password=False).id
+                      for (account, host, login), role in ((cls.other, "developer"), (cls.admin, "admin"))]
         cls.db.commit()
         cls.repo = repositories_service.register_local_path(
             cls.db, cls.db.get(models.Engagement, ENGAGEMENT), RegisterLocalPathRequest(source_type="local_path", local_path=str(cls.root)))
@@ -135,8 +147,9 @@ class ScopeChangePreparesANewConversion(unittest.TestCase):
         engagement = cls.db.get(models.Engagement, ENGAGEMENT)
         if engagement is not None:
             deletion.delete(cls.db, deletion.engagement_plan(cls.db, engagement), engagement.client_name, via="test")
-        cls.db.execute(text("update activity_records set user_id = null where user_id = :u"), {"u": cls.user_id})
-        cls.db.execute(text("delete from users where id = :u"), {"u": cls.user_id})
+        for user_id in (cls.user_id, *cls.others):
+            cls.db.execute(text("update activity_records set user_id = null where user_id = :u"), {"u": user_id})
+            cls.db.execute(text("delete from users where id = :u"), {"u": user_id})
         cls.db.commit()
         cls.db.close()
         for p in cls.patches:
@@ -241,7 +254,7 @@ class ScopeChangePreparesANewConversion(unittest.TestCase):
         self.assertTrue(any("conversion 2 to be prepared, superseding conversion 1" in s for s in saved), saved)
         tab = self.call("GET", "/conversions").json()
         self.assertEqual([c["number"] for c in tab["conversions"]], [2, 1])
-        self.assertEqual(tab["superseded"], {"count": 1, "never_run": 1})
+        self.assertEqual(tab["superseded"], {"count": 1, "never_run": 1, "removed": 0})
         self.assertEqual(tab["conversions"][1]["superseded_by"]["number"], 2)
         self.assertEqual(tab["conversions"][0]["scope_change"]["supersedes"], 1)
         self.assertEqual(tab["preparation_job"]["batch_status"], "COMPLETED")
@@ -259,7 +272,7 @@ class ScopeChangePreparesANewConversion(unittest.TestCase):
         self.assertEqual(git(wt, "rev-parse", "HEAD"), converted)                   # its work kept
         self.assertEqual(convert.status(old)["state"], "run")
         tab = self.call("GET", "/conversions").json()
-        self.assertEqual(tab["superseded"], {"count": 2, "never_run": 1})
+        self.assertEqual(tab["superseded"], {"count": 2, "never_run": 1, "removed": 0})
 
     def test_4_saving_the_same_scope_creates_nothing(self):
         jobs = len(self.executions(change.JOB))
@@ -313,6 +326,128 @@ class ScopeChangePreparesANewConversion(unittest.TestCase):
         self.assertEqual(max(self.records()), 3)
         self.assertEqual(self.last_prepare()["status"], "refreshed")
         self.assert_short_job(self.save([LIB], 2), 4, 3, len(self.executions(DISCOVERY)))
+
+    def test_7_a_rescan_refreshes_only_the_current_unrun_conversion_and_leaves_every_superseded_one_untouched(self):
+        # Present: 1 (superseded, never run), 2 (superseded, run), 3 (superseded, never run, refreshed by test 6's
+        # rescan before it was superseded) and 4, current and never run.
+        records = self.records()
+        self.assertEqual(sorted(records), [1, 2, 3, 4])
+        self.assertEqual([n for n, r in records.items() if r.get("supersededBy")], [1, 2, 3])
+        self.assertEqual([convert.status(records[n])["state"] for n in (1, 2, 3, 4)], ["prepared", "run", "prepared", "prepared"])
+        before = {n: self.fingerprint(records[n]) for n in (1, 2, 3)}
+        four = records[4]
+        answer = self.call("POST", "/rescan")
+        self.assertEqual(answer.status, 202, answer.body)
+        execution = self.db.get(models.WfJobExecution, uuid.UUID(str(answer.json()["job_execution_id"])))
+        self.db.refresh(execution)
+        self.assertEqual(execution.batch_status, "COMPLETED", execution.exit_message)
+        after = self.records()
+        self.assertEqual(sorted(after), [1, 2, 3, 4])                               # no new conversion
+        self.assertEqual((self.last_prepare()["status"], self.last_prepare()["number"]), ("refreshed", 4))
+        self.assertNotEqual(after[4]["preparedAt"], four["preparedAt"])            # the current one, refreshed
+        for n in (1, 2, 3):                                                         # every superseded one, untouched
+            self.assertEqual(self.fingerprint(after[n]), before[n], f"conversion {n} changed")
+
+    def test_8_removing_is_refused_for_the_current_a_run_a_wrongly_confirmed_and_another_machines_conversion(self):
+        records = self.records()
+        current = self.remove(4)
+        self.assertEqual((current.status, current.code), (409, "REMOVAL_REFUSED"), current.body)
+        self.assertIn("not superseded", current.message)
+        run = self.remove(2)
+        self.assertEqual((run.status, run.code), (409, "REMOVAL_REFUSED"), run.body)
+        self.assertIn("counts as run", run.message)
+        wrong = self.remove(3, confirm=1)
+        self.assertEqual((wrong.status, wrong.code), (422, "CONFIRMATION"), wrong.body)
+        # A person's untracked file in its worktree would go with it: refused, naming the file.
+        left = Path(records[3]["worktree"]) / "notes.txt"
+        left.write_text("mine\n", encoding="utf-8")
+        try:
+            kept = self.remove(3)
+            self.assertEqual((kept.status, kept.code), (409, "REMOVAL_REFUSED"), kept.body)
+            self.assertIn("notes.txt", kept.message)
+        finally:
+            left.unlink()
+        # While a job of the repository runs.
+        busy = mock.Mock(batch_status="STARTED")
+        with mock.patch.object(runtime, "list_executions", return_value=[busy]):
+            running = self.remove(3)
+        self.assertEqual((running.status, running.code), (409, "JOB_RUNNING"), running.body)
+        # Not its owner; and an admin, from a machine that is not the repository's.
+        for person, why in ((self.other, "Only this repository's owner"), (self.admin, "registered on")):
+            refused = self.remove(3, person=person)
+            self.assertEqual(refused.status, 403, refused.body)
+            self.assertIn(why, refused.message)
+        for n in (2, 3, 4):                                                         # nothing removed
+            self.assertTrue(Path(records[n]["worktree"]).is_dir())
+            self.assertTrue(git(self.root, "branch", "--list", records[n]["branch"]))
+            self.assertIsNone(self.records()[n].get("removed"))
+
+    def test_9_removing_a_superseded_unrun_conversion_deletes_its_worktree_and_branch_and_keeps_its_record(self):
+        three = self.records()[3]
+        answer = self.remove(3)
+        self.assertEqual(answer.status, 200, answer.body)
+        self.assertFalse(Path(three["worktree"]).exists())
+        self.assertEqual(git(self.root, "branch", "--list", three["branch"]), "")
+        self.assertNotIn(Path(three["worktree"]).as_posix().lower(), git(self.root, "worktree", "list").replace("\\", "/").lower())
+        rec = self.records()[3]
+        self.assertEqual(rec["supersededBy"], three["supersededBy"])                # the record stays, marked removed
+        self.assertEqual((rec["removed"]["by"], rec["removed"]["on"]), (f"Ann ({self.ann[2]})", self.ann[1]))
+        self.assertEqual((rec["removed"]["branch"], rec["removed"]["worktree"]), (three["branch"], three["worktree"]))
+        self.assertTrue(rec["removed"]["at"])
+        self.assertTrue(Path(three["runbook"]).is_file())
+        self.assertEqual(answer.json()["removed"], rec["removed"])
+        recorded = [r for r in self.db.query(models.ActivityRecord).filter_by(
+            subject_type="repository", subject_id=str(self.repo.id), action="remove superseded conversion")]
+        self.assertEqual(len(recorded), 1)
+        self.assertEqual((recorded[0].user_id, recorded[0].hostname), (self.user_id, self.ann[1]))
+        self.assertIn(f"conversion 3 removed: worktree {three['worktree']} and branch {three['branch']} deleted", recorded[0].summary)
+        # The Conversion tab: still listed, as removed; the counts follow.
+        self.assertEqual(self.remove(1).status, 200)
+        tab = self.call("GET", "/conversions").json()
+        self.assertEqual([c["number"] for c in tab["conversions"]], [4, 3, 2, 1])
+        listed = {c["number"]: c for c in tab["conversions"]}
+        self.assertEqual((listed[3]["state"], listed[3]["removed"]["by"]), ("removed", f"Ann ({self.ann[2]})"))
+        self.assertIn("removed", listed[3]["verify_refusal"])
+        self.assertEqual(tab["superseded"], {"count": 3, "never_run": 0, "removed": 2})
+        self.assertEqual(tab["next"]["number"], 5)                                  # a removed number is never reused
+        again = self.remove(3)
+        self.assertEqual((again.status, again.code), (409, "REMOVAL_REFUSED"), again.body)
+        self.assertIn("already removed", again.message)
+        stage = self.call("POST", "/conversions/3/stages/check")
+        self.assertEqual((stage.status, stage.code), (409, "REMOVED"), stage.body)
+        # A rescan afterwards still refreshes only conversion 4.
+        rescan = self.call("POST", "/rescan")
+        self.assertEqual(rescan.status, 202, rescan.body)
+        self.assertEqual(sorted(self.records()), [1, 2, 3, 4])
+        self.assertEqual((self.last_prepare()["status"], self.last_prepare()["number"]), ("refreshed", 4))
+        self.assertEqual(self.records()[3]["removed"], rec["removed"])
+
+    # ---------- helpers for 7 to 9
+
+    def remove(self, number: int, confirm: int | None = None, person: tuple | None = None):
+        body = {"confirm": number if confirm is None else confirm}
+        if person is None:
+            return self.call("POST", f"/conversions/{number}/removal", body)
+        account, host, login = person
+        client = Client(app)
+        with on(host, account):
+            signed = client.post("/api/auth/sign-in", {"login": login, "password": PASSWORD})
+            self.assertEqual(signed.status, 200, signed.body)
+            return client.request("POST", f"{self.url}/conversions/{number}/removal", body)
+
+    def fingerprint(self, rec: dict) -> dict:
+        """Everything of a conversion a preparation could change: every file in its folder (record, runbook, worktree)
+        with its content and modification time, its branch's tip, its worktree's status and its stages as stored."""
+        import hashlib
+
+        folder = Path(rec["folder"])
+        files = {p.relative_to(folder).as_posix(): (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+                 for p in sorted(folder.rglob("*")) if p.is_file() and "/.git/" not in p.as_posix()}
+        self.db.expire_all()
+        repo = self.db.get(models.Repository, self.repo.id)
+        return {"files": files, "branch": git(self.root, "rev-parse", f"refs/heads/{rec['branch']}"),
+                "status": git(Path(rec["worktree"]), "status", "--porcelain=v1", "--untracked-files=all"),
+                "stages": stages.listing(self.db, repo, rec["number"], [stages.REVIEW, stages.CONVERSION])}
 
 
 class VerifyingASupersededConversion(unittest.TestCase):

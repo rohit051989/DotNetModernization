@@ -214,9 +214,13 @@ def verification_of(rec: dict) -> dict | None:
 
 
 def status(rec: dict) -> dict:
-    """prepared (not run: not_run_because finds nothing), run (anything else) or verified (a verification of the
-    branch's current head exists), with what each is read from. "prepared" here and `unrun` are the same check, so the
+    """prepared (not run: not_run_because finds nothing), run (anything else), verified (a verification of the
+    branch's current head exists) or removed (remove_superseded), with what each is read from. "prepared" here and `unrun` are the same check, so the
     Conversion tab and preparation never disagree."""
+    if rec.get("removed"):
+        # Removed (remove_superseded): its worktree and branch are gone on purpose, so git is not asked.
+        return {"state": "removed", "head": None, "commitsBeyondInputs": 0, "uncommitted": [], "untracked": [],
+                "runBecause": None, "verification": None, "verificationIsCurrent": False}
     beyond = commits_beyond_inputs(rec)
     worktree = Path(rec["worktree"])
     state = worktree_state(worktree, rec["baseline"])
@@ -233,6 +237,8 @@ def verify_refusal(rec: dict) -> str | None:
     """Why this conversion cannot be verified now, or None: its worktree has uncommitted changes, or its branch has
     nothing beyond its inputs."""
     worktree = Path(rec["worktree"])
+    if rec.get("removed"):
+        return "it was removed: its worktree and branch were deleted"
     if rec.get("techStack"):
         return ("the verifier builds and tests .NET solutions only: a React / npm conversion is reviewed from its branch's "
                 "commits for now")
@@ -269,6 +275,50 @@ def record_scope_change(engagement_id: str, slug: str, number: int, previous: in
         old["supersededBy"] = {"number": number, "reason": "scope changed", "scopeVersion": change.get("version"),
                                "by": change.get("by"), "on": change.get("on"), "at": change.get("at")}
         _write_record(old)
+
+
+class RemovalRefused(ValueError):
+    """The conversion is not removed: why, in a sentence the Conversion tab shows."""
+
+
+def removal_refusal(rec: dict) -> str | None:
+    """Why this conversion cannot be removed (remove_superseded), or None. Only a conversion a scope change superseded
+    and that nobody ran: one that counts as run keeps its branch and worktree for good, and so does one where a person
+    left untracked files, which the removal would delete."""
+    n = rec["number"]
+    if rec.get("removed"):
+        return f"conversion {n} was already removed"
+    if not rec.get("supersededBy"):
+        return f"conversion {n} is not superseded: only a conversion a scope change superseded can be removed"
+    state = worktree_state(Path(rec["worktree"]), rec["baseline"])
+    if why := not_run_because(state):
+        return f"conversion {n} counts as run ({why}): a run conversion is kept, with its branch and worktree"
+    if state["untracked"]:
+        return (f"conversion {n}'s worktree has {len(state['untracked'])} untracked file(s) a person left "
+                f"({_named(state['untracked'])}): move or delete them first")
+    return None
+
+
+def remove_superseded(repository, number: int, *, by: str | None, host: str | None) -> dict:
+    """Removes a superseded conversion that was never run (removal_refusal): its worktree, the sibling junctions beside
+    it (the links only, never what they point at) and its branch. Its record, runbook and folder stay, the record
+    marked `removed` {by, on, at}: the Conversion tab keeps listing it, and its number is never used again. Returns
+    the record. Raises RemovalRefused, before anything changes, when it may not be removed."""
+    rec = record(repository.engagement_id, repository.slug, number)
+    if rec is None:
+        raise LookupError(f"{repository.slug} has no conversion {number}")
+    if why := removal_refusal(rec):
+        raise RemovalRefused(why)
+    root = Path(repository.local_path)
+    siblings.remove(Path(rec["folder"]), rec.get("siblingLinks") or [])
+    gitops.remove(root, Path(rec["worktree"]))
+    gitops.git(root, "branch", "-D", rec["branch"], check=False)
+    kept = gitops.git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{rec['branch']}", check=False).strip()
+    rec["removed"] = {"by": by, "on": host, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                      "worktree": rec["worktree"], "branch": rec["branch"],
+                      **({"branchKept": f"git could not delete {rec['branch']}: delete it by hand"} if kept else {})}
+    _write_record(rec)
+    return rec
 
 
 def worktree_state(worktree: Path, base: str) -> dict:

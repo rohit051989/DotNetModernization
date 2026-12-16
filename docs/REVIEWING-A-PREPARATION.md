@@ -348,8 +348,11 @@ version `scopeChange` names; a difference between them is a gap.
 ## What is absent by design, and not a gap
 
 **An earlier conversion with a different scope.** After a scope change, the conversion before it is kept, superseded,
-with its own branch, worktree, commits, scope and stages: never deleted, and never refreshed by a later scan. The
-Conversion tab lists it apart, with how many superseded conversions were never run. Review the current conversion
+with its own branch, worktree, commits, scope and stages: never refreshed by a later scan, and never deleted, except
+that one nobody ran can be removed from the Conversion tab by the repository's owner or an admin. Then its worktree
+and branch are gone, and its `conversion.json` has `removed` (`by`, `on`, `at`, `worktree`, `branch`); its record,
+runbook and stages stay. A missing branch or worktree of a conversion so marked is not a gap. The Conversion tab lists
+the superseded ones apart, with how many were never run and how many were removed. Review the current conversion
 against its own scope; a project the earlier one covered and this one leaves out, or the reverse, is not a gap. Its
 package lookups are the latest scan's, as old as that scan: a scope change does not answer them again (a rescan does).
 

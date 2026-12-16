@@ -165,7 +165,8 @@ and `in-scope.sln`: the two must agree with each other, and every work item must
 ## What is absent by design, and not a finding
 
 **An earlier conversion with a different scope.** This conversion may supersede an earlier one, kept on its own branch
-with the scope it had. Judge this one by its own scope only: a project the earlier one covered and this one leaves out,
+with the scope it had, or removed if nobody ran it (its record says `removed`; its branch and worktree are gone). Judge
+this one by its own scope only: a project the earlier one covered and this one leaves out,
 or the reverse, is not a finding.
 
 **Design questions are not written into the inputs.** Work items that change the design are listed under "Design

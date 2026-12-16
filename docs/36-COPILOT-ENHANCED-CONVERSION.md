@@ -833,8 +833,9 @@ refreshes it in place when it has not been run.
   rescan the same save prepares the next conversion. The job checks the results again before preparing, in case the
   checkout moved in between: then it prepares nothing, and the Conversion tab says why.
 - **The previous conversion is kept**, marked `supersededBy` in its `conversion.json` (`{number, reason: "scope
-  changed", scopeVersion, by, on, at}`), never deleted: its branch, worktree, commits, runbook, scope, stages and any
-  verification stay as they are. The Conversion tab shows the current conversion and lists the superseded ones apart,
+  changed", scopeVersion, by, on, at}`), never deleted by the platform: its branch, worktree, commits, runbook, scope,
+  stages and any verification stay as they are, and a rescan never touches it (a rescan refreshes only the current
+  conversion, when it has not been run: the latest record, which a superseded one never is). The Conversion tab shows the current conversion and lists the superseded ones apart,
   with how many of them were never run, each "superseded by conversion N, scope changed on <date> by <person>".
   Verifying one measures its baseline with its own package-step plan (its record's `planId`), never the plan of a
   later conversion from the same commit, whose scope covers other projects (a record from before plans were recorded
@@ -846,6 +847,23 @@ refreshes it in place when it has not been run.
   the preparation ("prepare conversion after scope change").
 - **A save identical to the current scope** (the same projects excluded) saves nothing and creates nothing: the scope's
   version stays, and no job runs.
+- **Removing a superseded conversion nobody ran** (2026-12-16, `app.engine.convert.remove_superseded`): its card in
+  the Conversion tab offers **Remove conversion N**, which asks to confirm, naming the worktree and branch, and says
+  it cannot be undone. `POST /api/repositories/{id}/conversions/{n}/removal` with `{"confirm": n}`: its owner or an
+  admin, from the repository's machine (`app.auth.policy`). It deletes the worktree, the sibling junctions beside it
+  (the links only) and the branch; the record, runbook, plan and stages stay, the record marked `removed`
+  (`{by, on, at, worktree, branch}`, and `branchKept` when git could not delete the branch). The tab lists it as
+  `removed`, by whom and when, and counts the removed ones; its number is never used again. The Activity tab records
+  it ("remove superseded conversion"). Refused (409), changing nothing, for a conversion that is not superseded (the
+  current one), one that counts as run (`not_run_because`: its work is kept for good), one already removed, one whose
+  worktree holds untracked files a person left (named: move or delete them first), and while a discovery, a
+  preparation after a scope change or a verification of the repository runs; a confirmation naming another number is
+  refused (422). Stage and extension actions on a removed conversion answer 409 `REMOVED`, and Verify refuses it.
+  Rule 20: nothing a conversion is told changes, so neither engine's inputs change, except the review skill's
+  paragraph "An earlier conversion with a different scope", which now says an earlier one may have been removed.
+  Copilot: applied (`.github/skills/reviewing-the-preparation.md`). Claude Code: applied, the same text
+  (`.claude/skills/reviewing-the-preparation/SKILL.md`). React (both engines) and the goal workflow: applied, the
+  same review skill.
 
 Rule 20: the work items, rules, decision sheet, addendum, scope, build and test commands, opening message and runbook do
 not change; only when a conversion is prepared, and which one, changes. The review skill gains two paragraphs, "A

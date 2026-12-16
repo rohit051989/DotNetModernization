@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '../../api/client'
-import { listConversionInstructions, listConversions, startNextConversion, verifyConversion } from '../../api/conversion'
+import { listConversionInstructions, listConversions, removeSupersededConversion, startNextConversion, verifyConversion } from '../../api/conversion'
 import { CopyButton } from '../../components/CopyButton'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { LimitedList } from '../../components/LimitedList'
@@ -26,12 +26,14 @@ const STATE_STYLE: Record<ConversionState, string> = {
   prepared: 'border-sky-200 bg-sky-50 text-sky-800',
   run: 'border-amber-200 bg-amber-50 text-amber-800',
   verified: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+  removed: 'border-neutral-300 bg-neutral-100 text-neutral-600',
 }
 
 const STATE_LABEL: Record<ConversionState, string> = {
   prepared: 'prepared — ready for the engine, not run yet',
   run: 'run — the branch has the engine’s commits; not verified',
   verified: 'verified — a verification of the branch’s current head',
+  removed: 'removed — superseded and never run; its worktree and branch were deleted, its record kept',
 }
 
 const VERDICT_STYLE: Record<string, string> = {
@@ -207,6 +209,7 @@ function ConversionCard({
   older = false,
   assistants,
   onChanged,
+  onRemove,
 }: {
   repositoryId: string
   entry: ConversionEntry
@@ -221,6 +224,8 @@ function ConversionCard({
   onChanged: () => void
   /** The last preparation failed after this conversion was prepared: what it shows is as an earlier preparation left it. */
   older?: boolean
+  /** Offered for a superseded conversion nobody ran: asks to confirm, then removes its worktree and branch. */
+  onRemove?: (entry: ConversionEntry) => void
 }) {
   const viewed = useEngineView()
   // A conversion from before both engines: its one engine. The server says which are prepared.
@@ -230,7 +235,7 @@ function ConversionCard({
   const [assistant, setAssistant] = useState<string | null>(null)
   const step = entry.package_step ?? {}
   const items = entry.left_for_agent?.items ?? []
-  const verifiable = entry.state !== 'prepared'
+  const verifiable = entry.state === 'run' || entry.state === 'verified'
   return (
     <details open={defaultOpen} className="rounded border border-neutral-200" data-testid={`conversion-${entry.number}`}>
       <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2">
@@ -249,6 +254,11 @@ function ConversionCard({
         {entry.superseded_by && (
           <span className="rounded border border-neutral-300 bg-neutral-50 px-1.5 text-[11px] text-neutral-700" data-testid="conversion-superseded">
             superseded by conversion {entry.superseded_by.number}, {scopeChanged(entry.superseded_by)}
+          </span>
+        )}
+        {entry.removed && (
+          <span className="rounded border border-neutral-300 bg-neutral-100 px-1.5 text-[11px] text-neutral-600" data-testid="conversion-removed">
+            removed on {entry.removed.at.slice(0, 10)} by {entry.removed.by ?? 'someone'}
           </span>
         )}
         {older && (
@@ -306,9 +316,18 @@ function ConversionCard({
             {entry.state !== 'prepared' && entry.scope?.left_out ? ' (kept since it was run)' : ''}
           </dd>
           <dt className="text-neutral-500">Worktree</dt>
-          <dd className="flex items-center gap-2 break-all font-mono">
-            {entry.worktree} <CopyButton value={entry.worktree} />
-          </dd>
+          {entry.removed ? (
+            <dd className="break-all" data-testid="conversion-removed-details">
+              <span className="font-mono">{entry.worktree}</span> and branch <span className="font-mono">{entry.removed.branch}</span>{' '}
+              deleted on {when(entry.removed.at)} by {entry.removed.by ?? 'someone'}
+              {entry.removed.on ? ` from ${entry.removed.on}` : ''}. Its record and runbook are kept.
+              {entry.removed.branchKept && <span className="block text-amber-700">{entry.removed.branchKept}.</span>}
+            </dd>
+          ) : (
+            <dd className="flex items-center gap-2 break-all font-mono">
+              {entry.worktree} <CopyButton value={entry.worktree} />
+            </dd>
+          )}
           <dt className="text-neutral-500">Engine’s commits</dt>
           <dd>
             {entry.commits_beyond_inputs} beyond its inputs
@@ -447,6 +466,18 @@ function ConversionCard({
           {entry.verify_refusal && (
             <span className="text-xs text-neutral-500">{verifiable ? 'Verify refuses now: ' : ''}{entry.verify_refusal}.</span>
           )}
+          {onRemove && entry.superseded_by && entry.state === 'prepared' && (
+            <button
+              type="button"
+              onClick={() => onRemove(entry)}
+              disabled={!!refusal}
+              title={refusal ?? `Delete conversion ${entry.number}'s worktree and branch; its record stays, marked removed`}
+              className="rounded border border-red-300 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+              data-testid="remove-conversion"
+            >
+              Remove conversion {entry.number}
+            </button>
+          )}
         </div>
 
         {entry.verification && (
@@ -509,6 +540,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
   const [confirmNext, setConfirmNext] = useState(false)
   const [busy, setBusy] = useState(false)
   const [showSuperseded, setShowSuperseded] = useState(false)
+  const [removing, setRemoving] = useState<ConversionEntry | null>(null)
 
   const load = useCallback(() => {
     listConversions(repositoryId)
@@ -559,6 +591,23 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
     }
   }
 
+  async function onRemove() {
+    const entry = removing
+    setRemoving(null)
+    if (!entry) return
+    setBusy(true)
+    setMessage(null)
+    try {
+      await removeSupersededConversion(repositoryId, entry.number)
+      setMessage(`Conversion ${entry.number} removed: its worktree and branch ${entry.branch} were deleted; its record stays, marked removed.`)
+      load()
+    } catch (err) {
+      setMessage(err instanceof ApiError ? err.message : `Could not remove conversion ${entry.number}.`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (failed && !data) return <p className="text-sm text-red-600">Could not load the conversions.</p>
   if (!data) return <div className="h-16 animate-pulse rounded bg-neutral-100" />
 
@@ -568,6 +617,9 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
   const current = data.conversions.filter((c) => !c.superseded_by)
   const superseded = data.conversions.filter((c) => !!c.superseded_by)
   const neverRun = data.superseded?.never_run ?? superseded.filter((c) => c.state === 'prepared').length
+  const removed = data.superseded?.removed ?? superseded.filter((c) => c.state === 'removed').length
+  // A removal acts on the worktree, which only the repository's machine has.
+  const removable = !data.held && !busy && !running(data.discovery_job) && !running(data.preparation_job ?? null) && !running(data.verification_job)
   const from = next.starts_from ? next.starts_from.slice(0, 8) : 'the repository’s current commit'
   const subject = next.starts_from_subject ? ` (“${next.starts_from_subject}”)` : ''
 
@@ -658,7 +710,9 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
             {showSuperseded ? 'Hide' : 'Show'} {superseded.length} superseded conversion{superseded.length === 1 ? '' : 's'}
           </button>
           <span className="ml-2 text-xs text-neutral-500" data-testid="superseded-never-run">
-            {neverRun} of them never run. Each is kept as it was, with its branch, worktree and commits; a scope change superseded it.
+            {neverRun} of them never run{removed > 0 ? `, ${removed} removed` : ''}. A scope change superseded each; each is kept as it
+            was, with its branch, worktree and commits, unless it was never run and someone removed it (its worktree and branch
+            deleted, its record kept).
           </span>
           {showSuperseded && (
             <LimitedList items={superseded} name={(entry) => [`Conversion ${entry.number}`, entry.branch]} noun="conversions">
@@ -676,6 +730,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
                       refusal={refusal}
                       assistants={data.assistants && Object.keys(data.assistants).length > 0 ? data.assistants : ENGINE_NAMES}
                       onChanged={load}
+                      onRemove={removable ? setRemoving : undefined}
                     />
                   ))}
                 </div>
@@ -704,6 +759,19 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
         confirmLabel={`Start conversion ${next.number}`}
         onConfirm={onStartNext}
         onCancel={() => setConfirmNext(false)}
+      />
+      <ConfirmDialog
+        open={removing !== null}
+        title={`Remove conversion ${removing?.number}?`}
+        message={
+          `Deletes conversion ${removing?.number}'s worktree, ${removing?.worktree}, and its branch, ${removing?.branch}. ` +
+          `It was superseded and never run, so no engine's work is lost. Its record and runbook stay, marked removed by you, ` +
+          `and its number is not used again. This cannot be undone.`
+        }
+        confirmLabel={`Remove conversion ${removing?.number}`}
+        destructive
+        onConfirm={onRemove}
+        onCancel={() => setRemoving(null)}
       />
     </div>
   )
