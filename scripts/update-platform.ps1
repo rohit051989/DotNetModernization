@@ -490,10 +490,25 @@ if ($theirs.Count -gt 0) {
 }
 
 # ---- 6. Which of our commits this is
-# The copy just placed in the platform folder, whichever folder this script was started from.
-# Kept as it is when the commit has not changed: a run with nothing new commits nothing.
-if ($installed -ne $new) {
-    & (Join-Path $Source 'scripts\write-platform-source.ps1') -Source $Source -Platform $Platform -Previous "$old"
+# The copy just placed in the platform folder, whichever folder this script was started from, and the files it
+# delivers: never an extension folder this delivery leaves out, which preflight would otherwise look for. Kept as it is
+# when neither has changed: a run with nothing new commits nothing. Rewritten when only the file list has (another
+# -IncludeExtension, or a record from before left-out extensions were left out of it), keeping its previous commit.
+$recordedFiles = @()
+$recordedPrevious = $null
+if (Test-Path $record) {
+    try {
+        $recorded = Get-Content $record -Raw | ConvertFrom-Json
+        $recordedFiles = @($recorded.files | Where-Object { $_ })
+        $recordedPrevious = $recorded.previousCommit
+    } catch { $recordedFiles = @() }
+}
+$wantedFiles = @($delivered | Where-Object { $_ -ne 'PLATFORM_SOURCE.json' })
+$filesStale = $recordedFiles.Count -gt 0 -and
+    @(Compare-Object ($recordedFiles | Sort-Object -Unique) ($wantedFiles | Sort-Object -Unique)).Count -gt 0
+if ($installed -ne $new -or $filesStale) {
+    $previous = $(if ($installed -ne $new) { "$old" } else { "$recordedPrevious" })
+    & (Join-Path $Source 'scripts\write-platform-source.ps1') -Source $Source -Platform $Platform -Previous $previous -LeftOut $leftOutPrefixes
     if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { Stop-Update 'writing PLATFORM_SOURCE.json failed.' }
 }
 

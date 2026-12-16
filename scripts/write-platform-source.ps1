@@ -23,6 +23,12 @@
 .PARAMETER Previous
     The source commit the platform folder held before this copy, when there was one (recorded, for the history).
 
+.PARAMETER LeftOut
+    The folders of the installation-specific extensions this delivery leaves out (backend/app/extensions/<package>/, as
+    scripts\update-platform.ps1 passes them): their files are not delivered, so `files` does not list them, and
+    preflight does not look for them. Run by hand to record an older commit, name the same folders, or none when the
+    installation has every extension.
+
 .PARAMETER Release
     Ignored. Older copies of scripts\update-platform.ps1, which installed release tags, pass it; installations now
     follow master, and the tag recorded is whichever tag points at the commit, if any.
@@ -35,6 +41,7 @@ param(
     [Parameter(Mandatory)][string]$Source,
     [Parameter(Mandatory)][string]$Platform,
     [string]$Previous = '',
+    [string[]]$LeftOut = @(),
     [string]$Release = ''
 )
 
@@ -62,15 +69,21 @@ if ($branch -eq 'HEAD') { $branch = $null }   # a commit checked out on its own:
 # (app\platform_version.py).
 $committedAt = "$(& git -C $Source show -s --format=%cI HEAD)".Trim()
 if (-not $committedAt) { $committedAt = $null }
-# Every file this commit delivers: all of it but the paths ours alone (scripts\our-side-only.txt). Preflight checks
-# on an installation, which has no history of ours, that each is tracked in the client's repository and on disk.
+# Every file this commit delivers: all of it but the paths ours alone (scripts\our-side-only.txt) and the extension
+# folders this delivery leaves out (-LeftOut). Preflight checks on an installation, which has no history of ours, that
+# each is tracked in the client's repository and on disk.
 $ourSideOnly = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($line in @(& git -C $Source show 'HEAD:scripts/our-side-only.txt' 2>$null)) {
     $path = "$line".Trim().Replace('\', '/')
     if ($path -and -not $path.StartsWith('#')) { [void]$ourSideOnly.Add($path) }
 }
+$leftOutFolders = @($LeftOut | Where-Object { $_ } | ForEach-Object { $_.Replace('\', '/').TrimEnd('/') + '/' })
+function Test-LeftOut([string]$path) {
+    foreach ($p in $leftOutFolders) { if ($path.StartsWith($p, [StringComparison]::OrdinalIgnoreCase)) { return $true } }
+    return $false
+}
 $files = @(& git -C $Source -c core.quotepath=false ls-tree -r --name-only HEAD | ForEach-Object { "$_" } |
-    Where-Object { -not $ourSideOnly.Contains($_) } | Sort-Object -CaseSensitive)
+    Where-Object { -not $ourSideOnly.Contains($_) -and -not (Test-LeftOut $_) } | Sort-Object -CaseSensitive)
 
 $record = [ordered]@{
     commit         = $commit

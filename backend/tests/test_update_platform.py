@@ -342,7 +342,13 @@ class UpdatePlatform(unittest.TestCase):
     def test_an_extension_is_delivered_only_when_named_and_removed_when_left_out_again(self):
         """Installation-specific extensions (docs/VDI-SETUP.md): a folder under backend/app/extensions/ with an
         extension.json is left out unless -IncludeExtension names its id; the delivery says which it included and which it
-        left out; a later delivery that leaves it out removes what an earlier one put there; an unknown id stops it."""
+        left out; a later delivery that leaves it out removes what an earlier one put there; an unknown id stops it.
+        PLATFORM_SOURCE.json lists only the files delivered: never a left-out extension's, which preflight would report
+        missing, and rewritten when only the extensions included change."""
+        def recorded() -> list[str]:
+            files = json.loads((self.platform / "PLATFORM_SOURCE.json").read_text(encoding="utf-8"))["files"]
+            return [f for f in files if f.startswith("backend/app/extensions/")]
+
         shared = self.work / "backend" / "app" / "extensions"
         package = shared / "sample_ext"
         package.mkdir(parents=True)
@@ -359,6 +365,7 @@ class UpdatePlatform(unittest.TestCase):
         self.assertTrue((delivered / "__init__.py").exists())
         self.assertFalse((delivered / "sample_ext").exists())
         self.assertFalse(git(self.client, "ls-files", "--", f"{FOLDER}/backend/app/extensions/sample_ext"))
+        self.assertEqual(recorded(), ["backend/app/extensions/__init__.py"])
         # Named: delivered, committed and tracked.
         done = self.update("-IncludeExtension", "sample-ext")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -367,6 +374,9 @@ class UpdatePlatform(unittest.TestCase):
         self.assertEqual(sorted(git(self.client, "ls-files", "--", f"{FOLDER}/backend/app/extensions/sample_ext").splitlines()),
                          [f"{FOLDER}/backend/app/extensions/sample_ext/__init__.py",
                           f"{FOLDER}/backend/app/extensions/sample_ext/extension.json"])
+        self.assertEqual(recorded(), ["backend/app/extensions/__init__.py", "backend/app/extensions/sample_ext/__init__.py",
+                                      "backend/app/extensions/sample_ext/extension.json"])     # the same commit, rewritten
+        self.assertNotIn("PLATFORM_SOURCE.json", git(self.client, "status", "--porcelain"))   # and committed
         # Left out again by a later delivery: what the earlier one put there is removed, and listed.
         self.commit_upstream("v3\n")
         done = self.update()
@@ -374,6 +384,11 @@ class UpdatePlatform(unittest.TestCase):
         self.assertIn("Removed, an extension this delivery leaves out (2):", done.stdout)
         self.assertFalse((delivered / "sample_ext").exists())
         self.assertTrue((delivered / "__init__.py").exists())
+        self.assertEqual(recorded(), ["backend/app/extensions/__init__.py"])
+        # A run with nothing new commits nothing: the record is not rewritten.
+        before = git(self.client, "rev-parse", "HEAD")
+        self.assertEqual(self.update().returncode, 0)
+        self.assertEqual(git(self.client, "rev-parse", "HEAD"), before)
         # An id master does not have stops it, changing nothing.
         done = self.update("-IncludeExtension", "no-such-ext")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
