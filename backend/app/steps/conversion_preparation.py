@@ -23,9 +23,11 @@ the branch and worktree, the package step, the engine's inputs under .github, an
   (packages.config on .NET 5 and later), are not instructions the engine follows: it is told not to make them. The
   preparation completes, and `incomplete` names each one, for the Conversion tab.
 
-- It prepares with the repository's conversion option (app.engine.options): only that option's inputs. When a person
-  changed the option, the latest conversion is not refreshed with the new one: the next is prepared, and the latest is
-  marked superseded, naming both options (app.engine.convert.option_superseded).
+- It prepares in the repository's target conversion mode (app.engine.modes), when modes are configured: only that
+  mode's inputs. A conversion is only refreshed in its own mode: when the target differs from the latest conversion's
+  ("mixed" for one prepared with every input set), the next is prepared, and the latest is kept, marked superseded with
+  both modes named (app.engine.convert.supersede). With modes configured, "Start the next conversion" marks the one
+  before it superseded too ("new conversion started").
 
 - After a scope change it is the only step of its own short job, conversion-rescope (app.scope.change): it prepares the
   next conversion from the latest completed discovery results, always a new one, records in it the scope change that
@@ -77,7 +79,7 @@ def problem(error: Exception) -> tuple[str, list[str]]:
             details = [f"{f['file']}:{f['line']}: {f['check']} ({f['match']})" for f in findings]
         return (f"Refused, {what}: {len(findings)} finding(s) in {len(files)} file(s). Nothing was written.", details)
     from app.engine.convert import ResultsMixed
-    from app.engine.options import Unavailable
+    from app.engine.modes import Unavailable
 
     if isinstance(error, (ResultsMixed, scope_change_refused, Unavailable)):      # already a sentence that says what to do
         return str(error), []
@@ -114,17 +116,30 @@ class scope_change_refused(RuntimeError):     # noqa: N801 - read as a sentence 
 
 def _record_scope_change(db, repository, number: int, previous: int | None, change: dict) -> None:
     """The new conversion's record says the scope change that created it; the one before it is marked superseded by
-    it (app.engine.convert.record_scope_change); and the Activity tab records it, as the platform's own work."""
+    it, with the change of mode too when there was one (app.engine.convert.record_scope_change); and the Activity tab
+    records it, as the platform's own work."""
     from app.auth import activity
     from app.engine import convert
     from app.scope import change as scope_change
 
-    convert.record_scope_change(repository.engagement_id, repository.slug, number, previous, change)
+    convert.record_scope_change(repository, number, previous, change)
     activity.record(db, "prepare conversion after scope change", "conversion_scope", str(repository.id),
                     summary=f"conversion {number} prepared with scope version {change['version']} "
                             f"({scope_change.describe(change)})"
                             + (f"; conversion {previous} kept, superseded by it" if previous is not None else ""))
     db.commit()
+
+
+def _superseded(repository, number: int) -> dict | None:
+    """{number, reason, why} of the conversion `number` superseded (app.engine.convert.supersede), or None: `why` says it
+    in words, as the Conversion tab does."""
+    from app.engine import convert
+
+    for rec in reversed(convert.records(repository.engagement_id, repository.slug)):
+        by = rec.get("supersededBy") or {}
+        if by.get("number") == number:
+            return {"number": rec["number"], "reason": by.get("reason"), "why": convert.superseded_why(by)}
+    return None
 
 
 def run(context: StepContext) -> StepResult:
@@ -163,7 +178,8 @@ def run(context: StepContext) -> StepResult:
         # rest of its results: their age is not checked again (a rescan answers them afresh); advisories still are.
         result = convert.prepare(db, repository.engagement_id, repository.slug,
                                  when_run="next" if attempt["newConversion"] else "keep",
-                                 lookups_from_discovery=True)
+                                 lookups_from_discovery=True,
+                                 cause="scope" if rescope else "next" if attempt["newConversion"] else "rescan")
         step = result.get("packageStep") or {}
         attempt.update(status=result["action"], number=result.get("number"), branch=result.get("branch"),
                        message=result.get("reason") or (
@@ -183,16 +199,14 @@ def run(context: StepContext) -> StepResult:
             attempt["incomplete"] = result["incompleteInputs"]
         if change is not None and result["action"] == "prepared":
             _record_scope_change(db, repository, result["number"], previous, change)
-            if previous is not None:
-                attempt["message"] += f"; conversion {previous} superseded"
-        # The conversion option it was prepared with (app.engine.options), and the change of option that made it.
-        attempt["option"] = result.get("option")
-        if result["action"] == "prepared" and (option_change := result.get("optionChange")):
-            from app.engine import options
+        # The conversion mode it was prepared with (app.engine.modes), and what superseded the one before it.
+        if result.get("action") != "kept":
+            from app.engine import modes
 
-            attempt["optionChange"] = option_change
-            attempt["message"] += (f"; conversion {option_change['supersedes']} superseded "
-                                   f"({options.describe_change(option_change)})")
+            attempt["mode"] = modes.of_record(result)
+        if result["action"] == "prepared" and (superseded := _superseded(repository, result["number"])):
+            attempt["superseded"] = superseded
+            attempt["message"] += f"; conversion {superseded['number']} superseded ({superseded['why']})"
         record_attempt(repository.engagement_id, repository.slug, attempt)
         shared_conversions.publish_after_step(db, repository)
         return StepResult(exit_status="COMPLETED", exit_message=attempt["message"])

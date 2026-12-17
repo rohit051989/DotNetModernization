@@ -36,6 +36,9 @@ import { RepositorySurfaceSection } from './RepositorySurfaceSection'
 import { RepositoryImpactSection } from './RepositoryImpactSection'
 import { RepositoryTestsSection } from './RepositoryTestsSection'
 import { ConversionsPanel } from './ConversionsPanel'
+import { ModePicker } from './ConversionModeChoice'
+import { preselected, useConversionModes } from './conversionModes'
+import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { ToolchainNotice } from './ToolchainNotice'
 import { StackToolchainNotice } from './StackToolchainNotice'
 import { StackBaselinePanel } from './StackBaselinePanel'
@@ -136,10 +139,14 @@ export function RepositoryDetailPage({
   const [editing, setEditing] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
+  // With several conversion modes configured, a rescan asks which, offering the repository's last choice first.
+  const [rescanMode, setRescanMode] = useState<string | null>(null)
+  const [askingRescan, setAskingRescan] = useState(false)
 
   const [localRefresh, setLocalRefresh] = useState(0)
   // The newest stored result of each kind, without its lists: each view asks for its own, a page at a time.
   const { artifacts, results } = useLatestArtifacts(repositoryId, refreshToken + localRefresh)
+  const modes = useConversionModes(repositoryId, refreshToken + localRefresh)
 
   useEffect(() => {
     let cancelled = false
@@ -180,10 +187,20 @@ export function RepositoryDetailPage({
     }
   }, 3000, cloning)
 
-  async function handleRescan() {
+  function askRescan() {
+    if (!modes?.asks) {
+      void handleRescan(null)
+      return
+    }
+    setRescanMode(preselected(modes))
+    setAskingRescan(true)
+  }
+
+  async function handleRescan(mode: string | null) {
+    setAskingRescan(false)
     setBusy(true)
     try {
-      await rescanRepository(repositoryId)
+      await rescanRepository(repositoryId, mode)
       showToast('success', 'Rescan launched.')
       refreshLocal()
       onChanged()
@@ -755,7 +772,7 @@ export function RepositoryDetailPage({
                 <button type="button" onClick={handleVerifyPath} disabled={busy || !!refusal} title={refusal ?? undefined} className={actionClass}>
                   Verify path
                 </button>
-                <button type="button" onClick={handleRescan} disabled={busy || !!refusal} title={refusal ?? undefined} className={actionClass}>
+                <button type="button" onClick={askRescan} disabled={busy || !!refusal} title={refusal ?? undefined} className={actionClass}>
                   Rescan
                 </button>
                 <button
@@ -887,6 +904,22 @@ export function RepositoryDetailPage({
           </div>
         ))}
       </RepositoryFiles>
+
+      <ConfirmDialog
+        open={askingRescan && !!modes}
+        title={`Rescan ${repo.name}?`}
+        message={'Discovery runs again. In the conversion mode of the current conversion, an unrun one is refreshed in place ' +
+          'and a run one kept; in another mode, the next conversion is prepared and the current one kept as it is, superseded.'}
+        confirmLabel="Rescan"
+        confirmDisabled={!rescanMode}
+        onConfirm={() => void handleRescan(rescanMode)}
+        onCancel={() => setAskingRescan(false)}
+      >
+        {modes && (
+          <ModePicker modes={modes} value={rescanMode} onChange={setRescanMode} name={`rescan-mode-${repositoryId}`}
+            testId="rescan-conversion-mode" />
+        )}
+      </ConfirmDialog>
 
       {showDeleteConfirm && (
         <HardDeleteDialog

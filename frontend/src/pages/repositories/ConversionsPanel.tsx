@@ -5,10 +5,10 @@ import { CopyButton } from '../../components/CopyButton'
 import { ConfirmDialog } from '../../components/ConfirmDialog'
 import { LimitedList } from '../../components/LimitedList'
 import { ENGINE_NAMES, type ConversionEngine } from '../../types/catalog'
-import type { ConversionEntry, ConversionInstruction, ConversionState, Conversions, JobRef, PlanRef } from '../../types/conversion'
+import type { ConversionEntry, ConversionInstruction, ConversionState, Conversions, JobRef, ModeChange, PlanRef } from '../../types/conversion'
 import type { Toolchain } from '../../types/toolchain'
 import { RepositoryConversionSection } from './RepositoryConversionSection'
-import { ConversionOptionSection } from './ConversionOptionSection'
+import { ModePicker } from './ConversionModeChoice'
 import { ExtensionsSection } from './ExtensionsSection'
 import { StagesSection } from './StagesSection'
 import { ToolchainNotice } from './ToolchainNotice'
@@ -199,16 +199,26 @@ function scopeChanged(change: { at: string | null; by: string | null }): string 
   return `scope changed on ${day} by ${change.by ?? 'someone'}`
 }
 
-/** "option changed from <old> to <new> on <date> by <person>", as the records word it (app.engine.options). */
-function optionChanged(change: { at: string | null; by: string | null; from?: string | null; fromName?: string | null;
-  to?: string | null; toName?: string | null }): string {
-  const day = change.at ? change.at.slice(0, 10) : 'an unknown date'
-  return `option changed from ${change.fromName ?? change.from ?? 'every input set'} to ${change.toName ?? change.to} on ${day} by ${change.by ?? 'someone'}`
+/** "mode changed from <old> to <new>[ on <date> by <person>]", as the records word it (app.engine.convert.supersede). */
+function modeChanged(change: ModeChange): string {
+  const who = change.by ? ` on ${change.at ? change.at.slice(0, 10) : 'an unknown date'} by ${change.by}` : ''
+  return `mode changed from ${change.fromName ?? change.from} to ${change.toName ?? change.to}${who}`
 }
 
-/** Why a conversion was superseded: a scope change, or a change of the repository's conversion option. */
+/** Why a conversion was superseded: its scope changed, its conversion mode changed, both, or a person started a new
+ * conversion. A record from before reasons says only "scope changed". */
 function supersededWhy(by: NonNullable<ConversionEntry['superseded_by']>): string {
-  return by.reason === 'option changed' ? optionChanged(by) : scopeChanged(by)
+  const reasons = by.reasons ?? (by.reason === 'scope changed' ? ['scope'] : [])
+  const parts: string[] = []
+  if (reasons.includes('scope')) parts.push(scopeChanged(by))
+  if (reasons.includes('mode') && by.mode) parts.push(modeChanged(by.mode))
+  if (reasons.includes('started')) parts.push(`a new conversion started on ${by.at ? by.at.slice(0, 10) : 'an unknown date'}`)
+  return parts.join(' and ') || by.reason
+}
+
+/** An extension's conversion mode: anything but both engines' (ai-assistant) and every input set (mixed). */
+function extensionMode(mode: string | undefined): string | null {
+  return mode && mode !== 'mixed' && mode !== 'ai-assistant' ? mode : null
 }
 
 function ConversionCard({
@@ -223,6 +233,7 @@ function ConversionCard({
   assistants,
   onChanged,
   onRemove,
+  modesOn = false,
 }: {
   repositoryId: string
   entry: ConversionEntry
@@ -239,13 +250,15 @@ function ConversionCard({
   older?: boolean
   /** Offered for a superseded conversion nobody ran: asks to confirm, then removes its worktree and branch. */
   onRemove?: (entry: ConversionEntry) => void
+  /** Conversion modes are configured: every conversion's mode is shown, "mixed" included. */
+  modesOn?: boolean
 }) {
   const remembered = useEngineView()
-  // A conversion prepared with one option shows only that option: its engine, or an extension's section alone. One
-  // prepared with every input set shows the engine chosen in this browser.
-  const fixed = entry.option && (ENGINES as string[]).includes(entry.option) ? (entry.option as ConversionEngine) : null
-  const extensionOption = entry.option && !fixed ? entry.option : null
-  const viewed = fixed ?? remembered
+  // A conversion of an extension's mode shows only the extension's section; every other shows the engine chosen in this
+  // browser (ai-assistant and mixed both have both engines').
+  const extensionOption = extensionMode(entry.mode)
+  const viewed = remembered
+  const showMode = !!entry.mode && (modesOn || entry.mode !== 'mixed')
   // A conversion from before both engines: its one engine. The server says which are prepared.
   const state = extensionOption ? undefined : entry.engines?.[viewed]
   const opening = extensionOption ? null : state ? (state.opening ?? null) : viewed === (entry.engine ?? 'github-copilot') ? entry.opening_message : null
@@ -270,9 +283,10 @@ function ConversionCard({
           </span>
         )}
         {entry.verifying && <span className="text-[11px] text-sky-700">verifying…</span>}
-        {entry.option && (
-          <span className="rounded border border-violet-200 bg-violet-50 px-1.5 text-[11px] text-violet-800" data-testid="conversion-option-badge">
-            {entry.option_name ?? entry.option}
+        {showMode && (
+          <span className="rounded border border-violet-200 bg-violet-50 px-1.5 text-[11px] text-violet-800" data-testid="conversion-mode-badge"
+            title="The conversion mode it was prepared with">
+            {entry.mode_name ?? entry.mode}
           </span>
         )}
         {entry.superseded_by && (
@@ -306,10 +320,9 @@ function ConversionCard({
           </dd>
           <dt className="text-neutral-500">Inputs</dt>
           <dd data-testid="conversion-engines">
-            {entry.option ? (
+            {extensionOption ? (
               <span className="mr-3" data-testid="conversion-prepared-with">
-                {entry.option_name ?? entry.option} only: its option’s inputs, runbook{extensionOption ? '' : ' and review stage'}
-                {state && !state.prepared ? <span className="text-amber-700"> (not prepared: {state.notPrepared})</span> : null}
+                {entry.mode_name ?? entry.mode} only: its mode’s inputs and runbook section; no generated .claude/ or Copilot files
               </span>
             ) : ENGINES.map((e) => {
               const s = entry.engines?.[e]
@@ -326,13 +339,12 @@ function ConversionCard({
               </span>
             )}
           </dd>
-          {entry.option_change && (
+          {entry.mode_change && (
             <>
               <dt className="text-neutral-500">Created by</dt>
-              <dd data-testid="conversion-created-by-option">
-                a change of option: {optionChanged(entry.option_change)}
-                {entry.option_change.supersedes ? `; supersedes conversion ${entry.option_change.supersedes}` : ''}. Prepared
-                after discovery ran again.
+              <dd data-testid="conversion-created-by-mode">
+                a change of mode: {modeChanged(entry.mode_change)}
+                {entry.mode_change.supersedes ? `; supersedes conversion ${entry.mode_change.supersedes}` : ''}.
               </dd>
             </>
           )}
@@ -388,7 +400,7 @@ function ConversionCard({
           <dd>{items.length === 0 ? 'nothing' : items.map((i) => `${i.item} (${i.places})`).join(', ')}</dd>
         </dl>
 
-        {!entry.option && (
+        {!extensionOption && (
           <label className="flex items-center gap-2 text-xs text-neutral-700">
             <span className="font-medium">Assistant</span>
             <select
@@ -409,7 +421,7 @@ function ConversionCard({
         {entry.own_claude_context && entry.own_claude_context.length > 0 && (
           <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800" data-testid="own-claude-context">
             The repository has its own {entry.own_claude_context.join(', ')}: kept unchanged, and Claude Code reads it during the
-            run of {entry.option_name ?? entry.option}. Check it says nothing that contradicts the conversion’s inputs.
+            run of {entry.mode_name ?? entry.mode}. Check it says nothing that contradicts the conversion’s inputs.
           </p>
         )}
         {entry.one_engine && (
@@ -586,6 +598,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
   const [failed, setFailed] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [confirmNext, setConfirmNext] = useState(false)
+  const [nextMode, setNextMode] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [showSuperseded, setShowSuperseded] = useState(false)
   const [removing, setRemoving] = useState<ConversionEntry | null>(null)
@@ -629,7 +642,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
     setBusy(true)
     setMessage(null)
     try {
-      await startNextConversion(repositoryId)
+      await startNextConversion(repositoryId, (data?.modes ?? []).length > 1 ? nextMode : null)
       setMessage('Discovery started. When it ends, it prepares the next conversion.')
       load()
     } catch (err) {
@@ -661,6 +674,9 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
 
   const last = data.last_prepare
   const next = data.next
+  // Conversion modes (36-COPILOT-ENHANCED-CONVERSION Part Q): shown when configured; asked with several.
+  const modesOn = (data.modes ?? []).length > 0
+  const asksMode = (data.modes ?? []).length > 1
   // A scope change keeps the conversion it supersedes: the current ones first, the superseded ones listed apart.
   const current = data.conversions.filter((c) => !c.superseded_by)
   const superseded = data.conversions.filter((c) => !!c.superseded_by)
@@ -707,26 +723,14 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
         </div>
       )}
 
-      {data.options && data.options.length > 0 && (
-        <ConversionOptionSection
-          repositoryId={repositoryId}
-          choice={data.option ?? null}
-          offered={data.options}
-          refusal={refusal ?? (data.held ? `This repository is on ${data.held.held_on}: its option is changed there.` : null)}
-          jobRunning={running(data.discovery_job) || running(data.preparation_job ?? null)}
-          nextNumber={next.number}
-          currentNumber={current.length > 0 ? current[0].number : null}
-          onSaved={(note) => {
-            setMessage(note)
-            load()
-          }}
-        />
-      )}
-
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => setConfirmNext(true)}
+          onClick={() => {
+            const last = data.mode_choice?.mode
+            setNextMode(last && (data.modes ?? []).some((m) => m.id === last) ? last : null)
+            setConfirmNext(true)
+          }}
           disabled={busy || running(data.discovery_job) || running(data.preparation_job ?? null) || !!refusal}
           title={refusal ?? undefined}
           className="rounded border border-neutral-300 px-2 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
@@ -762,6 +766,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
                 assistants={data.assistants && Object.keys(data.assistants).length > 0 ? data.assistants : ENGINE_NAMES}
                 onChanged={load}
                 older={!!last && last.status === 'failed' && !!last.at && !!entry.prepared_at && new Date(entry.prepared_at) < new Date(last.at)}
+                modesOn={modesOn}
               />
             ))}
           </div>
@@ -774,9 +779,9 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
             {showSuperseded ? 'Hide' : 'Show'} {superseded.length} superseded conversion{superseded.length === 1 ? '' : 's'}
           </button>
           <span className="ml-2 text-xs text-neutral-500" data-testid="superseded-never-run">
-            {neverRun} of them never run{removed > 0 ? `, ${removed} removed` : ''}. A scope change or a change of option superseded
-            each; each is kept as it was, with its branch, worktree, commits and option, unless it was never run and someone removed
-            it (its worktree and branch deleted, its record kept).
+            {neverRun} of them never run{removed > 0 ? `, ${removed} removed` : ''}. A scope change, a change of mode or a new
+            conversion superseded each; each is kept as it was, with its branch, worktree, commits and mode, unless it was never run
+            and someone removed it (its worktree and branch deleted, its record kept).
           </span>
           {showSuperseded && (
             <LimitedList items={superseded} name={(entry) => [`Conversion ${entry.number}`, entry.branch]} noun="conversions">
@@ -795,6 +800,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
                       assistants={data.assistants && Object.keys(data.assistants).length > 0 ? data.assistants : ENGINE_NAMES}
                       onChanged={load}
                       onRemove={removable ? setRemoving : undefined}
+                      modesOn={modesOn}
                     />
                   ))}
                 </div>
@@ -817,13 +823,26 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
         message={
           `Discovery scans the repository again, then prepares conversion ${next.number} on a new branch, ${next.branch}, ` +
           `starting from ${from}${subject}: the commit discovery scans. It gets fresh package changes, the agent's ` +
-          `instructions and a runbook` + (data.option ? `, for this repository's option, ${data.option.name ?? data.option.option}` : '') +
-          `. No existing conversion is changed, and no engine runs: you run the conversion yourself, from its runbook.`
+          `instructions and a runbook` +
+          (modesOn ? `, in the conversion mode chosen below. The conversion before it is kept as it is, marked superseded` :
+            '. No existing conversion is changed') +
+          `, and no engine runs: you run the conversion yourself, from its runbook.`
         }
         confirmLabel={`Start conversion ${next.number}`}
+        confirmDisabled={asksMode && !nextMode}
         onConfirm={onStartNext}
         onCancel={() => setConfirmNext(false)}
-      />
+      >
+        {asksMode && (
+          <ModePicker modes={{ modes: data.modes ?? [], asks: true }} value={nextMode} onChange={setNextMode}
+            name={`next-mode-${repositoryId}`} testId="next-conversion-mode" />
+        )}
+        {modesOn && !asksMode && (
+          <p className="mt-2 text-xs text-neutral-500" data-testid="next-conversion-mode-fixed">
+            Conversion mode: {(data.modes ?? [])[0]?.name}.
+          </p>
+        )}
+      </ConfirmDialog>
       <ConfirmDialog
         open={removing !== null}
         title={`Remove conversion ${removing?.number}?`}

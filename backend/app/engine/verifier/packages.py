@@ -48,7 +48,7 @@ def inputs_commit(root: Path, base: str, tip: str) -> str | None:
     (app.engine.stages), which asks for the same package versions."""
     from app import extensions
 
-    # An extension's input set too: a conversion prepared with only its option has no engine's folder (app.engine.options).
+    # An extension's input set too: a conversion prepared in its mode alone has no engine's folder (app.engine.modes).
     where = [*paths.WORK_ITEM_DIRS, *(p.rstrip("/") for p in extensions.input_paths())]
     found = None
     for sha in _platform_commits(root, base, tip):
@@ -83,7 +83,7 @@ def applied_by_platform(root: Path, base: str, tip: str) -> list[dict]:
 def asked_for(root: Path, commit: str, engine: str | None = None) -> list[dict]:
     """[{project, package, current, asked, instruction}] from the package instructions in `commit`: the engine's own
     when `engine` is given; else the first engine's that has any, as both engines' carry the same targets. An
-    extension's id as `engine` (a conversion of its option, app.engine.options) reads its work items through its hook."""
+    extension's id as `engine` (a conversion of its mode, app.engine.modes) reads its work items through its hook."""
     from app import extensions
     from app.engine import engines
 

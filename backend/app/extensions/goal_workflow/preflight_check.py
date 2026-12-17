@@ -12,6 +12,11 @@ def _true(value) -> bool:
     return str(value or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def enabled(cfg: dict) -> bool:
+    """Whether it is switched on: preflight's check of CONVERSION_MODES asks every extension a mode names."""
+    return _true(cfg.get("GOAL_WORKFLOW_ENABLED"))
+
+
 def templates(cfg: dict) -> list[tuple[str, str, str]]:
     """Which of its templates GOAL_WORKFLOW_TEMPLATES_DIR overrides, or why that folder cannot be used; nothing when it
     is not set (every template is the built-in one)."""

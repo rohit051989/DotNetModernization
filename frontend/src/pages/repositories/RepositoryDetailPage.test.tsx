@@ -65,6 +65,9 @@ vi.mock('./useLatestArtifacts', () => ({
 // What the backend says about ownership, for the signed-in person (app.auth.policy): set per test.
 const ownership = vi.hoisted(() => ({ current: {} as Record<string, unknown> }))
 const repositoryReads = vi.hoisted(() => ({ count: 0 }))
+// The conversion modes configured (GET /api/conversion-modes), and the rescans asked for: set per test.
+const modeState = vi.hoisted(() => ({ modes: [] as { id: string; name: string }[], last: null as null | { mode: string },
+  rescans: [] as unknown[][] }))
 vi.mock('../../api/repositories', () => ({
   getRepository: vi.fn(() => {
     repositoryReads.count += 1
@@ -78,13 +81,18 @@ vi.mock('../../api/repositories', () => ({
     })
   }),
   listRepositoryExecutions: () => Promise.resolve([{ id: 'x1', batch_status: 'COMPLETED', exit_status: 'COMPLETED', started_at: '2026-10-23T00:00:00Z', step_summary: { completed: 1, not_implemented: 0, total: 1 } }]),
-  rescanRepository: vi.fn(),
+  rescanRepository: (...args: unknown[]) => {
+    modeState.rescans.push(args)
+    return Promise.resolve({ job_execution_id: 'j' })
+  },
   restoreRepository: vi.fn(),
   updateRepository: vi.fn(),
   verifyRepositoryPath: vi.fn(),
 }))
 vi.mock('../../api/conversion', () => ({
   listConversions: () => Promise.resolve({ conversions: [{ number: 1, branch: 'conversion/1', state: 'prepared' }], next: { number: 2 } }),
+  listConversionModes: () => Promise.resolve({ modes: modeState.modes, asks: modeState.modes.length > 1,
+    last: modeState.last ? { ...modeState.last, name: null, by: null, on: null, at: null } : null }),
 }))
 // How often the .NET-only summary reads were made: a React repository makes none.
 const dotnetReads = vi.hoisted(() => ({ soap: 0 }))
@@ -161,6 +169,9 @@ beforeEach(() => {
   window.sessionStorage.clear()
   for (const key of Object.keys(mounts)) delete mounts[key]
   repositoryReads.count = 0
+  modeState.modes = []
+  modeState.last = null
+  modeState.rescans = []
 })
 afterEach(cleanup)
 
@@ -237,6 +248,28 @@ describe('RepositoryDetailPage tabs', () => {
     }
     expect(screen.queryByTestId('read-only-note')).toBeNull()
     expect(screen.queryByTestId('files-held-on')).toBeNull()
+    ownership.current = {}
+  })
+
+  it('Rescan asks nothing with one conversion mode or none, and asks, pre-selected with the last choice, with several', async () => {
+    ownership.current = { owner_name: 'Alice', owner_user_id: 'u1', registered_host: 'DEVBOX-A', can_act: true, cannot_act_reason: null, cannot_edit_reason: null }
+    modeState.modes = [{ id: 'ai-assistant', name: 'AI assistant (GitHub Copilot and Claude Code)' }]
+    await open('/repositories/r')
+    await click(screen.getByRole('button', { name: 'Rescan' }))
+    expect(screen.queryByTestId('rescan-conversion-mode')).toBeNull()
+    expect(modeState.rescans).toEqual([['r', null]])
+    cleanup()
+    modeState.rescans = []
+    modeState.modes = [...modeState.modes, { id: 'extension-x', name: 'Extension X' }]
+    modeState.last = { mode: 'extension-x' }
+    await open('/repositories/r')
+    await click(screen.getByRole('button', { name: 'Rescan' }))
+    const asked = screen.getByTestId('rescan-conversion-mode')
+    expect((within(asked).getByLabelText('Extension X') as HTMLInputElement).checked).toBe(true)
+    expect(modeState.rescans).toEqual([])                       // asks first
+    await click(within(asked).getByLabelText('AI assistant (GitHub Copilot and Claude Code)'))
+    await click(screen.getAllByRole('button', { name: 'Rescan' }).at(-1)!)
+    expect(modeState.rescans).toEqual([['r', 'ai-assistant']])
     ownership.current = {}
   })
 

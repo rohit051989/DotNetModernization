@@ -174,42 +174,11 @@ export interface ConversionRemoved {
   branchKept?: string
 }
 
-/** The later conversion that superseded this one: after a scope change (reason "scope changed", scopeVersion), or a
- * change of the repository's conversion option (reason "option changed", both options by id and name). */
-export interface SupersededBy {
-  number: number
-  reason: string
-  scopeVersion?: number | null
-  from?: string | null
-  fromName?: string | null
-  to?: string | null
-  toName?: string | null
-  by: string | null
-  on: string | null
-  at: string | null
-}
-
-/** One conversion option a machine offers: GitHub Copilot, Claude Code, or an enabled extension's, by display name. */
-export interface ConversionOption {
-  id: string
-  name: string
-}
-
-/** The repository's conversion option: who chose it, from which machine and when; its version for the edit check. */
-export interface ConversionOptionChoice {
-  option: string
-  name: string | null
-  version: number
-  by: string | null
-  on: string | null
-  at: string | null
-}
-
-/** The change of option that created a conversion: from and to, by id and name, who, where and when. */
-export interface OptionChange {
-  from: string | null
+/** A change of conversion mode: from and to, by id and name, who chose the new one, from which machine and when. */
+export interface ModeChange {
+  from: string
   fromName: string | null
-  to: string | null
+  to: string
   toName: string | null
   by: string | null
   on: string | null
@@ -217,15 +186,42 @@ export interface OptionChange {
   supersedes?: number | null
 }
 
-/** What saving the option did: nothing (the same option), saved (the first choice), or a change, whose discovery run
- * prepares the next conversion. */
-export interface OptionSaved extends ConversionOptionChoice {
-  unchanged: boolean
-  previous: string | null
-  job_execution_id: string | null
-  conversion: number | null
-  supersedes: number | null
-  note: string
+/** The later conversion that superseded this one, and why (`reasons`): its scope changed ("scope", scopeVersion), its
+ * conversion mode changed ("mode", with the change), both, or a person started a new conversion ("started"). A record
+ * from before reasons has only `reason` "scope changed". */
+export interface SupersededBy {
+  number: number
+  reason: string
+  reasons?: ('scope' | 'mode' | 'started')[]
+  scopeVersion?: number | null
+  mode?: ModeChange | null
+  by: string | null
+  on: string | null
+  at: string | null
+}
+
+/** One conversion mode this installation offers (CONVERSION_MODES): ai-assistant (GitHub Copilot and Claude Code) or an
+ * extension's, by display name. */
+export interface ConversionMode {
+  id: string
+  name: string
+}
+
+/** The modes configured, and whether actions ask for one (several configured). */
+export interface ConversionModes {
+  modes: ConversionMode[]
+  asks: boolean
+  /** Given a repository: its last chosen mode, offered first. */
+  last?: ConversionModeChoice | null
+}
+
+/** The repository's last chosen mode: offered first the next time an action asks. */
+export interface ConversionModeChoice {
+  mode: string
+  name: string | null
+  by: string | null
+  on: string | null
+  at: string | null
 }
 
 export interface ConversionVerification {
@@ -323,16 +319,16 @@ export interface ConversionEntry {
   superseded_by?: SupersededBy | null
   /** Removed (its worktree and branch deleted, its record kept); only a superseded one nobody ran. */
   removed?: ConversionRemoved | null
-  /** The conversion option it was prepared with: only its inputs, runbook and review stage. Null or absent: every
-   * input set (prepared before the repository had an option). */
-  option?: string | null
-  option_name?: string | null
-  /** The change of option that created this conversion, if one did. */
-  option_change?: OptionChange | null
-  /** The repository's own CLAUDE.md, CLAUDE.local.md or .claude/ that Claude Code reads during the run, when the option
-   * runs in Claude Code without being Claude Code's own inputs. */
+  /** The conversion mode it was prepared with: only its inputs, runbook sections and review stage. "mixed": every
+   * input set (prepared before modes, or with them off). */
+  mode?: string
+  mode_name?: string | null
+  /** The change of mode that created this conversion, if one did. */
+  mode_change?: ModeChange | null
+  /** The repository's own CLAUDE.md, CLAUDE.local.md or .claude/ that Claude Code reads during the run, when the mode is
+   * an extension's that runs in Claude Code. */
   own_claude_context?: string[]
-  /** {assistant: name} Verify offers for this conversion: its option's, and the external tool's while enabled. */
+  /** {assistant: name} Verify offers for this conversion: its mode's, and the external tool's while enabled. */
   assistants?: Record<string, string>
 }
 
@@ -489,8 +485,8 @@ export interface Conversions {
   held?: ConversionsHeld | null
   /** The assistants Verify offers here: both engines, and the external tool while this machine enables it. */
   assistants?: Record<string, string>
-  /** The repository's conversion option; null until a person chooses one (then every input set is prepared). */
-  option?: ConversionOptionChoice | null
-  /** The options the repository's machine offers. */
-  options?: ConversionOption[]
+  /** The conversion modes configured; empty with the feature off. Start the next conversion asks with several. */
+  modes?: ConversionMode[]
+  /** The repository's last chosen mode, offered first; null when none was chosen. */
+  mode_choice?: ConversionModeChoice | null
 }

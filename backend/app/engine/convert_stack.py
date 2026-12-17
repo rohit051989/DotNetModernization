@@ -16,7 +16,7 @@ from sqlalchemy import text
 
 from app import models
 from app.conversion import gitops
-from app.engine import convert, engines, options, siblings
+from app.engine import convert, engines, siblings
 from app.engine.inputs import build_both, selfcontained, stack as stack_inputs, write
 from app.experiment import instrument
 from app.results import last_scan
@@ -90,11 +90,11 @@ def runbook_values(record: dict) -> dict:
 
 
 def prepare(db, engagement_id: str, slug: str, stack_id: str, *, baseline: str | None = None, goal: str | None = None,
-            when_run: str = "new", option: str | None = None) -> dict:
+            when_run: str = "new", mode: str | None = None) -> dict:
     """Prepares the repository's conversion of one other tech stack. `when_run` is as convert.prepare's: "keep" (a rescan)
     refreshes an unrun latest conversion in place and leaves a run one; "new" refreshes an unrun one, else starts the next;
-    "next" always starts a new one. `option`: the repository's conversion option, an engine (app.engine.options): only
-    its inputs are written; None, both engines'."""
+    "next" always starts a new one. `mode`: the conversion's mode (app.engine.modes), ai-assistant or None (every input
+    set): its inputs are written."""
     repository = convert._repository(db, engagement_id, slug)
     if refused := last_scan.refusal(db, repository.id):
         raise convert.ResultsMixed(refused)
@@ -126,7 +126,7 @@ def prepare(db, engagement_id: str, slug: str, stack_id: str, *, baseline: str |
     if refresh:
         # A person's untracked file where the new inputs would be written is never overwritten.
         warned: list = []
-        files, _ = build_both(model, root, warned, option)
+        files, _ = build_both(model, root, warned, mode)
         written_paths = {p for f in files.values() for p in f}
         in_the_way = sorted(p for p in latest_state["untracked"] if p in written_paths)
         if in_the_way:
@@ -144,7 +144,7 @@ def prepare(db, engagement_id: str, slug: str, stack_id: str, *, baseline: str |
 
     try:
         return _prepare_on(db, repository, model, root, latest, base, goal, baseline, refresh, number, folder, worktree, branch, hazards,
-                           option)
+                           mode)
     except BaseException:
         if not refresh:
             convert._undo_creation(db, root, folder, worktree, branch, None)
@@ -152,7 +152,7 @@ def prepare(db, engagement_id: str, slug: str, stack_id: str, *, baseline: str |
 
 
 def _prepare_on(db, repository, model, root: Path, latest, base: str, goal: str, baseline, refresh: bool, number: int,
-                folder: Path, worktree: Path, branch: str, hazards: list[str], option: str | None = None) -> dict:
+                folder: Path, worktree: Path, branch: str, hazards: list[str], mode: str | None = None) -> dict:
     engagement_id, slug = repository.engagement_id, repository.slug
     sibling_links = latest["siblingLinks"] if latest and latest.get("siblingLinks") is not None else siblings.detect(root)
     if refresh:
@@ -165,19 +165,19 @@ def _prepare_on(db, repository, model, root: Path, latest, base: str, goal: str,
     packages_head = gitops.head(worktree)
 
     warnings: list[dict] = []
-    files, missing = build_both(model, root, warnings, option)
+    files, missing = build_both(model, root, warnings, mode)
     for engine_files in files.values():
         write(engine_files, worktree)
     written = sorted({p for engine_files in files.values() for p in engine_files})
     if written:
-        gitops.platform_commit(worktree, convert.inputs_commit(option), vocabulary=selfcontained.vocabulary(db),
+        gitops.platform_commit(worktree, convert.inputs_commit(mode), vocabulary=selfcontained.vocabulary(db),
                                force=True, paths=written)
     unguided = stack_inputs.without_guidance(model)
     record = {
         "number": number, "engagement": engagement_id, "repository": slug, "baseline": base, "branch": branch,
         "techStack": model["techStack"], "commands": commands_of(model),
-        "option": option, "optionName": options.name(option),
-        "engines": convert._engines_of(files, missing, hazards, worktree, option),
+        **convert.mode_fields(mode),
+        "engines": convert._engines_of(files, missing, hazards, worktree, mode),
         "baselineFrom": "the --baseline given" if baseline else "the commit discovery scanned"
                         if repository.ingest_commit_sha else "the checkout's HEAD",
         "scannedAt": repository.last_scanned_at.isoformat(timespec="seconds") if repository.last_scanned_at else None,

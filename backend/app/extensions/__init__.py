@@ -25,10 +25,10 @@ Hooks, each optional:
   CLAUDE.md or .claude/ is read during the run.
 - `work_items(files)`: {work item name: its instruction, as GitHub Copilot's rendering has it} from the set's files as
   a branch holds them ({path: text}): what the verifier attributes changes to and reads package targets from, for a
-  conversion prepared with only this set (app.engine.options).
+  conversion prepared with only this set (app.engine.modes).
 
-An enabled extension with an input set is a conversion option (app.engine.options): a repository that chooses it gets
-only its input set, its runbook section and its assistant.
+An enabled extension with an input set may be a conversion mode, named by its id in CONVERSION_MODES (app.engine.modes):
+a conversion of that mode gets only its input set, its runbook section and its assistant.
 
 update-platform.ps1 delivers an extension folder only when -IncludeExtension names it, and import-client-changes.ps1
 never treats a missing one as a deletion (docs/VDI-SETUP.md, "Installation-specific extensions").

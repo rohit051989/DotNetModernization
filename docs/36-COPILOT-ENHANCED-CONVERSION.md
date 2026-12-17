@@ -988,60 +988,64 @@ on its own, and no discovery run starts when a backend starts: an unrun one gain
 rescan or prepare, and a run one is left as it is (the next conversion has both). Until then the Conversion tab says
 "Prepared for one engine only" and how to add the other.
 
-**One conversion option per repository (2026-12-16).** Since then each repository has one conversion option, chosen
-by a person, and its conversions are prepared with only that option's inputs (`app.engine.options`). The options are
-GitHub Copilot, Claude Code, and an installation-specific extension's input set (`app.extensions`) where it is
-present and enabled on the repository's machine, under its configured display name (`GET /api/conversion-options`).
+**Conversion modes (2026-12-17).** A mode is which input sets a conversion is prepared with (`app.engine.modes`):
 
-- **Asked once.** For a new repository it is asked in the Register drawer (`conversion_option` on the register
-  route). For an existing repository with none, the Conversion tab asks. It is saved in
-  `repositories.conversion_engine`, the column the earlier choice left unused; a new migration widens its check to an
-  extension's id and adds `conversion_engine_version`, `_by`, `_on` and `_at`. Only the owner or an admin may set it,
-  from the repository's machine (`app.auth.policy`). It is version-checked (`If-Match`) and recorded in the Activity
-  tab. A rescan, Start the next conversion and a scope change never ask: they use the saved option.
-- **No choice yet.** A repository with no option keeps the behaviour of 2026-11-23 (every input set) until a person
-  chooses. The first choice prepares nothing: the next rescan refreshes an unrun conversion in place, with only the
-  chosen option's inputs. An engine value the column kept from before 2026-11-23 (version 0, set by the routes since
-  removed) is not a choice: it stays in the database unchanged and unused (`options.chosen`), so an upgrade changes
-  nothing for that repository.
-- **Only that option's files.** Preparation still renders every input set from the one content model in memory: the
-  advisory check and an extension's set are made from GitHub Copilot's rendering. It writes and commits only the
-  option's files ("Add generated conversion inputs for <option> (do not edit)"). For an extension's option that means
-  no generated `.claude/` and no generated GitHub Copilot files under `.github/` (`copilot-instructions.md`,
-  `skills/`, `upgrades/`, `platform-inputs/`).
-- **The repository's own files are never touched.** This covers its own `.github/workflows` and the rest of its
-  `.github/`, and its own `CLAUDE.md`. When an option that runs in Claude Code (an extension whose `runs_in()` says
-  so) is not Claude Code itself, the record names the repository's own `CLAUDE.md`, `CLAUDE.local.md` or `.claude/`
-  (`ownClaudeContext`). The Conversion tab then warns that Claude Code reads them during the run.
-- **Everything follows the conversion's own option.**
-  - The runbook has only its section, and its header says which (`Conversion option: <name>. Follow section <X>.`).
-  - The review stage is the option's engine's. An extension's option has none: the platform skips it, saying so.
-  - The Conversion tab shows only that option: no assistant picker.
-  - Verify offers only its assistant, and the external tool while that is enabled, since it is a stage, not an option.
-  - The verifier reads that option's work items: an extension's through its `work_items` hook, which gives GitHub
-    Copilot's text back.
-  - `conversion.json` records `option` and `optionName`.
-- **Changing it.** The owner or an admin changes it on the Conversion tab, after a confirmation that says what will
-  happen. A change always runs the full discovery job, which prepares the next number with the new option, whether or
-  not the current conversion has been run. A conversion is only ever refreshed with its own option: when the
-  repository's option differs from the latest conversion's, preparation makes a new one, whatever started it. So a
-  later rescan completes a change whose discovery failed.
-  - The previous conversion is kept exactly as it is, with its own option's inputs. It is marked `supersededBy`
-    {reason "option changed", from, fromName, to, toName, by, on, at}, and the new one records `optionChange`. The tab
-    words it "superseded by conversion N, option changed from <old> to <new> on <date> by <person>".
-  - A superseded conversion nobody ran can be removed like any other.
-  - Choosing the same option again changes nothing.
-  - A change is refused while a discovery or a preparation of the repository runs.
-  - A conversion prepared with every input set counts as superseded only when a person changed the option after it
-    was prepared. The first choice lets it be refreshed in place.
-- **A React / npm repository** takes GitHub Copilot or Claude Code. An extension's option is refused there, saying so,
-  as the goal workflow prepares .NET conversions only.
+- `ai-assistant`: GitHub Copilot's and Claude Code's inputs, as one mode. Verify still asks which of the two did it.
+- an installation-specific extension's id (`app.extensions`), valid only where that extension is present and enabled:
+  only its input set, under its configured display name.
+
+`CONVERSION_MODES` in `backend/.env`, comma-separated, names the modes an installation offers
+(`GET /api/conversion-modes`). Preflight refuses an unknown value, and an extension's id where it is absent or not
+enabled; the backend leaves such a value out.
+
+- **Off.** Unset, the feature is off and everything is as before: every conversion is prepared with every input set,
+  nothing asks, and its record names no mode. A conversion whose record names no mode (prepared before modes, or with
+  them off) counts as mode "mixed".
+- **Asking.** With several modes configured, the Register drawer asks and requires one (`conversion_mode`; 422 `MODE`
+  without it). A rescan, a scope change and Start the next conversion each ask (`mode` in the request), pre-selected
+  with the repository's last choice. With one mode configured nothing asks: that mode is used.
+- **The repository's last choice.** It is kept in `repositories.conversion_engine` (the column the 2026-11-23 change
+  left unused), with `conversion_engine_by`, `_on`, `_at` and a count of choices in `_version`, added by migration
+  `a3c5e7f9b2d4`, and recorded on the Activity tab ("choose conversion mode") each time it changes. A value that is
+  not a mode (an engine kept from before 2026-11-23) is no choice: it stays in the database, unused.
+- **What each action does**, in the target mode (the one chosen, or the one configured):
+  - A rescan runs the full discovery. When the current conversion's mode is the target, it does as before: an unrun
+    conversion is refreshed in place, a run one is kept. Otherwise, "mixed" included, the next number is prepared in
+    the target mode.
+  - A scope change always prepares the next number in the target mode, with the short job from the existing discovery
+    results (no rediscovery), whatever the mode. Its refusals (a failed or stale discovery, a running job) still
+    apply.
+  - Start the next conversion always runs the full discovery and prepares the next number in the target mode.
+  - Nothing is deleted. A superseded conversion keeps its files and its mode, and is marked `supersededBy` {number,
+    reason, reasons, scopeVersion, mode: {from, fromName, to, toName, by, on, at}, by, on, at}: "scope changed",
+    "mode changed", "scope and mode changed", or, with modes configured, "new conversion started". The new one records
+    `scopeChange` and `modeChange`. With the feature off, Start the next conversion supersedes nothing, as before. A
+    superseded conversion nobody ran can be removed like any other.
+- **What a conversion holds.** Preparation still renders every input set from the one content model in memory (the
+  advisory check and an extension's set are made from GitHub Copilot's rendering). It writes and commits only its
+  mode's: `ai-assistant` both engines' ("Add generated conversion inputs for GitHub Copilot and Claude Code (do not
+  edit)", as before); an extension's
+  only its own, with no generated `.claude/` and no generated GitHub Copilot files under `.github/`
+  (`copilot-instructions.md`, `skills/`, `upgrades/`, `platform-inputs/`) ("Add generated conversion inputs for
+  <name> (do not edit)"). `conversion.json` records `mode` and `modeName`.
+- **The repository's own files are never touched**: its own `.github/` (workflows included) and `CLAUDE.md`. When an
+  extension's mode runs in Claude Code (its `runs_in()` hook), the record names the repository's own `CLAUDE.md`,
+  `CLAUDE.local.md` or `.claude/` (`ownClaudeContext`), and the Conversion tab warns that Claude Code reads them.
+- **Everything follows the conversion's mode.** The runbook has only its mode's sections, and its header names the
+  mode. The review stage is both engines' for `ai-assistant` and "mixed"; an extension's mode has none, and the
+  platform skips it, saying so. Verify offers both engines for `ai-assistant` (and every assistant for "mixed"), the
+  extension's own for its mode, and the external tool while it is enabled, as a stage. The verifier reads an
+  extension's work items through its `work_items` hook, which gives GitHub Copilot's text back.
+- **A React / npm repository** takes `ai-assistant`; an extension's mode is refused there, saying so.
 - **Rule 20, per engine.**
-  - GitHub Copilot: applied. When chosen, its inputs are the only ones written; what they say is unchanged.
-  - Claude Code: applied, the same. Its review skill is read from `.claude/skills/`.
+  - GitHub Copilot: applied. In `ai-assistant` and "mixed" its inputs are written as before; in an extension's mode
+    they are rendered in memory only. What they say is unchanged.
+  - Claude Code: applied, the same.
   - An extension's set: applied. It is still built from GitHub Copilot's rendering of the one model.
-  - What any option is told does not change. Only which files are written does. The parity test still renders every
-    option in memory (`tests/test_engine_claude.py`).
+  - What any mode is told does not change; only which files are written does. The parity test still renders every
+    input set in memory (`tests/test_engine_claude.py`).
+- This replaces the per-repository conversion option of 2026-12-16, which no installation received. Its migration
+  (`a3c5e7f9b2d4`) was applied, so it stays; its columns hold the last chosen mode.
 
 **Everything that holds for Copilot's inputs holds for Claude Code's:** the self-containedness and secret checks, the
 inputs manifest (`.claude/conversion/inputs-manifest.json`), exclusion from the diff, impact comparison and

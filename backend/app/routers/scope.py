@@ -80,6 +80,9 @@ class ScopeOut(BaseModel):
 class ScopeIn(BaseModel):
     excluded: list[str] = Field(description="Every project left out, by path. Everything else is kept.")
     reason: str | None = Field(None, max_length=2000)
+    mode: str | None = Field(None, description="The conversion mode the next conversion is prepared in (app.engine.modes): "
+                                               "one id from GET /api/conversion-modes, required when several are "
+                                               "configured and the repository has no last choice (422 MODE).")
 
 
 class ScopeWarningOut(BaseModel):
@@ -152,8 +155,16 @@ def save_scope(
     from app.routers import conversion
     from app.scope import change
 
+    from app.engine import modes
+
     repository = service.repository_or_404(db, repository_id)
     on_save = _on_save(db, repository)
+    # The mode is checked before anything is saved; it is recorded as the repository's last choice only when the scope
+    # changed and a conversion is prepared with it.
+    try:
+        mode = modes.resolve(repository, payload.mode)
+    except modes.Unavailable as unavailable:
+        raise error(422, f"Not saved: {unavailable}.", field="mode", code="MODE") from None
 
     def guard():
         # Checked again under the save's lock, before anything is written: a changed scope is never saved without
@@ -168,6 +179,7 @@ def save_scope(
     if saved["unchanged"]:
         return ScopeSavedResultOut(**saved, note="Nothing saved: the same projects as the current scope, so no "
                                                  "conversion is created.")
+    modes.remember(db, repository, mode, why="for a scope change")
     job = conversion._launch(db, background_tasks, change.JOB, {
         "engagement_id": repository.engagement_id, "repository_id": str(repository.id),
         "scope_version": str(saved["version"]), "run_token": str(uuid.uuid4())})

@@ -31,13 +31,18 @@ function scopeWith(excluded: string[], version: number): ConversionScope {
   }
 }
 
-const server = vi.hoisted(() => ({ scope: null as unknown, save: vi.fn(), rescan: vi.fn() }))
+const server = vi.hoisted(() => ({ scope: null as unknown, save: vi.fn(), rescan: vi.fn(),
+  modes: [] as { id: string; name: string }[], last: null as null | { mode: string } }))
 vi.mock('../../api/scope', () => ({
   getConversionScope: () => Promise.resolve(server.scope),
   saveConversionScope: (...args: unknown[]) => server.save(...args),
 }))
 vi.mock('../../api/repositories', () => ({
   rescanRepository: (...args: unknown[]) => server.rescan(...args),
+}))
+vi.mock('../../api/conversion', () => ({
+  listConversionModes: () => Promise.resolve({ modes: server.modes, asks: server.modes.length > 1,
+    last: server.last ? { ...server.last, name: null, by: null, on: null, at: null } : null }),
 }))
 
 import { ApiError } from '../../api/client'
@@ -120,7 +125,7 @@ describe('RepositoryScopeSection', () => {
     server.save.mockResolvedValue({ version: 1, newlyExcluded: [P('Old')], reIncluded: [], unchanged: false, conversion: 1, supersedes: null, prepare_job_execution_id: 'job-1', note: 'Saved.' })
     server.scope = scopeWith([P('Old')], 1)
     await click(button('Save scope'))
-    expect(server.save).toHaveBeenCalledWith('r', [P('Old')], 'Retired next year', 0)
+    expect(server.save).toHaveBeenCalledWith('r', [P('Old')], 'Retired next year', 0, null)
     expect(screen.getByTestId('scope-saved').textContent).toContain('Saved by Ann (ann) on HOST-A')
     expect(dirty).toHaveBeenLastCalledWith(false)
   })
@@ -139,7 +144,24 @@ describe('RepositoryScopeSection', () => {
     expect(within(screen.getByTestId('scope-summary')).getByTestId('scope-tests-left-out')).toBeTruthy()
     server.save.mockResolvedValue({ version: 1, newlyExcluded: [P('Old')], reIncluded: [], unchanged: false, conversion: 1, supersedes: null, prepare_job_execution_id: 'job-1', note: 'Saved.', warnings: [] })
     await click(button('Save scope'))
-    expect(server.save).toHaveBeenCalledWith('r', [P('Old')], null, 0)
+    expect(server.save).toHaveBeenCalledWith('r', [P('Old')], null, 0, null)
+  })
+
+  it('with several conversion modes, the save asks which, pre-selected with the last choice, and sends it', async () => {
+    server.scope = scopeWith([], 0)
+    server.modes = [{ id: 'ai-assistant', name: 'AI assistant (GitHub Copilot and Claude Code)' }, { id: 'extension-x', name: 'Extension X' }]
+    server.last = { mode: 'ai-assistant' }
+    await open()
+    await click(box('Project Old'))
+    await click(button('Save…'))
+    const asked = screen.getByTestId('scope-conversion-mode')
+    expect((within(asked).getByLabelText('AI assistant (GitHub Copilot and Claude Code)') as HTMLInputElement).checked).toBe(true)
+    await click(within(asked).getByLabelText('Extension X'))
+    server.save.mockResolvedValue({ version: 1, newlyExcluded: [P('Old')], reIncluded: [], unchanged: false, conversion: 1, supersedes: null, prepare_job_execution_id: 'job-1', note: 'Saved.', warnings: [] })
+    await click(button('Save scope'))
+    expect(server.save).toHaveBeenCalledWith('r', [P('Old')], null, 0, 'extension-x')
+    server.modes = []
+    server.last = null
   })
 
   it('Discard changes returns to the saved scope', async () => {
@@ -193,7 +215,7 @@ describe('RepositoryScopeSection', () => {
     expect(refused.textContent).toContain('moved since discovery scanned it')
     expect(screen.queryByTestId('scope-stale')).toBeNull()
     await click(within(refused).getByRole('button', { name: 'Rescan the repository' }))
-    expect(server.rescan).toHaveBeenCalledWith('r')
+    expect(server.rescan).toHaveBeenCalledWith('r', null)
     expect(screen.queryByTestId('scope-rescan-first')).toBeNull()
     expect(box('Project Old').checked).toBe(false)          // the selection is kept for the next save
   })

@@ -7,7 +7,10 @@ export function getConversionScope(repositoryId: string) {
 }
 
 /** Saves the scope: every project left out, and why. Refused (422 SCOPE_INVALID) with every problem listed, or when
- * someone else saved first (409 STALE_COPY). `version`: the scope's version the edit was made on. */
-export function saveConversionScope(repositoryId: string, excluded: string[], reason: string | null, version: number) {
-  return api.put<ScopeSaved>(`/api/repositories/${encodeURIComponent(repositoryId)}/scope`, { excluded, reason }, { version })
+ * someone else saved first (409 STALE_COPY). `version`: the scope's version the edit was made on. `mode`: the conversion
+ * mode the next conversion is prepared in, when modes are configured. */
+export function saveConversionScope(repositoryId: string, excluded: string[], reason: string | null, version: number,
+  mode?: string | null) {
+  return api.put<ScopeSaved>(`/api/repositories/${encodeURIComponent(repositoryId)}/scope`,
+    { excluded, reason, ...(mode ? { mode } : {}) }, { version })
 }

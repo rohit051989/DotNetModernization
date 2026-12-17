@@ -924,10 +924,11 @@ class Repository(Base):
     # compatibility list is shown only for windows to linux.
     current_hosting_os: Mapped[str] = mapped_column(Text, nullable=False, server_default="windows")
     target_hosting_os: Mapped[str] = mapped_column(Text, nullable=False, server_default="linux")
-    # The repository's conversion option (app.engine.options): 'github-copilot', 'claude-code' or an installation-specific
-    # extension's id, chosen once by its owner or an admin. Null: none chosen, every conversion gets every input set.
+    # The repository's last chosen conversion mode (app.engine.modes): 'ai-assistant' or an installation-specific
+    # extension's id, offered first the next time an action asks. Null, or a value that is not a mode (an engine kept
+    # from before 2026-11-23): no choice, never acted on.
     conversion_engine: Mapped[str | None] = mapped_column(Text)
-    # The choice's version (app.auth.versions; 0: none made), and who made it, from which machine and when.
+    # How many choices were made (0: none), and who made the last, from which machine and when.
     conversion_engine_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     conversion_engine_by: Mapped[str | None] = mapped_column(Text)
     conversion_engine_on: Mapped[str | None] = mapped_column(Text)

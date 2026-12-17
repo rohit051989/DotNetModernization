@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 interface ConfirmDialogProps {
   open: boolean
   title: string
@@ -5,6 +7,10 @@ interface ConfirmDialogProps {
   confirmLabel?: string
   cancelLabel?: string
   destructive?: boolean
+  /** More of the question, below the message: a choice to make before confirming. */
+  children?: ReactNode
+  /** The confirm button is disabled: the choice above is not made yet. */
+  confirmDisabled?: boolean
   onConfirm: () => void
   onCancel: () => void
 }
@@ -16,6 +22,8 @@ export function ConfirmDialog({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   destructive = false,
+  children,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -27,6 +35,7 @@ export function ConfirmDialog({
       <div className="relative w-full max-w-sm rounded bg-white p-5 shadow-xl">
         <h3 className="text-sm font-semibold text-neutral-900">{title}</h3>
         <p className="mt-2 text-sm text-neutral-600">{message}</p>
+        {children}
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
@@ -38,7 +47,8 @@ export function ConfirmDialog({
           <button
             type="button"
             onClick={onConfirm}
-            className={`rounded px-3 py-1.5 text-sm font-medium text-white ${
+            disabled={confirmDisabled}
+            className={`rounded px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50 ${
               destructive ? 'bg-red-600 hover:bg-red-700' : 'bg-violet-600 hover:bg-violet-700'
             }`}
           >

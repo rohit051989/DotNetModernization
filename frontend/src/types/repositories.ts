@@ -129,8 +129,8 @@ export interface RegisterLocalPathInput {
   /** Admin only; left out, the server uses windows and linux. */
   current_hosting_os?: HostingOs
   target_hosting_os?: HostingOs
-  /** The repository's conversion option, an id from GET /api/conversion-options: asked once, here. */
-  conversion_option?: string | null
+  /** The conversion mode, an id from GET /api/conversion-modes: required when several are configured. */
+  conversion_mode?: string | null
 }
 
 /** Registering by git URL: the discovery job clones it (docs/VDI-SETUP.md: Registering a client repository). */
@@ -149,8 +149,8 @@ export interface RegisterGitCloneInput {
   /** Admin only; left out, the server uses windows and linux. */
   current_hosting_os?: HostingOs
   target_hosting_os?: HostingOs
-  /** The repository's conversion option, an id from GET /api/conversion-options: asked once, here. */
-  conversion_option?: string | null
+  /** The conversion mode, an id from GET /api/conversion-modes: required when several are configured. */
+  conversion_mode?: string | null
 }
 
 export interface InspectUrlResult {

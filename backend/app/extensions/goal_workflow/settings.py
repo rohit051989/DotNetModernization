@@ -3,7 +3,7 @@ optional; the path is off unless GOAL_WORKFLOW_ENABLED is true (CLAUDE.md rule 1
 
 | Setting | What |
 |---|---|
-| GOAL_WORKFLOW_ENABLED | Offers the goal workflow as a conversion option (app.engine.options): a repository that chooses it gets only its inputs, its runbook section and Verify's assistant; one with no option gets them beside both engines'. |
+| GOAL_WORKFLOW_ENABLED | Switches the goal workflow on. With CONVERSION_MODES unset, every conversion gets its inputs beside both engines'; named there as `goal-workflow`, it is a conversion mode (app.engine.modes): a conversion of that mode gets only its inputs, its runbook section and Verify's assistant. |
 | GOAL_WORKFLOW_NAME | The display name: the runbook, the Conversion tab and Verify use it. Required when enabled. |
 | GOAL_WORKFLOW_COMMAND | How the coding assistant invokes the plugin's create-goal step, as the plugin names it there. Required when enabled. |
 | GOAL_WORKFLOW_GOALS_DIR | The folder the plugin writes its goals into, relative to the worktree. Default `docs/implementation`. |

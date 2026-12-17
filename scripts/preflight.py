@@ -30,6 +30,8 @@ Reports, in plain language, each prerequisite as PRESENT or MISSING, and exits 1
 - with the schema in place: whether a platform holds it (its heartbeat: live, or expired, and how to clear one known
   to be stale), and existing data a later rule would refuse, reported as WARNING and never changed (a checkout
   registered in two engagements before release 2);
+- CONVERSION_MODES, when set (app.engine.modes): each value ai-assistant or an installation-specific extension present
+  and enabled here; an unknown value, or an extension absent or not enabled, is MISSING;
 - the artifactory login this machine has (ARTIFACTORY_TOKEN, or ARTIFACTORY_USERNAME and ARTIFACTORY_PASSWORD, or none;
   never a value), and, for each artifactory an engagement lists, whether it answers with that login, asked by the
   dependency step's own code (DependencyAssessment.Cli --check-artifactory). A failure is a WARNING, never failed;
@@ -762,6 +764,56 @@ def extensions(cfg: dict[str, str]) -> None:
                 note(what, detail)
 
 
+def conversion_modes(cfg: dict[str, str]) -> None:
+    """CONVERSION_MODES (app.engine.modes): each value is ai-assistant or the id of an installation-specific extension
+    present here (its extension.json) and enabled (its preflight_check.py's `enabled(cfg)`). Anything else is missing:
+    bootstrap stops. Unset: the feature is off, a note."""
+    import importlib.util
+
+    what = "conversion modes"
+    values = []
+    for part in str(cfg.get("CONVERSION_MODES") or "").split(","):
+        part = part.strip().lower()
+        if part and part not in values:
+            values.append(part)
+    print("Conversion modes")
+    if not values:
+        note(what, "not set (CONVERSION_MODES): every conversion is prepared with every input set")
+        return
+    root = BACKEND / "app" / "extensions"
+    present = {}
+    for described in sorted(root.glob("*/extension.json")) if root.is_dir() else []:
+        try:
+            present[json.loads(described.read_text(encoding="utf-8")).get("id")] = described.parent
+        except ValueError:
+            continue
+    known = ["ai-assistant", *sorted(i for i in present if i)]
+    problems = []
+    for value in values:
+        if value == "ai-assistant":
+            continue
+        if value not in present:
+            problems.append(f"'{value}' is not a conversion mode here: use {', '.join(known)}")
+            continue
+        enabled = False
+        checker = present[value] / "preflight_check.py"
+        if checker.is_file():
+            spec = importlib.util.spec_from_file_location(f"preflight_mode_{present[value].name}", checker)
+            module = importlib.util.module_from_spec(spec)
+            try:
+                spec.loader.exec_module(module)
+                enabled = bool(getattr(module, "enabled", lambda _cfg: False)(cfg))
+            except Exception:  # noqa: BLE001 - a broken check counts as not enabled
+                enabled = False
+        if not enabled:
+            problems.append(f"'{value}' names an extension that is not enabled: enable it, or leave it out")
+    if problems:
+        check(False, what, "CONVERSION_MODES in backend/.env: " + "; ".join(problems))
+    else:
+        check(True, what, ", ".join(values) + (" (a person chooses one per action)" if len(values) > 1
+                                               else " (used without asking)"))
+
+
 HEARTBEAT_STALE_SECONDS = 90   # app.heartbeat.STALE
 CLEAR = r"cd backend; .venv\Scripts\python.exe -m app.heartbeat clear"
 
@@ -892,6 +944,7 @@ def main() -> int:
         long_paths()
         external_preparation()
         extensions(cfg)
+        conversion_modes(cfg)
     if not args.no_database:
         database(cfg)
     missing = [what for ok, what, _ in results if not ok]

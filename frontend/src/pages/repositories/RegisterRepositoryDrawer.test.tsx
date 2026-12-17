@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 // them and sends them; everyone else registers with the server's defaults (the backend refuses anything else).
 const who = vi.hoisted(() => ({ admin: true }))
 const registered = vi.hoisted(() => ({ calls: [] as Record<string, unknown>[] }))
-// The options the machine offers (GET /api/conversion-options): both engines, and an enabled extension's when there is one.
-const offered = vi.hoisted(() => ({ options: [] as { id: string; name: string }[] }))
+// The conversion modes configured (GET /api/conversion-modes): with several, Register asks and requires one.
+const offered = vi.hoisted(() => ({ modes: [] as { id: string; name: string }[] }))
 
 vi.mock('../../auth/AuthContext', () => ({ useIsAdmin: () => who.admin }))
 vi.mock('../../api/repositories', () => ({
@@ -20,7 +20,9 @@ vi.mock('../../api/repositories', () => ({
   },
 }))
 
-vi.mock('../../api/conversion', () => ({ listConversionOptions: () => Promise.resolve(offered.options) }))
+vi.mock('../../api/conversion', () => ({
+  listConversionModes: () => Promise.resolve({ modes: offered.modes, asks: offered.modes.length > 1, last: null }),
+}))
 
 import { ToastProvider } from '../../components/Toast'
 import { RegisterRepositoryDrawer } from './RegisterRepositoryDrawer'
@@ -28,7 +30,7 @@ import { RegisterRepositoryDrawer } from './RegisterRepositoryDrawer'
 beforeEach(() => {
   who.admin = true
   registered.calls = []
-  offered.options = [{ id: 'github-copilot', name: 'GitHub Copilot' }, { id: 'claude-code', name: 'Claude Code' }]
+  offered.modes = []
 })
 afterEach(cleanup)
 
@@ -44,8 +46,8 @@ async function open() {
   })
 }
 
-async function register(option = 'Claude Code') {
-  fireEvent.click(screen.getByLabelText(option))
+async function register(mode: string | null = null) {
+  if (mode) fireEvent.click(screen.getByLabelText(mode))
   fireEvent.change(screen.getByPlaceholderText(/git\.client-a\.example/), { target: { value: 'https://git.client-a.example/team/orders.git' } })
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /Register, clone/ }))
@@ -83,34 +85,35 @@ describe('RegisterRepositoryDrawer hosting fields', () => {
   })
 })
 
-describe('RegisterRepositoryDrawer conversion option', () => {
+describe('RegisterRepositoryDrawer conversion mode', () => {
   const submit = () => screen.getByRole('button', { name: /Register, clone/ }) as HTMLButtonElement
+  const twoModes = [{ id: 'ai-assistant', name: 'AI assistant (GitHub Copilot and Claude Code)' }, { id: 'extension-x', name: 'Extension X' }]
 
-  it('asks for it once, here: registering waits until one is chosen, and sends it', async () => {
-    who.admin = false
+  it('with the feature off, or one mode configured, asks nothing and sends none', async () => {
     await open()
-    expect(screen.getByTestId('register-conversion-option').textContent).toContain('Asked once')
+    expect(screen.queryByTestId('register-conversion-mode')).toBeNull()
+    await register()
+    expect(registered.calls[0]).toMatchObject({ conversion_mode: null })
+    cleanup()
+    offered.modes = [twoModes[0]]
+    await open()
+    expect(screen.queryByTestId('register-conversion-mode')).toBeNull()
+    expect(screen.queryAllByRole('radio')).toHaveLength(0)
+  })
+
+  it('with several, requires one before registering, and sends it', async () => {
+    who.admin = false
+    offered.modes = twoModes
+    await open()
+    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['ai-assistant', 'extension-x'])
     fireEvent.change(screen.getByPlaceholderText(/git\.client-a\.example/), { target: { value: 'https://git.client-a.example/team/orders.git' } })
     expect(submit().disabled).toBe(true)
-    fireEvent.click(screen.getByLabelText('GitHub Copilot'))
+    fireEvent.click(screen.getByLabelText('Extension X'))
     expect(submit().disabled).toBe(false)
     await act(async () => {
       fireEvent.click(submit())
     })
     expect(registered.calls).toHaveLength(1)
-    expect(registered.calls[0]).toMatchObject({ conversion_option: 'github-copilot' })
-  })
-
-  it('offers what the machine offers: an enabled extension under its display name, and only then', async () => {
-    offered.options = [...offered.options, { id: 'extension-x', name: 'Extension X' }]
-    await open()
-    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['github-copilot', 'claude-code', 'extension-x'])
-    await register('Extension X')
-    expect(registered.calls[0]).toMatchObject({ conversion_option: 'extension-x' })
-    cleanup()
-    offered.options = offered.options.slice(0, 2)
-    await open()
-    expect(screen.getAllByRole('radio').map((r) => (r as HTMLInputElement).value)).toEqual(['github-copilot', 'claude-code'])
-    expect(screen.queryByLabelText('Extension X')).toBeNull()
+    expect(registered.calls[0]).toMatchObject({ conversion_mode: 'extension-x' })
   })
 })

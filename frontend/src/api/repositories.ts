@@ -78,8 +78,10 @@ export function restoreRepository(repositoryId: string) {
   )
 }
 
-export function rescanRepository(repositoryId: string) {
-  return api.post<RescanResult>(`/api/repositories/${encodeURIComponent(repositoryId)}/rescan`)
+/** Rescans: discovery runs again. `mode`: the conversion mode, when modes are configured; a different one from the
+ * current conversion's prepares the next conversion. */
+export function rescanRepository(repositoryId: string, mode?: string | null) {
+  return api.post<RescanResult>(`/api/repositories/${encodeURIComponent(repositoryId)}/rescan`, mode ? { mode } : undefined)
 }
 
 export function verifyRepositoryPath(repositoryId: string) {

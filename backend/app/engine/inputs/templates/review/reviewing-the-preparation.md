@@ -32,17 +32,17 @@ they agree, with their name. One they decline is not written; record it as a fin
 
 ## What a correct preparation contains
 
-**Only its option's inputs.** The conversion is prepared for one assistant, the repository's conversion option, unless
-the runbook says it is prepared for both. Only that option's inputs are on the branch, so the other assistant's
-generated files being absent is not a finding, and finding them on the branch is. The repository's own `.github/` files
-and its own `CLAUDE.md` are as at the baseline; one the platform's commits changed is a finding.
+**Only its mode's inputs.** The conversion is prepared in one conversion mode, which the runbook's header names when
+there is one; this review is part of a mode with both assistants' inputs. Only that mode's inputs are on the branch: an
+extension's generated files being absent is not a finding, and finding them on the branch is. The repository's own
+`.github/` files and its own `CLAUDE.md` are as at the baseline; one the platform's commits changed is a finding.
 
-**Both engines' inputs, with the same content.** When the conversion is prepared for both, the work items, the addendum
-and the decision sheet say the same things for GitHub Copilot and for Claude Code; only where each engine reads them
-differs. A difference in content between the two is a finding.
+**Both engines' inputs, with the same content.** The work items, the addendum and the decision sheet say the same
+things for GitHub Copilot and for Claude Code; only where each engine reads them differs. A difference in content
+between the two is a finding.
 
-**A conversion superseded by a change of option.** A later conversion with another option does not change this one:
-judge it against the option its runbook names, never the repository's current one.
+**A superseded conversion.** A later conversion, in another mode or another scope, does not change this one: judge it
+against its own mode and scope, never the latest conversion's.
 
 **`in-scope.sln` at the worktree's root.** Exactly the .NET projects in scope (`.csproj`, `.vbproj`), each once. A
 project left out of scope is not in it, nor is a project this conversion does not convert (an SSIS `.dtproj`, a database

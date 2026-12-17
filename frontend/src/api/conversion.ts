@@ -2,12 +2,11 @@ import { api, apiUrl } from './client'
 import type { ConversionEngine } from '../types/catalog'
 import type {
   ConversionInstruction,
-  ConversionOption,
+  ConversionModes,
   ConversionRemoved,
   ConversionStage,
   Conversions,
   ExtensionCheck,
-  OptionSaved,
   RepositoryConversion,
   StageName,
 } from '../types/conversion'
@@ -37,9 +36,12 @@ export function listConversionInstructions(repositoryId: string, number: number,
   )
 }
 
-/** Starts the next conversion: discovery runs, then prepares a new conversion. */
-export function startNextConversion(repositoryId: string) {
-  return api.post<{ job_execution_id: string }>(`/api/repositories/${encodeURIComponent(repositoryId)}/conversions`)
+/** Starts the next conversion: discovery runs, then prepares a new conversion, in `mode` when modes are configured. */
+export function startNextConversion(repositoryId: string, mode?: string | null) {
+  return api.post<{ job_execution_id: string }>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/conversions`,
+    mode ? { mode } : undefined,
+  )
 }
 
 /** Verifies a conversion that has been run, as a workflow job, saying which assistant did it (recorded in
@@ -60,15 +62,12 @@ export function removeSupersededConversion(repositoryId: string, number: number)
   )
 }
 
-/** The conversion options this machine offers: GitHub Copilot, Claude Code, and an enabled extension's. */
-export function listConversionOptions() {
-  return api.get<ConversionOption[]>('/api/conversion-options')
-}
-
-/** Chooses or changes the repository's conversion option; `version` is the choice's as shown (0 when none was made).
- * A change runs discovery, which prepares the next conversion with the new option. */
-export function saveConversionOption(repositoryId: string, option: string, version: number) {
-  return api.put<OptionSaved>(`/api/repositories/${encodeURIComponent(repositoryId)}/conversion-option`, { option }, { version })
+/** The conversion modes this installation offers, whether actions ask for one, and, given a repository, its last
+ * choice. */
+export function listConversionModes(repositoryId?: string) {
+  return api.get<ConversionModes>(
+    repositoryId ? `/api/conversion-modes?repository_id=${encodeURIComponent(repositoryId)}` : '/api/conversion-modes',
+  )
 }
 
 /** Check result: the platform reads each stage's evidence in the conversion's worktree and moves its status. */

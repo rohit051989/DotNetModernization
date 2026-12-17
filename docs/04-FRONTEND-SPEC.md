@@ -538,29 +538,23 @@ preparation refused by the secret check offers **Redact and keep** (the owner's)
 are, it is checked again and kept; a completed one says its files are kept in the worktree, never committed, and lists
 what was redacted.
 
-**The conversion option (2026-12-16; `ConversionOptionSection.tsx`).** Each repository has one: GitHub Copilot, Claude
-Code, or an enabled extension's, under its display name (36-COPILOT-ENHANCED-CONVERSION Part Q, "One conversion option
-per repository").
+**Conversion modes (2026-12-17; `ConversionModeChoice.tsx`, `conversionModes.ts`).** Where `CONVERSION_MODES` names
+several modes (36-COPILOT-ENHANCED-CONVERSION Part Q, "Conversion modes"), each action that prepares a conversion asks
+which, under each mode's name (`GET /api/conversion-modes`); with one, or none, nothing asks.
 
-- **Asked once.** The register drawer asks for it ("Conversion option", required whenever the machine's options can be
-  read; sent as `conversion_option`). A repository with none gets an amber box at the top of the Conversion tab,
-  "Choose this repository's conversion option", with **Save option**. Until then its conversions keep both engines and
-  the **Assistant** dropdown.
-- **Shown and changed.** A chosen option shows with who chose it, when and from which machine. **Change option**
-  (owner or admin, on the repository's machine; disabled with the reason otherwise, and while a discovery or
-  preparation runs) offers the other options, then a confirmation. It says discovery runs, which number is prepared
-  with the new option whether or not the current one has been run, and that the current one is kept exactly as it is,
-  marked superseded naming both options.
-- **Each conversion shows only its own option.**
-  - A badge with its name.
-  - "Inputs: <option> only".
-  - No **Assistant** dropdown.
-  - Its own runbook, first message and instructions; an extension's option shows its own section alone.
-  - **Verify** offers only its assistant.
-  - Where an option that runs in Claude Code is not Claude Code itself, an amber warning names the repository's own
-    `CLAUDE.md` (or `.claude/`), which Claude Code reads during the run.
-- **Created by a change.** A conversion a change of option created says "Created by: a change of option ...". The one
-  it superseded says "superseded by conversion N, option changed from <old> to <new> on <date> by <person>".
+- **Where it asks.** The register drawer ("Conversion mode", required; sent as `conversion_mode`). **Rescan** on the
+  repository's page (a confirmation with the modes). **Save scope** (in the summary before saving). **Start the next
+  conversion** (in its confirmation). Each but Register is pre-selected with the repository's last choice; a choice
+  is required before confirming. With one mode, Start the next conversion's confirmation names it.
+- **Each conversion shows its own mode**, where modes are configured, or when it has one: a badge with its name.
+  - `ai-assistant`: both engines, the **Assistant** dropdown, and **Verify** offers both.
+  - An extension's mode: "<name> only: its mode's inputs and runbook section; no generated .claude/ or Copilot files",
+    its own section alone, no **Assistant** dropdown, no instructions list, and **Verify** offers only its assistant.
+    Where it runs in Claude Code, an amber warning names the repository's own `CLAUDE.md` (or `.claude/`), which
+    Claude Code reads during the run.
+- **Created by a change of mode.** "Created by: a change of mode: mode changed from <old> to <new> on <date> by
+  <person>". A superseded conversion says why: "scope changed on <date> by <person>", "mode changed from <old> to
+  <new>", both joined by "and", or "a new conversion started on <date>".
 
 A conversion prepared before both engines says "Prepared for one engine only" and how to add the other (rescan, while it
 has not been run; else start the next conversion). After a scope change (2026-12-16), the tab shows the current conversions first and the superseded ones

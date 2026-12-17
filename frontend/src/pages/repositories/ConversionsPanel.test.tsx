@@ -5,13 +5,12 @@ import type { Toolchain } from '../../types/toolchain'
 import { ConversionsPanel, preparationProblem } from './ConversionsPanel'
 import { resetEngineViewForTests } from './engineView'
 
-const api = vi.hoisted(() => ({ listConversions: vi.fn(), verifyConversion: vi.fn(), listConversionInstructions: vi.fn(), removeSupersededConversion: vi.fn(), saveConversionOption: vi.fn() }))
+const api = vi.hoisted(() => ({ listConversions: vi.fn(), verifyConversion: vi.fn(), listConversionInstructions: vi.fn(), removeSupersededConversion: vi.fn(), startNextConversion: vi.fn() }))
 vi.mock('../../api/conversion', () => ({
   listConversions: api.listConversions,
-  startNextConversion: vi.fn(),
+  startNextConversion: api.startNextConversion,
   verifyConversion: api.verifyConversion,
   removeSupersededConversion: api.removeSupersededConversion,
-  saveConversionOption: api.saveConversionOption,
   listConversionInstructions: api.listConversionInstructions,
   getRepositoryConversion: vi.fn(),
   evidenceHref: (url: string) => url,
@@ -417,29 +416,28 @@ describe('a scope change', () => {
   })
 })
 
-describe('the conversion option', () => {
-  const offered = [{ id: 'github-copilot', name: 'GitHub Copilot' }, { id: 'claude-code', name: 'Claude Code' },
-    { id: 'extension-x', name: 'Extension X' }]
-  const chosen = { option: 'claude-code', name: 'Claude Code', version: 1, by: 'Ann (ann)', on: 'HOST-A', at: '2026-12-16T09:00:00+00:00' }
+describe('conversion modes', () => {
+  const twoModes = [{ id: 'ai-assistant', name: 'AI assistant (GitHub Copilot and Claude Code)' }, { id: 'extension-x', name: 'Extension X' }]
   const base = {
     branch: '', baseline: 'e89bc6a1', baseline_from: null, scanned_at: null, head: null, commits_beyond_inputs: 0, uncommitted: [],
     worktree: 'D:/runs/wt', prepared_at: '2026-12-16T09:00:00Z', runbook_path: 'D:/runs/RUNBOOK.md', runbook: 'r', opening_message: 'm',
     package_step: {}, left_for_agent: {}, verify_refusal: null, verification: null, verifying: false, plan: null,
     superseded_plans: [], one_engine: null,
   }
-  const claudeOnly = {
-    ...base, option: 'claude-code', option_name: 'Claude Code', assistants: { 'claude-code': 'Claude Code' },
-    engines: {
-      'github-copilot': { prepared: false, usable: false, notPrepared: "not this conversion's option: it was prepared for Claude Code" },
-      'claude-code': { prepared: true, usable: true, opening: 'claude first message', runbook: 'CLAUDE RUNBOOK' },
-    },
+  const bothEngines = {
+    'github-copilot': { prepared: true, usable: true, opening: 'copilot first message', runbook: 'COPILOT RUNBOOK' },
+    'claude-code': { prepared: true, usable: true, opening: 'claude first message', runbook: 'CLAUDE RUNBOOK' },
+  }
+  const aiAssistant = {
+    ...base, mode: 'ai-assistant', mode_name: 'AI assistant (GitHub Copilot and Claude Code)', engines: bothEngines,
+    assistants: { 'github-copilot': 'GitHub Copilot', 'claude-code': 'Claude Code' },
   }
   const extensionOnly = {
-    ...base, option: 'extension-x', option_name: 'Extension X', assistants: { 'extension-x': 'Extension X' }, opening_message: null,
+    ...base, mode: 'extension-x', mode_name: 'Extension X', assistants: { 'extension-x': 'Extension X' }, opening_message: null,
     own_claude_context: ['CLAUDE.md'],
     engines: {
-      'github-copilot': { prepared: false, usable: false, notPrepared: "not this conversion's option" },
-      'claude-code': { prepared: false, usable: false, notPrepared: "not this conversion's option" },
+      'github-copilot': { prepared: false, usable: false, notPrepared: "not this conversion's mode" },
+      'claude-code': { prepared: false, usable: false, notPrepared: "not this conversion's mode" },
     },
   }
 
@@ -449,104 +447,119 @@ describe('the conversion option', () => {
     await act(async () => {})
   }
 
-  it('a repository with none asks for it once; until then its conversions keep both engines and the assistant picker', async () => {
-    const legacy = { ...base, number: 1, branch: 'conversion/1', state: 'prepared' as const,
-      engines: { 'github-copilot': { prepared: true, usable: true, opening: 'copilot', runbook: 'R' }, 'claude-code': { prepared: true, usable: true, opening: 'claude', runbook: 'R' } } }
-    await shownWith({ option: null, options: offered, conversions: [legacy] })
-    const ask = screen.getByTestId('conversion-option-ask')
-    expect(ask.textContent).toContain('Until you choose, every conversion is prepared with every option’s inputs')
+  it('with the feature off, nothing about modes shows: an earlier conversion is as before, and Start the next conversion asks nothing', async () => {
+    const legacy = { ...base, number: 1, branch: 'conversion/1', state: 'run' as const, mode: 'mixed', mode_name: 'mixed (every input set)',
+      engines: bothEngines }
+    await shownWith({ modes: [], mode_choice: null, conversions: [legacy] })
+    expect(screen.queryByTestId('conversion-mode-badge')).toBeNull()
     expect(screen.getByLabelText("Which assistant's inputs and runbook to show")).toBeTruthy()
-    expect(screen.getByTestId('conversion-engines').textContent).toContain('GitHub Copilot: prepared')
-    const save = screen.getByRole('button', { name: 'Save option' }) as HTMLButtonElement
-    expect(save.disabled).toBe(true)
-    api.saveConversionOption.mockResolvedValue({ ...chosen, unchanged: false, previous: null, job_execution_id: null, conversion: null,
-      supersedes: null, note: 'Saved. This repository’s conversions are prepared with Claude Code only, from its next preparation.' })
-    fireEvent.click(screen.getByLabelText('Claude Code'))
     await act(async () => {
-      fireEvent.click(save)
+      fireEvent.click(screen.getByRole('button', { name: 'Start the next conversion' }))
     })
-    expect(api.saveConversionOption).toHaveBeenCalledWith('r', 'claude-code', 0)
-    expect(screen.getByText(/Saved. This repository’s conversions are prepared with Claude Code only/)).toBeTruthy()
+    expect(screen.queryByTestId('next-conversion-mode')).toBeNull()
+    expect(screen.getByText(/No existing conversion is changed/)).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start conversion 1' }))
+    })
+    expect(api.startNextConversion).toHaveBeenCalledWith('r', null)
   })
 
-  it('a chosen option is shown with who chose it; a change asks first, saying what happens to the current conversion', async () => {
-    await shownWith({ option: chosen, options: offered, conversions: [{ ...claudeOnly, number: 2, branch: 'conversion/2', state: 'run' as const }],
-      next: { number: 3, branch: 'conversion/3', starts_from: null, starts_from_subject: null, last_scanned: null, last_scanned_at: null } })
-    expect(screen.queryByTestId('conversion-option-ask')).toBeNull()
-    expect(screen.getByTestId('conversion-option').textContent).toContain('Conversion option: Claude Code · chosen by Ann (ann)')
+  it('with one mode configured, Start the next conversion names it and asks nothing', async () => {
+    api.startNextConversion.mockClear()
+    await shownWith({ modes: [twoModes[0]], mode_choice: null, conversions: [{ ...aiAssistant, number: 1, branch: 'conversion/1', state: 'run' as const }] })
+    expect(screen.getByTestId('conversion-mode-badge').textContent).toBe('AI assistant (GitHub Copilot and Claude Code)')
     await act(async () => {
-      fireEvent.click(screen.getByTestId('change-conversion-option'))
+      fireEvent.click(screen.getByRole('button', { name: 'Start the next conversion' }))
     })
-    expect(screen.queryByLabelText('Claude Code')).toBeNull()             // the current one is not offered again
+    expect(screen.queryByTestId('next-conversion-mode')).toBeNull()
+    expect(screen.getByTestId('next-conversion-mode-fixed').textContent).toContain('AI assistant')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start conversion 1' }))
+    })
+    expect(api.startNextConversion).toHaveBeenCalledWith('r', null)
+  })
+
+  it('with several, Start the next conversion asks, pre-selected with the last choice, and sends the one chosen', async () => {
+    api.startNextConversion.mockClear()
+    await shownWith({ modes: twoModes, mode_choice: { mode: 'ai-assistant', name: 'AI assistant', by: 'Ann (ann)', on: 'HOST-A', at: null },
+      conversions: [{ ...aiAssistant, number: 1, branch: 'conversion/1', state: 'run' as const }] })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start the next conversion' }))
+    })
+    const asked = screen.getByTestId('next-conversion-mode')
+    expect((asked.querySelector('input[value="ai-assistant"]') as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByText(/The conversion before it is kept as it is, marked superseded/)).toBeTruthy()
     fireEvent.click(screen.getByLabelText('Extension X'))
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Change to Extension X' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Start conversion 1' }))
     })
-    expect(api.saveConversionOption).not.toHaveBeenCalled()             // asks first
-    const said = screen.getByText(/Discovery scans the repository again, then prepares conversion 3/).textContent ?? ''
-    expect(said).toContain('whether or not conversion 2 has been run')
-    expect(said).toContain('Conversion 2 is kept exactly as it is')
-    expect(said).toContain('option changed from Claude Code to Extension X')
-    api.saveConversionOption.mockResolvedValue({ ...chosen, option: 'extension-x', name: 'Extension X', version: 2, unchanged: false,
-      previous: 'claude-code', job_execution_id: 'j', conversion: 3, supersedes: 2, note: 'Saved. Discovery runs, then conversion 3 is prepared with Extension X only.' })
-    await act(async () => {
-      fireEvent.click(screen.getAllByRole('button', { name: 'Change to Extension X' }).at(-1)!)
-    })
-    expect(api.saveConversionOption).toHaveBeenCalledWith('r', 'extension-x', 1)
+    expect(api.startNextConversion).toHaveBeenCalledWith('r', 'extension-x')
   })
 
-  it('the change waits for a running discovery, and someone who may not act on the repository cannot change it', async () => {
-    await shownWith({ option: chosen, options: offered, conversions: [], discovery_job: { job_execution_id: 'd', batch_status: 'STARTED' } })
-    expect((screen.getByTestId('change-conversion-option') as HTMLButtonElement).disabled).toBe(true)
-    cleanup()
-    await shownWith({ option: chosen, options: offered, conversions: [] }, "Only this repository's owner, Ann, or an admin may do this.")
-    expect((screen.getByTestId('change-conversion-option') as HTMLButtonElement).title).toContain("Only this repository's owner")
+  it('with several and no last choice, the next conversion cannot start until one is chosen', async () => {
+    await shownWith({ modes: twoModes, mode_choice: null, conversions: [] })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start the next conversion' }))
+    })
+    expect((screen.getByRole('button', { name: 'Start conversion 1' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText('AI assistant (GitHub Copilot and Claude Code)'))
+    expect((screen.getByRole('button', { name: 'Start conversion 1' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('a Claude Code conversion shows only Claude Code: no picker, its own runbook and instructions, and Verify offers only it', async () => {
-    window.localStorage.setItem('conversion:engine-view', 'github-copilot')
-    api.listConversionInstructions.mockResolvedValue([])
-    await shownWith({ option: chosen, options: offered, conversions: [{ ...claudeOnly, number: 1, branch: 'conversion/1', state: 'run' as const,
-      commits_beyond_inputs: 1 }] })
-    expect(screen.queryByLabelText("Which assistant's inputs and runbook to show")).toBeNull()
-    expect(screen.getByTestId('conversion-prepared-with').textContent).toContain('Claude Code only')
-    expect(screen.getByText('claude first message')).toBeTruthy()
-    expect(screen.getByText('CLAUDE RUNBOOK')).toBeTruthy()
-    const list = screen.getByTestId('instructions') as HTMLDetailsElement
-    list.open = true
-    await act(async () => {
-      list.dispatchEvent(new Event('toggle'))
-    })
-    expect(api.listConversionInstructions).toHaveBeenLastCalledWith('r', 1, 'claude-code')
+  it('an ai-assistant conversion keeps both engines, the assistant picker and the choice at Verify', async () => {
+    await shownWith({ modes: twoModes, conversions: [{ ...aiAssistant, number: 1, branch: 'conversion/1', state: 'run' as const, commits_beyond_inputs: 1 }] })
+    expect(screen.getByLabelText("Which assistant's inputs and runbook to show")).toBeTruthy()
+    expect(screen.getByTestId('conversion-engines').textContent).toContain('Claude Code: prepared')
     await act(async () => {
       fireEvent.click(screen.getByText('Verify conversion 1'))
     })
     const asked = screen.getByLabelText('Which assistant did the conversion') as HTMLSelectElement
-    expect([...asked.options].map((o) => o.value)).toEqual(['claude-code'])
+    expect([...asked.options].map((o) => o.value)).toEqual(['github-copilot', 'claude-code'])
   })
 
-  it("an extension's conversion shows only its section, warns about the repository's own CLAUDE.md, and names both options when superseded", async () => {
-    const superseded = { ...claudeOnly, number: 1, branch: 'conversion/1', state: 'prepared' as const,
-      superseded_by: { number: 2, reason: 'option changed', from: 'claude-code', fromName: 'Claude Code', to: 'extension-x',
-        toName: 'Extension X', by: 'Ann (ann)', on: 'HOST-A', at: '2026-12-16T09:00:00+00:00' } }
+  it("an extension's conversion shows only its section, warns about the repository's own CLAUDE.md, and names both modes when superseded", async () => {
+    const superseded = { ...aiAssistant, number: 1, branch: 'conversion/1', state: 'run' as const,
+      superseded_by: { number: 2, reason: 'mode changed', reasons: ['mode' as const],
+        mode: { from: 'ai-assistant', fromName: 'AI assistant (GitHub Copilot and Claude Code)', to: 'extension-x', toName: 'Extension X',
+          by: 'Ann (ann)', on: 'HOST-A', at: '2026-12-16T09:00:00+00:00' },
+        by: 'Ann (ann)', on: 'HOST-A', at: '2026-12-16T09:00:00+00:00' } }
     const created = { ...extensionOnly, number: 2, branch: 'conversion/2', state: 'prepared' as const,
-      option_change: { from: 'claude-code', fromName: 'Claude Code', to: 'extension-x', toName: 'Extension X', by: 'Ann (ann)',
-        on: 'HOST-A', at: '2026-12-16T09:00:00+00:00', supersedes: 1 } }
-    await shownWith({ option: { ...chosen, option: 'extension-x', name: 'Extension X', version: 2 }, options: offered,
-      conversions: [created, superseded], superseded: { count: 1, never_run: 1, removed: 0 } })
+      mode_change: { from: 'ai-assistant', fromName: 'AI assistant (GitHub Copilot and Claude Code)', to: 'extension-x', toName: 'Extension X',
+        by: 'Ann (ann)', on: 'HOST-A', at: '2026-12-16T09:00:00+00:00', supersedes: 1 } }
+    await shownWith({ modes: twoModes, conversions: [created, superseded], superseded: { count: 1, never_run: 0, removed: 0 } })
     const two = screen.getByTestId('conversion-2')
-    expect(two.querySelector('[data-testid="conversion-option-badge"]')?.textContent).toBe('Extension X')
+    expect(two.querySelector('[data-testid="conversion-mode-badge"]')?.textContent).toBe('Extension X')
     expect(screen.getByTestId('conversion-prepared-with').textContent).toContain('Extension X only')
+    expect(screen.getByTestId('conversion-prepared-with').textContent).toContain('no generated .claude/ or Copilot files')
     expect(screen.queryByTestId('instructions')).toBeNull()
     expect(screen.queryByLabelText("Which assistant's inputs and runbook to show")).toBeNull()
     expect(screen.getByTestId('own-claude-context').textContent).toContain('own CLAUDE.md: kept unchanged, and Claude Code reads it')
-    expect(screen.getByTestId('conversion-created-by-option').textContent).toContain(
-      'option changed from Claude Code to Extension X on 2026-12-16 by Ann (ann); supersedes conversion 1')
+    expect(screen.getByTestId('conversion-created-by-mode').textContent).toContain(
+      'mode changed from AI assistant (GitHub Copilot and Claude Code) to Extension X on 2026-12-16 by Ann (ann); supersedes conversion 1')
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Show 1 superseded conversion' }))
     })
     expect(screen.getByTestId('conversion-1').querySelector('[data-testid="conversion-superseded"]')?.textContent)
-      .toBe('superseded by conversion 2, option changed from Claude Code to Extension X on 2026-12-16 by Ann (ann)')
-    expect(screen.getByTestId('conversion-1').querySelector('[data-testid="conversion-option-badge"]')?.textContent).toBe('Claude Code')
+      .toBe('superseded by conversion 2, mode changed from AI assistant (GitHub Copilot and Claude Code) to Extension X on 2026-12-16 by Ann (ann)')
+    expect(screen.getByTestId('conversion-1').querySelector('[data-testid="conversion-mode-badge"]')?.textContent)
+      .toBe('AI assistant (GitHub Copilot and Claude Code)')
+  })
+
+  it('a conversion superseded by a scope change that also changed the mode, or by a new conversion, says so', async () => {
+    const both = { ...aiAssistant, number: 1, branch: 'conversion/1', state: 'prepared' as const,
+      superseded_by: { number: 2, reason: 'scope and mode changed', reasons: ['scope' as const, 'mode' as const], scopeVersion: 2,
+        mode: { from: 'mixed', fromName: 'mixed (every input set)', to: 'ai-assistant', toName: 'AI assistant', by: null, on: null, at: '2026-12-16T09:00:00+00:00' },
+        by: 'Ann (ann)', on: 'HOST-A', at: '2026-12-16T09:00:00+00:00' } }
+    const started = { ...aiAssistant, number: 2, branch: 'conversion/2', state: 'run' as const,
+      superseded_by: { number: 3, reason: 'new conversion started', reasons: ['started' as const], by: null, on: null, at: '2026-12-17T09:00:00+00:00' } }
+    await shownWith({ modes: twoModes, conversions: [{ ...aiAssistant, number: 3, branch: 'conversion/3', state: 'prepared' as const }, started, both],
+      superseded: { count: 2, never_run: 1, removed: 0 } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Show 2 superseded conversions' }))
+    })
+    expect(screen.getByTestId('conversion-1').querySelector('[data-testid="conversion-superseded"]')?.textContent)
+      .toBe('superseded by conversion 2, scope changed on 2026-12-16 by Ann (ann) and mode changed from mixed (every input set) to AI assistant')
+    expect(screen.getByTestId('conversion-2').querySelector('[data-testid="conversion-superseded"]')?.textContent)
+      .toBe('superseded by conversion 3, a new conversion started on 2026-12-17')
   })
 })

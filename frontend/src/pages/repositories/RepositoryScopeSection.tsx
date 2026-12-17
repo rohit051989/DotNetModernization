@@ -6,6 +6,8 @@ import { LimitedList } from '../../components/LimitedList'
 import { useToast } from '../../components/Toast'
 import type { ConversionScope, ScopeProblem, ScopeProject, ScopeSolution } from '../../types/scope'
 import { counted } from './repositoryTabs'
+import { ModePicker } from './ConversionModeChoice'
+import { preselected, useConversionModes } from './conversionModes'
 import { changes, problems, sameDraft, setSolution, solutionState, testsLeftOut, type Draft } from './scopeDraft'
 
 interface RepositoryScopeSectionProps {
@@ -42,6 +44,10 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
   const [reason, setReason] = useState('')
   const [saving, setSaving] = useState(false)
   const [loads, setLoads] = useState(0)
+  // With several conversion modes configured, the save asks which the next conversion is prepared in, the repository's
+  // last choice offered first.
+  const modes = useConversionModes(repositoryId, loads)
+  const [mode, setMode] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
@@ -169,13 +175,15 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
       return
     }
     setRefused(null)
+    setMode(preselected(modes))
     setReviewing(true)
   }
 
   async function save() {
     setSaving(true)
     try {
-      const result = await saveConversionScope(repositoryId, [...draft].sort(), reason.trim() || null, scope!.version)
+      const result = await saveConversionScope(repositoryId, [...draft].sort(), reason.trim() || null, scope!.version,
+        modes?.asks ? mode : null)
       showToast('success', result.note)
       setReviewing(false)
       setReason('')
@@ -202,7 +210,7 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
   async function rescan() {
     setRescanning(true)
     try {
-      await rescanRepository(repositoryId)
+      await rescanRepository(repositoryId, modes?.asks ? (mode ?? preselected(modes)) : null)
       setRescanFirst(null)
       showToast('success', 'Rescan started: the full discovery. Save the scope again once it ends; your selection is kept.')
     } catch (error) {
@@ -334,6 +342,10 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
           </p>
           <p className="text-xs text-neutral-600">{scope.on_save.note}</p>
           {untested.length > 0 && <TestsLeftOut untested={untested} name={name} />}
+          {modes?.asks && (
+            <ModePicker modes={modes} value={mode} onChange={setMode} name={`scope-mode-${repositoryId}`} testId="scope-conversion-mode"
+              hint="The next conversion is prepared in this mode, from the latest discovery results." />
+          )}
           <label className="block text-xs text-neutral-700">
             Reason (optional)
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} className="mt-1 w-full rounded border border-neutral-300 px-2 py-1 text-sm" />
@@ -345,7 +357,7 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
             <button
               type="button"
               onClick={save}
-              disabled={saving}
+              disabled={saving || (!!modes?.asks && !mode)}
               className="rounded bg-violet-600 px-3 py-1 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-50"
             >
               {saving ? 'Saving…' : 'Save scope'}

@@ -174,6 +174,13 @@ class Settings(BaseSettings):
     external_preparation_prompt_file: str = ""
     external_conversion_prompt_file: str = ""
 
+    # Conversion modes (app.engine.modes; 36-COPILOT-ENHANCED-CONVERSION Part Q, "Conversion modes"): comma-separated,
+    # of ai-assistant (GitHub Copilot's and Claude Code's inputs, one mode) and an installation-specific extension's id
+    # (only its inputs; it must be present and enabled). Optional: unset, the feature is off and every conversion is
+    # prepared with every input set, as before. With several, a person chooses one per action; with one, it is used.
+    # Preflight refuses an unknown value or an extension that is not enabled.
+    conversion_modes: str = ""
+
     # The single machine this platform runs on (CLAUDE.md's operating model).
     # A relative `command` or `cwd` in a process-adapter step's adapter_config
     # is resolved against this, never against the backend process's own

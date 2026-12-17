@@ -1,7 +1,6 @@
-import datetime
 import uuid
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -12,7 +11,8 @@ from app.auth import actor as actors
 from app.auth.service import Refused
 from app.repositories import clones
 from app.db import get_db
-from app.engine import options
+from app.engine import modes
+from app.routers.conversion import ModeIn, choose_mode
 from app.errors import ErrorResponse, error, errors
 from app.repositories import service as repositories_service
 from app.repositories.schemas import (
@@ -257,11 +257,14 @@ def register_repository(
     engagement = _get_engagement(db, engagement_id)
     _require_admin_to_set_hosting(payload.current_hosting_os, payload.target_hosting_os,
                                   DEFAULT_CURRENT_HOSTING_OS, DEFAULT_TARGET_HOSTING_OS)
-    if payload.conversion_option is not None:
+    # With several conversion modes configured (app.engine.modes), Register asks and requires one; with one, or none,
+    # nothing is asked and a value given is ignored.
+    mode = None
+    if modes.asks():
         try:
-            options.check(payload.conversion_option)
-        except options.Unavailable as unavailable:
-            raise error(422, f"Not registered: {unavailable}.", field="conversion_option", code="OPTION") from None
+            mode = modes.resolve_new(payload.conversion_mode)
+        except modes.Unavailable as unavailable:
+            raise error(422, f"Not registered: {unavailable}.", field="conversion_mode", code="MODE") from None
 
     try:
         if isinstance(payload, RegisterGitCloneRequest):
@@ -273,15 +276,8 @@ def register_repository(
         raise errors(exc.status_code, exc.errors) from exc
 
     activity.record(db, "register_repository", "repository", str(repo.id), f"Registered {repo.name}")
-    if payload.conversion_option is not None:
-        # Asked once, in the Register drawer (app.engine.options): its first discovery prepares conversion 1 with it.
-        who = actors.current()
-        repo.conversion_engine, repo.conversion_engine_version = payload.conversion_option, 1
-        repo.conversion_engine_by = who.label() if who else None
-        repo.conversion_engine_on = who.hostname if who else None
-        repo.conversion_engine_at = datetime.datetime.now(datetime.timezone.utc)
-        activity.record(db, "choose conversion option", "repository", str(repo.id),
-                        summary=f"conversion option chosen at registration: {options.name(payload.conversion_option)}")
+    # Its first discovery prepares conversion 1 in this mode; later actions ask again, pre-selected with it.
+    modes.remember(db, repo, mode, why="at registration")
     job_execution = _launch_discovery(db, background_tasks, engagement_id, repo.id, repo.ingest_token)
     db.refresh(repo)
 
@@ -426,14 +422,21 @@ def restore_repository(repository_id: uuid.UUID, db: Session = Depends(get_db)):
     operation_id="rescan_repository",
     responses={404: _REPOSITORY_NOT_FOUND},
 )
-def rescan_repository(repository_id: uuid.UUID, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def rescan_repository(repository_id: uuid.UUID, background_tasks: BackgroundTasks,
+                      payload: ModeIn | None = Body(None), db: Session = Depends(get_db)):
     """
+    The conversion mode (app.engine.modes): `mode` names it, required when several are configured and the repository
+    has no last choice (422 MODE). When the current conversion was prepared in it, an unrun one is refreshed in place
+    and a run one kept, as before; otherwise discovery prepares the next conversion in it, and the current one is kept,
+    superseded by it.
+
     Generates a new `ingest_token`, which makes this a distinct job instance
     rather than a restart of the previous one — see
     15-REPOSITORY-INGEST-UI.md Part A. Runs asynchronously, same as
     registration.
     """
     repo = _get_repository(db, repository_id)
+    choose_mode(db, repo, payload.mode if payload else None, why="for a rescan")
     ingest_token = repositories_service.start_rescan(repo)
     job_execution = _launch_discovery(db, background_tasks, repo.engagement_id, repo.id, ingest_token)
     db.refresh(repo)

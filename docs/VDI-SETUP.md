@@ -1526,19 +1526,18 @@ shared code knows none by name; without any extension folder every installation 
   is present that test is skipped, saying so.
 - **Preflight** runs each present extension's own check of its settings (`preflight_check.py`).
 
-**The goal workflow** (`goal-workflow`, `backend\app\extensions\goal_workflow\`): a conversion option, offered under
-its display name in the register drawer and on the Conversion tab. A repository that chooses it has its conversions
-prepared as requirements, which a goal-based workflow plugin's create-goal step turns into goals and tasks itself, from
-the platform's discovery (`docs\REVIEWING-A-PREPARATION.md`, "A third input set"). They get only its files: no
-generated `.claude\` and no generated GitHub Copilot files. A repository with no option chosen still gets it beside
-both engines' inputs. Its runbook section is offered straight
+**The goal workflow** (`goal-workflow`, `backend\app\extensions\goal_workflow\`): every conversion is prepared a third
+time, as requirements a goal-based workflow plugin's create-goal step turns into goals and tasks itself, from the
+platform's discovery (`docs\REVIEWING-A-PREPARATION.md`, "A third input set"). Named in `CONVERSION_MODES` (below,
+"Conversion modes"), it is a mode of its own instead: a conversion in that mode gets only its files, with no generated
+`.claude\` and no generated GitHub Copilot files. Its runbook section is offered straight
 after preparation, with no review stage; **Check result** under it on the Conversion tab runs its post-check and shows
 the answers given for the work items that needed a design decision; **Verify** offers it as the assistant. Its settings,
 in `backend\.env`, all optional, off by default:
 
 | Setting | What |
 |---|---|
-| `GOAL_WORKFLOW_ENABLED` | `true` offers it as a conversion option, and prepares its inputs with every conversion of a repository that has no option chosen. |
+| `GOAL_WORKFLOW_ENABLED` | `true` prepares its inputs with every conversion, or, named in `CONVERSION_MODES`, offers it as a conversion mode. |
 | `GOAL_WORKFLOW_NAME` | Its display name, in the runbook, the Conversion tab and Verify. |
 | `GOAL_WORKFLOW_COMMAND` | How your coding assistant invokes the plugin's create-goal step, as the plugin names it there. |
 | `GOAL_WORKFLOW_GOALS_DIR` | Where the plugin writes its goals, relative to the worktree. Default `docs/implementation`. |
@@ -1574,6 +1573,35 @@ Record, no list of created goals):
 
 `goal-workflow-config.md` and `runbook.md` are not read back; change them freely. After overriding `create-goal.md` or
 `create-goals-message.md`, run one conversion's goals through **Check result** before relying on it.
+
+### Conversion modes
+
+A conversion mode is which inputs a conversion is prepared with (`docs\36-COPILOT-ENHANCED-CONVERSION.md` Part Q,
+"Conversion modes"). Set `CONVERSION_MODES` in `backend\.env`, comma-separated, to offer them:
+
+| Value | What a conversion in it holds |
+|---|---|
+| `ai-assistant` | GitHub Copilot's and Claude Code's inputs. Verify asks which of the two did the conversion. |
+| an installation-specific extension's id | Only that extension's inputs, with no generated `.claude\` and no generated GitHub Copilot files. The extension must be present and enabled (above). |
+
+```powershell
+CONVERSION_MODES=ai-assistant,goal-workflow
+```
+
+- **Unset** (the default): every conversion is prepared with every input set, as before, and nothing asks.
+- **One mode**: it is used, and nothing asks.
+- **Several**: Register asks for one and requires it; **Rescan**, **Save scope** and **Start the next conversion** each
+  ask, with the repository's last choice offered first. Each choice is on the Activity tab.
+
+A conversion is only refreshed in its own mode. A rescan in another mode prepares the next conversion after a full
+discovery; a scope change always prepares the next one, from the latest discovery results; Start the next conversion
+always runs discovery and prepares the next one. The earlier conversion is kept, with its files and its mode, marked
+superseded with the reason, and can be removed later if nobody ran it. A conversion prepared before modes counts as
+"mixed". The repository's own `.github\` and `CLAUDE.md` are never changed; in a mode that runs in Claude Code, the
+Conversion tab warns when the repository has its own `CLAUDE.md` or `.claude\`, which Claude Code reads.
+
+Preflight refuses an unknown value, and an extension's id where that extension is absent or not enabled. Restart the
+backend after changing it.
 
 ### Deleting a repository or an engagement
 
@@ -1931,15 +1959,14 @@ hand. Everything else an update brings, bootstrap applies by itself. Apply every
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
 
-#### 2026-12-16, (commit "One conversion option per repository"): choose each repository's option
+#### 2026-12-17, (commit "Conversion modes"): nothing to do; optionally set `CONVERSION_MODES`
 
-Update, bootstrap and restart the backend. Bootstrap migrates `repositories` (the option's version and who chose it);
-no value changes. An engine choice a repository kept from before 2026-11-23 stays, unused. Each existing repository
-has no option yet and is prepared exactly as before, with every input set,
-until its owner or an admin chooses one. Its Conversion tab asks, at the top: choose GitHub Copilot, Claude Code or,
-where the goal workflow is enabled, the goal workflow. The first choice prepares nothing. The next rescan refreshes
-an unrun conversion in place with only that option's inputs; a run conversion stays as it is, and the next conversion
-gets only the chosen option's inputs. New repositories are asked in the register drawer. Nothing else to do.
+Update, bootstrap and restart the backend. Bootstrap migrates `repositories` (a repository's last chosen conversion mode,
+who chose it and when); no value changes, and an engine choice a repository kept from before 2026-11-23 stays, unused.
+`CONVERSION_MODES` is optional and unset by default: every conversion is then prepared exactly as before, with every
+input set, and nothing asks. To use modes, set it in `backend\.env` ("Conversion modes", below), run preflight and
+restart the backend. A conversion prepared before counts as mode "mixed": the next rescan in a mode prepares the next
+conversion in it and keeps the earlier one, superseded.
 
 #### 2026-12-15, (commit "Goal workflow hand-off: every place, test projects with what they test, unused-code guidance"): rescan
 

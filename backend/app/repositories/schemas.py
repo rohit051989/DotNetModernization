@@ -156,12 +156,12 @@ class RegisterLocalPathRequest(BaseModel):
     target_hosting_os: HostingOs = Field(
         default=DEFAULT_TARGET_HOSTING_OS, description="Where it is going. Admin only: anyone else gets 403 for a value other than the default."
     )
-    conversion_option: str | None = Field(
+    conversion_mode: str | None = Field(
         default=None,
         description=(
-            "The repository's conversion option, one id from GET /api/conversion-options (app.engine.options): its "
-            "conversions are prepared with only that option's inputs. Omitted: none chosen yet, and every conversion is "
-            "prepared with every input set until its owner chooses on the Conversion tab."
+            "The conversion mode, one id from GET /api/conversion-modes (app.engine.modes): required when several are "
+            "configured (422 MODE), and ignored otherwise. Conversion 1 is prepared in it, and later actions that ask "
+            "offer it first."
         ),
     )
 
@@ -210,12 +210,12 @@ class RegisterGitCloneRequest(BaseModel):
     target_hosting_os: HostingOs = Field(
         default=DEFAULT_TARGET_HOSTING_OS, description="Where it is going. Admin only: anyone else gets 403 for a value other than the default."
     )
-    conversion_option: str | None = Field(
+    conversion_mode: str | None = Field(
         default=None,
         description=(
-            "The repository's conversion option, one id from GET /api/conversion-options (app.engine.options): its "
-            "conversions are prepared with only that option's inputs. Omitted: none chosen yet, and every conversion is "
-            "prepared with every input set until its owner chooses on the Conversion tab."
+            "The conversion mode, one id from GET /api/conversion-modes (app.engine.modes): required when several are "
+            "configured (422 MODE), and ignored otherwise. Conversion 1 is prepared in it, and later actions that ask "
+            "offer it first."
         ),
     )
 

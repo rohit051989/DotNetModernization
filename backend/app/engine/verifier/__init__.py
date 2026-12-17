@@ -352,8 +352,8 @@ FILES_SECTION = re.compile(r"^## Files\n\n[^\n]*\n\n((?:- `[^`]+`\n?)+)", re.MUL
 def instruction_files(root: Path, commit: str, engine: str | None = None) -> dict[str, list[str]]:
     """{instruction: the files its Files section names}, from the instructions in `commit`: GitHub Copilot's by file
     name (`applying-x.md`), Claude Code's skills by name (`applying-x`). With `engine`, only that engine's: a conversion
-    has both, and the work was done from one. An extension's id as `engine` (a conversion of its option,
-    app.engine.options): its work items through its hook, named as GitHub Copilot's are."""
+    has both, and the work was done from one. An extension's id as `engine` (a conversion of its mode,
+    app.engine.modes): its work items through its hook, named as GitHub Copilot's are."""
     from app import extensions
     from app.engine import engines
 

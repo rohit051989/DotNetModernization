@@ -4,7 +4,7 @@ Two roles:
 - admin: everything, including the catalog, users, engagements, decisions and confirmations;
 - developer: registers repositories, and acts on the ones they own.
 
-A repository's owner (the developer who registered it) may rescan it, edit it, prepare and verify its conversions, remove a superseded one nobody ran, save its conversion scope, choose or change its conversion option,
+A repository's owner (the developer who registered it) may rescan it, edit it, prepare and verify its conversions, remove a superseded one nobody ran, save its conversion scope,
 resume or stop its jobs, and delete it (restoring a soft-deleted one is an admin's, CLAUDE.md rule 7). Everyone else sees it read-only. A repository with no owner yet (registered
 before sign-in existed) is acted on only by an admin, until one assigns an owner.
 
@@ -69,9 +69,6 @@ RULES: dict[tuple[str, str], str] = {
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/extensions/{extension_id}/check"): OWNER,
     # Which of its projects its conversions cover: saving a changed one prepares the next conversion, on its machine.
     ("PUT", "/api/repositories/{repository_id}/scope"): OWNER,
-    # Its one conversion option (app.engine.options): the options are this machine's, and a change prepares the next
-    # conversion there.
-    ("PUT", "/api/repositories/{repository_id}/conversion-option"): OWNER,
     # The LLM category mapping (38-PATH-CLASSIFICATION.md Part F): reading the agent's answers file, and preparing the
     # pack again, both in the repository's run output.
     ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/sync"): OWNER,
@@ -98,7 +95,6 @@ ON_ITS_MACHINE = {
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/stages/external/redact"),
     ("POST", "/api/repositories/{repository_id}/conversions/{number}/extensions/{extension_id}/check"),
     ("PUT", "/api/repositories/{repository_id}/scope"),
-    ("PUT", "/api/repositories/{repository_id}/conversion-option"),
     ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/sync"),
     ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/prepare"),
     ("POST", "/api/repositories/{repository_id}/hardcoded-paths/llm/open-vscode"),

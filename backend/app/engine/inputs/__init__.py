@@ -186,7 +186,7 @@ def generate(db, engagement_id: str, slug: str, out: Path, missing: list | None 
     return files
 
 
-def build_both(model: dict, repository_root: Path | None, warnings: list | None = None, option: str | None = None
+def build_both(model: dict, repository_root: Path | None, warnings: list | None = None, mode: str | None = None
                ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
     """Both engines' inputs from the one model: ({engine: {path: text}}, {engine: why it has none}). GitHub Copilot's
     are always built (SecretFound and NotSelfContained raise, as in build). Claude Code's are not built when the
@@ -196,52 +196,56 @@ def build_both(model: dict, repository_root: Path | None, warnings: list | None 
     same model and GitHub Copilot's rendering of it, under the extension's id, and checked the same way; one it does not
     build says why under its id.
 
-    `option` (app.engine.options): the repository's conversion option. Only that input set is returned, and only it is
-    written and committed; GitHub Copilot's rendering is still made in memory, as an extension's set is made from it.
-    None: every input set, as before options."""
+    `mode` (app.engine.modes): the conversion's mode. Only its input sets are returned, and only they are written and
+    committed: both engines' for ai-assistant, the extension's own for an extension's mode. GitHub Copilot's rendering is
+    still made in memory, as an extension's set is made from it. None ("mixed"): every input set, as before modes."""
     from app import extensions
+    from app.engine import modes
     from app.engine.inputs import claude
 
-    copilot = build(model, repository_root, warnings if option in (None, engines.COPILOT) else None, engines.COPILOT)
+    sets = modes.input_sets(mode)
+    wanted = (lambda s: True) if sets is None else (lambda s: s in sets)
+    copilot = build(model, repository_root, warnings if wanted(engines.COPILOT) else None, engines.COPILOT)
     files = {engines.COPILOT: copilot}
     missing: dict[str, str] = {}
-    if option in (None, engines.CLAUDE):
+    if wanted(engines.CLAUDE):
         try:
-            files[engines.CLAUDE] = build(model, repository_root, warnings if option == engines.CLAUDE else None,
-                                          engines.CLAUDE)
+            # Its warnings are GitHub Copilot's, already collected: the same content model.
+            files[engines.CLAUDE] = build(model, repository_root, None, engines.CLAUDE)
         except claude.InputsCollide as collision:
             missing[engines.CLAUDE] = str(collision)
-    if extensions.enabled() and option not in engines.ENGINES:
+    only = mode if modes.is_extension(mode) else None
+    if extensions.enabled() and (sets is None or only is not None):
         redacted = secrets.redact(model, repository_root)
-        sets, why_not = extensions.input_sets(redacted, repository_root, rendering.render(redacted, engines.COPILOT),
-                                              rendering.work_items(redacted), only=option)
+        sets_built, why_not = extensions.input_sets(redacted, repository_root, rendering.render(redacted, engines.COPILOT),
+                                                    rendering.work_items(redacted), only=only)
         missing.update(why_not)
-        for extension_id, rendered in sets.items():
+        for extension_id, rendered in sets_built.items():
             found: list[dict] = []
             files[extension_id] = _checked(model, rendered, repository_root, found, extensions.manifest_path(extension_id),
                                            extensions.input_paths(extension_id))
-            if extension_id == option and warnings is not None:
+            if extension_id == only and warnings is not None:
                 warnings.extend(found)
-    if option is not None:
-        files = {k: v for k, v in files.items() if k == option}
-        missing = {k: v for k, v in missing.items() if k == option}
-        if option not in files and option not in missing:
-            missing[option] = "not enabled on this machine"
+    if sets is not None:
+        files = {k: v for k, v in files.items() if k in sets}
+        missing = {k: v for k, v in missing.items() if k in sets}
+        if only is not None and only not in files and only not in missing:
+            missing[only] = "not enabled on this machine"
     return files, missing
 
 
 def generate_both(db, engagement_id: str, slug: str, out: Path, applied: list[dict] | None = None,
                   warnings: list | None = None, unguided: list | None = None, reorders: list[dict] | None = None,
-                  amendments: list[dict] | None = None, option: str | None = None
+                  amendments: list[dict] | None = None, mode: str | None = None
                   ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
-    """Writes both engines' inputs into `out`, from one model (build_both), or only `option`'s (app.engine.options).
+    """Writes both engines' inputs into `out`, from one model (build_both), or only those of `mode` (app.engine.modes).
     `unguided`, when given, receives what has no engine-facing guidance (render.without_guidance), the same for both
     engines. `reorders`: the review's proposed moves, applied where the order's rules allow and recorded in the
     decision sheet. `amendments`: the review's checked amendments (app.engine.inputs.amend), the accepted ones applied
     and every one recorded in the decision sheet."""
     model, repository = (model_for(db, engagement_id, slug, applied, reorders, amendments) if amendments
                          else model_for(db, engagement_id, slug, applied, reorders))
-    files, missing = build_both(model, Path(repository.local_path), warnings, option)
+    files, missing = build_both(model, Path(repository.local_path), warnings, mode)
     if unguided is not None:
         unguided.extend(rendering.without_guidance(model))
     for engine_files in files.values():
