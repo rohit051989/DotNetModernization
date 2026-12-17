@@ -32,9 +32,17 @@ they agree, with their name. One they decline is not written; record it as a fin
 
 ## What a correct preparation contains
 
-**Both engines' inputs, with the same content.** The work items, the addendum and the decision sheet say the same things
-for GitHub Copilot and for Claude Code; only where each engine reads them differs. A difference in content between the
-two is a finding.
+**Only its option's inputs.** The conversion is prepared for one assistant, the repository's conversion option, unless
+the runbook says it is prepared for both. Only that option's inputs are on the branch, so the other assistant's
+generated files being absent is not a finding, and finding them on the branch is. The repository's own `.github/` files
+and its own `CLAUDE.md` are as at the baseline; one the platform's commits changed is a finding.
+
+**Both engines' inputs, with the same content.** When the conversion is prepared for both, the work items, the addendum
+and the decision sheet say the same things for GitHub Copilot and for Claude Code; only where each engine reads them
+differs. A difference in content between the two is a finding.
+
+**A conversion superseded by a change of option.** A later conversion with another option does not change this one:
+judge it against the option its runbook names, never the repository's current one.
 
 **`in-scope.sln` at the worktree's root.** Exactly the .NET projects in scope (`.csproj`, `.vbproj`), each once. A
 project left out of scope is not in it, nor is a project this conversion does not convert (an SSIS `.dtproj`, a database
@@ -95,8 +103,8 @@ one package version has one verdict in every project, the addendum and the decis
 **WCF services.** The WCF service work item's places are its services, each `.svc` file with its contract; "hosting:
 no host found" as a place is a finding.
 
-**The stages before the conversion.** This skill is in both engines' inputs with the same text; it is not a work
-item. The folder `.conversion-stages/` at the root is ignored by git (the local exclude file) and holds the stages' markers and outputs, yours
+**The stages before the conversion.** This skill is in the inputs of each assistant the conversion is prepared for,
+with the same text; it is not a work item. The folder `.conversion-stages/` at the root is ignored by git (the local exclude file) and holds the stages' markers and outputs, yours
 among them: it is not a finding. If an earlier review's moves were applied, the decision sheet's Ordering ends with
 "Changes to this order from the review", each move with its outcome; a later preparation's own output is kept, never
 committed, under `.conversion-stages/external/output/`. A move applied but not recorded there is a finding.

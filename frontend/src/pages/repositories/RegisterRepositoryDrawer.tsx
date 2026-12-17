@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Drawer } from '../../components/Drawer'
 import { useIsAdmin } from '../../auth/AuthContext'
 import { Field, inputClass } from '../../components/FormField'
@@ -6,7 +6,9 @@ import { LimitedList } from '../../components/LimitedList'
 import { TagInput } from '../../components/TagInput'
 import { useToast } from '../../components/Toast'
 import { ApiError } from '../../api/client'
+import { listConversionOptions } from '../../api/conversion'
 import { inspectPath, inspectUrl, registerRepository } from '../../api/repositories'
+import type { ConversionOption } from '../../types/conversion'
 import type { Criticality, HostingOs, InspectPathResult, InspectUrlResult, RetirementStatus } from '../../types/repositories'
 
 interface RegisterRepositoryDrawerProps {
@@ -54,6 +56,21 @@ export function RegisterRepositoryDrawer({ engagementId, onClose, onRegistered }
   const [submitting, setSubmitting] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
+
+  // The repository's one conversion option (app.engine.options), asked once, here: the options this machine offers.
+  const [options, setOptions] = useState<ConversionOption[] | null>(null)
+  const [optionsFailed, setOptionsFailed] = useState(false)
+  const [conversionOption, setConversionOption] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    listConversionOptions().then(
+      (found) => live && setOptions(found),
+      () => live && setOptionsFailed(true),
+    )
+    return () => {
+      live = false
+    }
+  }, [])
 
   async function handlePathBlur() {
     if (!localPath.trim()) {
@@ -139,6 +156,7 @@ export function RegisterRepositoryDrawer({ engagementId, onClose, onRegistered }
         tags,
         notes: notes.trim() || null,
         ...hosting,
+        conversion_option: conversionOption,
       }
       const result = source === 'git_url'
         ? await registerRepository(engagementId, {
@@ -161,6 +179,7 @@ export function RegisterRepositoryDrawer({ engagementId, onClose, onRegistered }
         tags,
         notes: notes.trim() || null,
         ...hosting,
+        conversion_option: conversionOption,
       })
       showToast('success', source === 'git_url'
         ? `Registered "${result.slug}". Cloning, then discovery.`
@@ -193,8 +212,11 @@ export function RegisterRepositoryDrawer({ engagementId, onClose, onRegistered }
   // still validates this regardless.
   const cloneUrlRequired = inspection?.has_git === true && !!inspection.detected_clone_url
   const urlBlocked = !!urlInspection && (urlInspection.problems.length > 0 || !!urlInspection.duplicate_conflict)
+  // The option is asked once, here: required whenever this machine's options could be read.
+  const optionMissing = !optionsFailed && !conversionOption
   const canSubmit =
     !submitting &&
+    !optionMissing &&
     (source === 'git_url'
       ? !!gitUrl.trim() && !urlBlocked
       : !!localPath.trim() && (!cloneUrlRequired || !!cloneUrl.trim()) && !blockingConflict)
@@ -356,6 +378,32 @@ export function RegisterRepositoryDrawer({ engagementId, onClose, onRegistered }
             </Field>
           </section>
           )}
+
+          <section className="space-y-2" data-testid="register-conversion-option">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">Conversion option</h3>
+            <p className="text-xs text-neutral-500">
+              Its conversions are prepared with this option’s inputs, runbook and review stage only. Asked once: a rescan, the
+              next conversion and a scope change use it. Its owner or an admin can change it later on the Conversion tab.
+            </p>
+            {options === null && !optionsFailed && <p className="text-xs text-neutral-400">Loading the options…</p>}
+            {optionsFailed && (
+              <p className="text-xs text-amber-700">
+                Could not read this machine’s conversion options: register now, and choose it on the Conversion tab.
+              </p>
+            )}
+            {options && (
+              <fieldset className="flex flex-wrap gap-4" aria-label="Conversion option">
+                {options.map((o) => (
+                  <label key={o.id} className="flex items-center gap-1.5 text-sm text-neutral-800">
+                    <input type="radio" name="conversion-option" value={o.id} checked={conversionOption === o.id}
+                      onChange={() => setConversionOption(o.id)} />
+                    {o.name}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {fieldErrors.conversion_option && <p className="text-xs text-red-600">{fieldErrors.conversion_option}</p>}
+          </section>
 
           <section className="space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-neutral-400">Details</h3>

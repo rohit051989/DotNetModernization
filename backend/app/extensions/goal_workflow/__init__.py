@@ -68,6 +68,22 @@ class _Hooks:
     def assistant(self) -> str:
         return ASSISTANT
 
+    def runs_in(self) -> str:
+        """The goal-based workflow plugin runs in Claude Code, which also reads the repository's own CLAUDE.md."""
+        from app.engine import engines
+
+        return engines.CLAUDE
+
+    def work_items(self, files: dict[str, str]) -> dict[str, str]:
+        """{applying-x: its instruction as GitHub Copilot's rendering has it} from the requirement files a branch holds:
+        each one's instruction between its markers, with this set's mechanics undone (render.neutral)."""
+        out = {}
+        for path, text in files.items():
+            if path.startswith(goal_render.WORK_ITEMS_DIR + "/") and goal_render.BEGIN in text:
+                name = path.rsplit("/", 1)[1][:-3].split("-", 2)[2]
+                out[name] = goal_render.neutral(goal_render.instruction_of(text.replace("\r\n", "\n")))
+        return out
+
     def parity(self, copilot_files: dict[str, str], files: dict[str, str]) -> list[str]:
         """Where this set says something GitHub Copilot's rendering of the same model does not (CLAUDE.md rule 20): each
         work item's instruction, the decision sheet, the addendum and every section of the rules, through MECHANICS.

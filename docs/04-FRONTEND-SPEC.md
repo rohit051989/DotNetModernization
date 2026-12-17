@@ -519,8 +519,8 @@ test its baseline on its own frameworks (36-COPILOT-ENHANCED-CONVERSION Part P),
 one line ("Baseline tests cannot run here: needs the .NET 8 runtime (x64)."), and the Conversion tab repeats it beside
 **Start the next conversion**, with each missing runtime or build tool, the projects that need it, what the machine
 has instead, and that a conversion prepared now gets no package step. A ready machine shows only the Conversion
-tab's one line; a repository of another machine says whose finding it is. Every conversion is prepared for both
-engines (36-COPILOT-ENHANCED-CONVERSION Part Q): each conversion says, per engine, prepared, not prepared (one from before
+tab's one line; a repository of another machine says whose finding it is. A conversion with no option (below) is
+prepared for both engines (36-COPILOT-ENHANCED-CONVERSION Part Q): each conversion says, per engine, prepared, not prepared (one from before
 both engines) or not safe to use here (Claude Code under a CLAUDE.md, CLAUDE.local.md or .claude folder, named). Its
 **Assistant** dropdown chooses which engine's first message and runbook it shows, remembered in this browser, since it
 depends on what is installed on this machine. **Verify** asks which assistant did the conversion, defaulting to the one
@@ -536,8 +536,33 @@ reason, who agreed it and the platform fix an accepted one suggests, with a link
 suggested fixes (CSV), and its findings with their evidence, for a person to act on; no finding is applied. An external
 preparation refused by the secret check offers **Redact and keep** (the owner's): its secrets are replaced by where they
 are, it is checked again and kept; a completed one says its files are kept in the worktree, never committed, and lists
-what was redacted. There is no engine to choose for a repository or an engagement. A
-conversion prepared before both engines says "Prepared for one engine only" and how to add the other (rescan, while it
+what was redacted.
+
+**The conversion option (2026-12-16; `ConversionOptionSection.tsx`).** Each repository has one: GitHub Copilot, Claude
+Code, or an enabled extension's, under its display name (36-COPILOT-ENHANCED-CONVERSION Part Q, "One conversion option
+per repository").
+
+- **Asked once.** The register drawer asks for it ("Conversion option", required whenever the machine's options can be
+  read; sent as `conversion_option`). A repository with none gets an amber box at the top of the Conversion tab,
+  "Choose this repository's conversion option", with **Save option**. Until then its conversions keep both engines and
+  the **Assistant** dropdown.
+- **Shown and changed.** A chosen option shows with who chose it, when and from which machine. **Change option**
+  (owner or admin, on the repository's machine; disabled with the reason otherwise, and while a discovery or
+  preparation runs) offers the other options, then a confirmation. It says discovery runs, which number is prepared
+  with the new option whether or not the current one has been run, and that the current one is kept exactly as it is,
+  marked superseded naming both options.
+- **Each conversion shows only its own option.**
+  - A badge with its name.
+  - "Inputs: <option> only".
+  - No **Assistant** dropdown.
+  - Its own runbook, first message and instructions; an extension's option shows its own section alone.
+  - **Verify** offers only its assistant.
+  - Where an option that runs in Claude Code is not Claude Code itself, an amber warning names the repository's own
+    `CLAUDE.md` (or `.claude/`), which Claude Code reads during the run.
+- **Created by a change.** A conversion a change of option created says "Created by: a change of option ...". The one
+  it superseded says "superseded by conversion N, option changed from <old> to <new> on <date> by <person>".
+
+A conversion prepared before both engines says "Prepared for one engine only" and how to add the other (rescan, while it
 has not been run; else start the next conversion). After a scope change (2026-12-16), the tab shows the current conversions first and the superseded ones
 apart, behind **Show N superseded conversions**, with how many of them were never run; each superseded one says
 "superseded by conversion N, scope changed on <date> by <person>", and the new one says the scope change that created

@@ -1526,16 +1526,19 @@ shared code knows none by name; without any extension folder every installation 
   is present that test is skipped, saying so.
 - **Preflight** runs each present extension's own check of its settings (`preflight_check.py`).
 
-**The goal workflow** (`goal-workflow`, `backend\app\extensions\goal_workflow\`): every conversion is prepared a third
-time, as requirements a goal-based workflow plugin's create-goal step turns into goals and tasks itself, from the
-platform's discovery (`docs\REVIEWING-A-PREPARATION.md`, "A third input set"). Its runbook section is offered straight
+**The goal workflow** (`goal-workflow`, `backend\app\extensions\goal_workflow\`): a conversion option, offered under
+its display name in the register drawer and on the Conversion tab. A repository that chooses it has its conversions
+prepared as requirements, which a goal-based workflow plugin's create-goal step turns into goals and tasks itself, from
+the platform's discovery (`docs\REVIEWING-A-PREPARATION.md`, "A third input set"). They get only its files: no
+generated `.claude\` and no generated GitHub Copilot files. A repository with no option chosen still gets it beside
+both engines' inputs. Its runbook section is offered straight
 after preparation, with no review stage; **Check result** under it on the Conversion tab runs its post-check and shows
 the answers given for the work items that needed a design decision; **Verify** offers it as the assistant. Its settings,
 in `backend\.env`, all optional, off by default:
 
 | Setting | What |
 |---|---|
-| `GOAL_WORKFLOW_ENABLED` | `true` prepares its inputs with every conversion. |
+| `GOAL_WORKFLOW_ENABLED` | `true` offers it as a conversion option, and prepares its inputs with every conversion of a repository that has no option chosen. |
 | `GOAL_WORKFLOW_NAME` | Its display name, in the runbook, the Conversion tab and Verify. |
 | `GOAL_WORKFLOW_COMMAND` | How your coding assistant invokes the plugin's create-goal step, as the plugin names it there. |
 | `GOAL_WORKFLOW_GOALS_DIR` | Where the plugin writes its goals, relative to the worktree. Default `docs/implementation`. |
@@ -1927,6 +1930,16 @@ doing after an update besides bootstrap: a rescan, a package your mirror must ca
 hand. Everything else an update brings, bootstrap applies by itself. Apply every entry newer than the commit you
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
+
+#### 2026-12-16, (commit "One conversion option per repository"): choose each repository's option
+
+Update, bootstrap and restart the backend. Bootstrap migrates `repositories` (the option's version and who chose it);
+no value changes. An engine choice a repository kept from before 2026-11-23 stays, unused. Each existing repository
+has no option yet and is prepared exactly as before, with every input set,
+until its owner or an admin chooses one. Its Conversion tab asks, at the top: choose GitHub Copilot, Claude Code or,
+where the goal workflow is enabled, the goal workflow. The first choice prepares nothing. The next rescan refreshes
+an unrun conversion in place with only that option's inputs; a run conversion stays as it is, and the next conversion
+gets only the chosen option's inputs. New repositories are asked in the register drawer. Nothing else to do.
 
 #### 2026-12-15, (commit "Goal workflow hand-off: every place, test projects with what they test, unused-code guidance"): rescan
 

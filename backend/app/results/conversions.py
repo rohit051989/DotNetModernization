@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app import models
 from app.auth import machine
-from app.engine import engines
+from app.engine import engines, options
 
 
 def _verification(rec: dict, s: dict) -> dict | None:
@@ -68,7 +68,7 @@ def _extensions(rec: dict) -> list[dict]:
 
     recorded = rec.get("extensions") or {}
     return [{**{k: v for k, v in (recorded.get(x["id"]) or {}).items() if k != "manifest"}, **x}
-            for x in extensions.runbook_sections(rec)]
+            for x in extensions.runbook_sections(rec) if options.includes(rec, x["id"])]
 
 
 def _one_engine(rec: dict, s: dict) -> dict | None:
@@ -111,7 +111,15 @@ def local_snapshot(repo: models.Repository) -> dict:
             "one_engine": _one_engine(rec, s),
             "prepared_at": rec.get("preparedAt"), "runbook_path": str(runbook),
             "runbook": runbook.read_text(encoding="utf-8") if runbook.exists() else None,
-            "opening_message": convert.opening_for(rec),
+            # An extension's option has no engine's first message: its runbook section gives its own.
+            "opening_message": None if options.of_record(rec) and not options.is_engine(options.of_record(rec))
+                               else convert.opening_for(rec),
+            # The conversion option it was prepared with (app.engine.options), by id and name; None: every input set.
+            # The tab shows only that option, and Verify offers only its assistants (and the external tool's).
+            "option": options.of_record(rec), "option_name": rec.get("optionName"),
+            "option_change": rec.get("optionChange"),
+            "own_claude_context": rec.get("ownClaudeContext") or [],
+            "assistants": convert.assistants_for(rec),
             # Both engines (36-COPILOT-ENHANCED-CONVERSION Part Q): whether each was prepared and is usable here, its
             # own first message and its runbook (the shared header and its section), for the tab's engine view.
             "engines": _engines(rec),

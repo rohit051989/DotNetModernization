@@ -352,7 +352,17 @@ FILES_SECTION = re.compile(r"^## Files\n\n[^\n]*\n\n((?:- `[^`]+`\n?)+)", re.MUL
 def instruction_files(root: Path, commit: str, engine: str | None = None) -> dict[str, list[str]]:
     """{instruction: the files its Files section names}, from the instructions in `commit`: GitHub Copilot's by file
     name (`applying-x.md`), Claude Code's skills by name (`applying-x`). With `engine`, only that engine's: a conversion
-    has both, and the work was done from one."""
+    has both, and the work was done from one. An extension's id as `engine` (a conversion of its option,
+    app.engine.options): its work items through its hook, named as GitHub Copilot's are."""
+    from app import extensions
+    from app.engine import engines
+
+    if engine and engine not in engines.ENGINES:
+        out = {}
+        for name, text in (extensions.work_items_at(root, commit, engine) or {}).items():
+            m = FILES_SECTION.search(text)
+            out[f"{name}.md"] = re.findall(r"^- `([^`]+)`", m.group(1), re.MULTILINE) if m else []
+        return out
     names = gitops.git(root, "ls-tree", "-r", "--name-only", commit, "--", *paths.work_item_dirs(engine)).splitlines()
     out = {}
     for name in names:

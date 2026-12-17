@@ -186,7 +186,7 @@ def generate(db, engagement_id: str, slug: str, out: Path, missing: list | None 
     return files
 
 
-def build_both(model: dict, repository_root: Path | None, warnings: list | None = None
+def build_both(model: dict, repository_root: Path | None, warnings: list | None = None, option: str | None = None
                ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
     """Both engines' inputs from the one model: ({engine: {path: text}}, {engine: why it has none}). GitHub Copilot's
     are always built (SecretFound and NotSelfContained raise, as in build). Claude Code's are not built when the
@@ -194,37 +194,54 @@ def build_both(model: dict, repository_root: Path | None, warnings: list | None 
 
     An installation-specific extension's input set (app.extensions), when one is present and enabled, is built from the
     same model and GitHub Copilot's rendering of it, under the extension's id, and checked the same way; one it does not
-    build says why under its id."""
+    build says why under its id.
+
+    `option` (app.engine.options): the repository's conversion option. Only that input set is returned, and only it is
+    written and committed; GitHub Copilot's rendering is still made in memory, as an extension's set is made from it.
+    None: every input set, as before options."""
     from app import extensions
     from app.engine.inputs import claude
 
-    files = {engines.COPILOT: build(model, repository_root, warnings, engines.COPILOT)}
+    copilot = build(model, repository_root, warnings if option in (None, engines.COPILOT) else None, engines.COPILOT)
+    files = {engines.COPILOT: copilot}
     missing: dict[str, str] = {}
-    try:
-        files[engines.CLAUDE] = build(model, repository_root, None, engines.CLAUDE)
-    except claude.InputsCollide as collision:
-        missing[engines.CLAUDE] = str(collision)
-    if extensions.enabled():
+    if option in (None, engines.CLAUDE):
+        try:
+            files[engines.CLAUDE] = build(model, repository_root, warnings if option == engines.CLAUDE else None,
+                                          engines.CLAUDE)
+        except claude.InputsCollide as collision:
+            missing[engines.CLAUDE] = str(collision)
+    if extensions.enabled() and option not in engines.ENGINES:
         redacted = secrets.redact(model, repository_root)
         sets, why_not = extensions.input_sets(redacted, repository_root, rendering.render(redacted, engines.COPILOT),
-                                              rendering.work_items(redacted))
+                                              rendering.work_items(redacted), only=option)
         missing.update(why_not)
         for extension_id, rendered in sets.items():
-            files[extension_id] = _checked(model, rendered, repository_root, None, extensions.manifest_path(extension_id),
+            found: list[dict] = []
+            files[extension_id] = _checked(model, rendered, repository_root, found, extensions.manifest_path(extension_id),
                                            extensions.input_paths(extension_id))
+            if extension_id == option and warnings is not None:
+                warnings.extend(found)
+    if option is not None:
+        files = {k: v for k, v in files.items() if k == option}
+        missing = {k: v for k, v in missing.items() if k == option}
+        if option not in files and option not in missing:
+            missing[option] = "not enabled on this machine"
     return files, missing
 
 
 def generate_both(db, engagement_id: str, slug: str, out: Path, applied: list[dict] | None = None,
                   warnings: list | None = None, unguided: list | None = None, reorders: list[dict] | None = None,
-                  amendments: list[dict] | None = None) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
-    """Writes both engines' inputs into `out`, from one model (build_both). `unguided`, when given, receives what has
-    no engine-facing guidance (render.without_guidance), the same for both engines. `reorders`: the review's proposed
-    moves, applied where the order's rules allow and recorded in the decision sheet. `amendments`: the review's checked
-    amendments (app.engine.inputs.amend), the accepted ones applied and every one recorded in the decision sheet."""
+                  amendments: list[dict] | None = None, option: str | None = None
+                  ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
+    """Writes both engines' inputs into `out`, from one model (build_both), or only `option`'s (app.engine.options).
+    `unguided`, when given, receives what has no engine-facing guidance (render.without_guidance), the same for both
+    engines. `reorders`: the review's proposed moves, applied where the order's rules allow and recorded in the
+    decision sheet. `amendments`: the review's checked amendments (app.engine.inputs.amend), the accepted ones applied
+    and every one recorded in the decision sheet."""
     model, repository = (model_for(db, engagement_id, slug, applied, reorders, amendments) if amendments
                          else model_for(db, engagement_id, slug, applied, reorders))
-    files, missing = build_both(model, Path(repository.local_path), warnings)
+    files, missing = build_both(model, Path(repository.local_path), warnings, option)
     if unguided is not None:
         unguided.extend(rendering.without_guidance(model))
     for engine_files in files.values():

@@ -13,12 +13,13 @@ repository is converted yet: the engine (GitHub Copilot or Claude Code) does tha
 
 | What | Where |
 |---|---|
+| The conversion's option | the Conversion tab (the repository's option, and each conversion's own); `conversion.json` (`option`, `optionName`, `optionChange`, `supersededBy`) |
 | The worktree and its branch | the Conversion tab, or `conversion.json` (`worktree`, `branch`) in the folder below |
 | The conversion's folder | `<RUNS_DIR>/<engagement>/<repository>/conversions/<number>/`: `conversion.json`, `RUNBOOK.md` |
 | What the last preparation did | `<RUNS_DIR>/<engagement>/<repository>/conversions/last-prepare.json`, shown on the Conversion tab |
 | GitHub Copilot's inputs | in the worktree: `.github/copilot-instructions.md`, `.github/upgrades/skills/applying-*.md` (one per work item), `.github/skills/*.md`, `.github/platform-inputs/` (`assessment-addendum.md`, `decision-sheet.md`, `inputs-manifest.json`) |
 | Claude Code's inputs | in the worktree: `.claude/CLAUDE.md` (or `.claude/rules/conversion-instructions.md` where the repository has its own), `.claude/skills/applying-*/SKILL.md`, `.claude/agents/*.md`, `.claude/settings.json` (or `settings.local.json`), `.claude/conversion/` (`assessment-addendum.md`, `decision-sheet.md`) |
-| The review skill, both engines | `.github/skills/reviewing-the-preparation.md` and `.claude/skills/reviewing-the-preparation/SKILL.md`: the same text, not a work item |
+| The review skill, the option's engine | `.github/skills/reviewing-the-preparation.md` (GitHub Copilot) or `.claude/skills/reviewing-the-preparation/SKILL.md` (Claude Code), both with no option: the same text, not a work item |
 | The stages before the conversion | the Conversion tab (each stage's status, the review's moves and findings); in the worktree, `.conversion-stages/` (ignored by git): each stage's `STARTED` marker, the review's `review/review.json`, the external preparation's `external/output/` |
 
 `RUNS_DIR` is in the owner's `backend\.env`. The worktree and the run folder are on the machine the repository was
@@ -26,10 +27,37 @@ registered on; elsewhere the Conversion tab shows the records as that machine la
 
 ## What a correct preparation contains
 
-**Both engines' inputs, with the same content.** Every conversion is prepared for GitHub Copilot and for Claude Code
-from one content model. The work items, the addendum and the decision sheet say the same things in both; only where
-each engine reads them differs. A difference in content between the two is a gap. The Conversion tab says if one
-engine could not be prepared (Claude Code under a repository's own `CLAUDE.md` or `.claude` folder, named) and why.
+**Only its option's inputs.** From 2026-12-16 each repository has one conversion option: GitHub Copilot, Claude
+Code, or an installation-specific extension's set (the goal workflow, below). The Conversion tab shows it, with who
+chose it and when. `conversion.json` records the option the conversion was prepared with (`option`, `optionName`), and
+the platform's inputs commit names it ("Add generated conversion inputs for <option> (do not edit)").
+
+- **Only that option's files.** The branch holds that option's generated inputs and nothing of another's:
+  - for GitHub Copilot, no generated `.claude/`;
+  - for Claude Code, no generated `copilot-instructions.md`, `.github/skills/`, `.github/upgrades/` or
+    `.github/platform-inputs/`;
+  - for an extension, neither.
+
+  The runbook has only that option's section; its header says which ("Conversion option: <name>. Follow section
+  <X>."). Another option's generated files on the branch are a gap.
+- **The repository's own files are untouched.** Its own `.github/workflows` and the rest of its `.github/`, and its
+  own `CLAUDE.md`, are exactly as at the baseline. With an extension's option that runs in Claude Code, the
+  Conversion tab warns that the repository's own `CLAUDE.md`, `CLAUDE.local.md` or `.claude/` is read during the
+  run; judge whether it contradicts the conversion's inputs.
+- **Before 2026-12-16, or with no option chosen.** Such a conversion has every input set, as below. That is not a
+  gap.
+
+**Both engines' inputs, with the same content.** A conversion with no option is prepared for GitHub Copilot and for
+Claude Code from one content model. The work items, the addendum and the decision sheet say the same things in both;
+only where each engine reads them differs. A difference in content between the two is a gap. The Conversion tab says
+if one engine could not be prepared (Claude Code under a repository's own `CLAUDE.md` or `.claude` folder, named) and
+why.
+
+**A conversion superseded by a change of option.** When a person changes the option, the next number is prepared with
+the new one. The previous conversion keeps its own option's inputs, exactly as they were, whether or not it was run.
+Its record says `supersededBy` with reason `option changed`, both options by name, who changed it, from which machine
+and when; the new one records `optionChange`. Judge each conversion against its own option, never the repository's
+current one.
 
 **`in-scope.sln` at the worktree's root.** The solution the conversion builds and tests: exactly the .NET projects in
 scope (`.csproj`, `.vbproj`), each once, wherever they live. A project left out of scope is not in it; neither is a
@@ -188,8 +216,10 @@ work item's Frameworks section gives the values. A version written into a work i
 A change kept unchanged (stays on Windows, stays on .NET Framework, kept out of the move) has a short work item of its
 own: leave it as it is, change nothing, and record it as left unchanged with the reason it names. It gives no warning.
 
-**The stages before the conversion.** The review skill, `reviewing-the-preparation`, is in both engines' inputs with
-the same text, beside the work items and never one of them (work items are the `applying-` skills). The folder
+**The stages before the conversion.** The review skill, `reviewing-the-preparation`, is in each engine's inputs the
+conversion has (only its option's engine), with the same text, beside the work items and never one of them (work items
+are the `applying-` skills). A conversion whose option is an extension's has no review stage: the platform skips it,
+saying "<name>, this conversion's option, has no stage before the conversion". The folder
 `.conversion-stages/` at the worktree's root holds each stage's marker and output; it is in the repository's local
 exclude file (`.git/info/exclude`, from 2026-12-03), never in a tracked `.gitignore`, and its own `.gitignore` (`*`)
 keeps it out of git too, so it never makes the conversion count as run, and nothing in it is ever staged or committed.
@@ -394,15 +424,17 @@ or term (the engine reads only the branch); no change to a project outside the s
 
 An installation may receive an installation-specific extension (`backend/app/extensions/<package>/`, delivered only
 when asked for: `docs/VDI-SETUP.md`, "Installation-specific extensions"). The goal workflow (`goal-workflow`) is one:
-where it is present and `GOAL_WORKFLOW_ENABLED` is true, every conversion is prepared a third time, for a goal-based
-workflow plugin whose create-goal step writes the goals and tasks itself. Where it is not, none of this exists, and
-that is not a gap. Judge it as follows.
+where it is present and `GOAL_WORKFLOW_ENABLED` is true, it is a conversion option, offered under its configured name.
+It prepares the conversion for a goal-based workflow plugin whose create-goal step writes the goals and tasks itself.
+A repository that chose it gets only this set: no generated `.claude/`, no generated GitHub Copilot files under
+`.github/`, and no review stage. A conversion with no option (before 2026-12-16, or none chosen) has it beside both
+engines' inputs. Where it is not present, none of this exists, and that is not a gap. Judge it as follows.
 
 - **Where it is.** `docs/requirements/modernization/`: `README.md` (the rules, the task template's overrides for .NET,
   the work items in order), one `work-items/WI-<nn>-<name>.md` per work item, `decision-sheet.md` and
   `assessment-addendum.md`. `.conversion-goals/`: `goal-plan.md`, one `goals/<nn>-<title>.create-goal.md` per goal and
-  `inputs-manifest.json`. `.goal-workflow.md` at the root. All committed in the platform's inputs commit, beside both
-  engines' inputs; nothing of it under `.claude/` or `.github/`.
+  `inputs-manifest.json`. `.goal-workflow.md` at the root. All committed in the platform's inputs commit, alone when it
+  is the conversion's option, else beside both engines' inputs. Nothing of it is under `.claude/` or `.github/`.
 - **The same content as both engines.** Each work item file carries GitHub Copilot's instruction for that work item
   word for word, between two markers, with only the paths changed; the decision sheet and the addendum are the same;
   the README holds every section of the rules. A difference is a gap.

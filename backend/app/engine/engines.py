@@ -4,10 +4,11 @@ One content model, two renderers (app.engine.inputs.render): the work items, dec
 build and test commands and the rules are produced once, and each engine gets them in its own files. Only an engine's
 mechanics differ: where it reads instructions, how it is started, how its guardrails are enforced.
 
-Every conversion is prepared for both (2026-11-23): which one does the work depends on what is installed on the
-machine of the person running it, so there is no choice to make in advance. The Conversion tab shows either engine's
-inputs and runbook, and Verify records which assistant did the conversion. The columns that held a choice
-(`engagements.default_engine`, `repositories.conversion_engine`) are kept, unused: their migration was applied.
+From 2026-11-23 every conversion was prepared for both. From 2026-12-16 each repository has one conversion option,
+chosen by a person (app.engine.options): an engine, or an enabled extension's input set. It is held in
+`repositories.conversion_engine`, and its conversions get only that option's inputs. A repository with none chosen
+keeps getting both engines' inputs (and an enabled extension's). `engagements.default_engine` stays unused: its
+migration was applied.
 
 A conversion record from before (one engine, `engine`) was prepared for that engine only, GitHub Copilot when it names
 none; the other engine's inputs come with its next preparation.

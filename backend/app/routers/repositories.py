@@ -1,3 +1,4 @@
+import datetime
 import uuid
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query
@@ -11,6 +12,7 @@ from app.auth import actor as actors
 from app.auth.service import Refused
 from app.repositories import clones
 from app.db import get_db
+from app.engine import options
 from app.errors import ErrorResponse, error, errors
 from app.repositories import service as repositories_service
 from app.repositories.schemas import (
@@ -255,6 +257,11 @@ def register_repository(
     engagement = _get_engagement(db, engagement_id)
     _require_admin_to_set_hosting(payload.current_hosting_os, payload.target_hosting_os,
                                   DEFAULT_CURRENT_HOSTING_OS, DEFAULT_TARGET_HOSTING_OS)
+    if payload.conversion_option is not None:
+        try:
+            options.check(payload.conversion_option)
+        except options.Unavailable as unavailable:
+            raise error(422, f"Not registered: {unavailable}.", field="conversion_option", code="OPTION") from None
 
     try:
         if isinstance(payload, RegisterGitCloneRequest):
@@ -266,6 +273,15 @@ def register_repository(
         raise errors(exc.status_code, exc.errors) from exc
 
     activity.record(db, "register_repository", "repository", str(repo.id), f"Registered {repo.name}")
+    if payload.conversion_option is not None:
+        # Asked once, in the Register drawer (app.engine.options): its first discovery prepares conversion 1 with it.
+        who = actors.current()
+        repo.conversion_engine, repo.conversion_engine_version = payload.conversion_option, 1
+        repo.conversion_engine_by = who.label() if who else None
+        repo.conversion_engine_on = who.hostname if who else None
+        repo.conversion_engine_at = datetime.datetime.now(datetime.timezone.utc)
+        activity.record(db, "choose conversion option", "repository", str(repo.id),
+                        summary=f"conversion option chosen at registration: {options.name(payload.conversion_option)}")
     job_execution = _launch_discovery(db, background_tasks, engagement_id, repo.id, repo.ingest_token)
     db.refresh(repo)
 

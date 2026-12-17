@@ -21,6 +21,14 @@ Hooks, each optional:
 - `check(db, repository, record)`: its post-check of what was done in the worktree, as a dict, recorded in the
   conversion's record and shown on the Conversion tab.
 - `assistant()`: the assistant id Verify offers for it.
+- `runs_in()`: the engine its conversion runs in ("claude-code"): the Conversion tab warns that the repository's own
+  CLAUDE.md or .claude/ is read during the run.
+- `work_items(files)`: {work item name: its instruction, as GitHub Copilot's rendering has it} from the set's files as
+  a branch holds them ({path: text}): what the verifier attributes changes to and reads package targets from, for a
+  conversion prepared with only this set (app.engine.options).
+
+An enabled extension with an input set is a conversion option (app.engine.options): a repository that chooses it gets
+only its input set, its runbook section and its assistant.
 
 update-platform.ps1 delivers an extension folder only when -IncludeExtension names it, and import-client-changes.ps1
 never treats a missing one as a deletion (docs/VDI-SETUP.md, "Installation-specific extensions").
@@ -92,19 +100,34 @@ def enabled() -> list:
     return [e for e in loaded() if _call(e, "enabled", default=False)]
 
 
-def input_sets(model: dict, repository_root, copilot_files: dict[str, str], items: list[dict]
+def input_sets(model: dict, repository_root, copilot_files: dict[str, str], items: list[dict], only: str | None = None
                ) -> tuple[dict[str, dict[str, str]], dict[str, str]]:
-    """({extension id: {path: text}}, {extension id: why it has none}) for every enabled extension with an input set.
-    The files are not checked here: the caller checks them as it checks each engine's."""
+    """({extension id: {path: text}}, {extension id: why it has none}) for every enabled extension with an input set,
+    or only the one `only` names. The files are not checked here: the caller checks them as it checks each engine's."""
     files, missing = {}, {}
     for e in enabled():
-        if not callable(getattr(e, "input_set", None)):
+        if not callable(getattr(e, "input_set", None)) or only not in (None, e.id):
             continue
         try:
             files[e.id] = e.input_set(model, repository_root, copilot_files, items)
         except NotPrepared as why:
             missing[e.id] = str(why)
     return files, missing
+
+
+def work_items_at(root, commit: str, extension_id: str) -> dict[str, str] | None:
+    """{work item name: its instruction, as GitHub Copilot's rendering has it} from an extension's input set as `commit`
+    holds it (its `work_items` hook, over the files under its input paths). None when the extension is not present here
+    or has no such hook: the caller says so."""
+    from app.conversion import gitops
+
+    hooks = get(extension_id)
+    read = getattr(hooks, "work_items", None) if hooks is not None else None
+    if not callable(read):
+        return None
+    where = input_paths(extension_id)
+    names = gitops.git(root, "ls-tree", "-r", "--name-only", commit, "--", *[p.rstrip("/") for p in where]).splitlines()
+    return read({n: gitops.git(root, "show", f"{commit}:{n}") for n in names})
 
 
 def manifest_path(extension_id: str) -> str | None:

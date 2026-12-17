@@ -924,8 +924,14 @@ class Repository(Base):
     # compatibility list is shown only for windows to linux.
     current_hosting_os: Mapped[str] = mapped_column(Text, nullable=False, server_default="windows")
     target_hosting_os: Mapped[str] = mapped_column(Text, nullable=False, server_default="linux")
-    # 36-COPILOT-ENHANCED-CONVERSION Part Q: the owner's choice of conversion engine; null means the engagement's default.
+    # The repository's conversion option (app.engine.options): 'github-copilot', 'claude-code' or an installation-specific
+    # extension's id, chosen once by its owner or an admin. Null: none chosen, every conversion gets every input set.
     conversion_engine: Mapped[str | None] = mapped_column(Text)
+    # The choice's version (app.auth.versions; 0: none made), and who made it, from which machine and when.
+    conversion_engine_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    conversion_engine_by: Mapped[str | None] = mapped_column(Text)
+    conversion_engine_on: Mapped[str | None] = mapped_column(Text)
+    conversion_engine_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     tags: Mapped[list] = mapped_column(JSONB, nullable=False, server_default="[]")
     notes: Mapped[str | None] = mapped_column(Text)
 
@@ -985,7 +991,7 @@ class Repository(Base):
         ),
         CheckConstraint("current_hosting_os IN ('windows', 'linux')", name="ck_repositories_current_hosting_os"),
         CheckConstraint("target_hosting_os IN ('windows', 'linux')", name="ck_repositories_target_hosting_os"),
-        CheckConstraint("conversion_engine IS NULL OR conversion_engine IN ('github-copilot', 'claude-code')",
+        CheckConstraint("conversion_engine IS NULL OR conversion_engine ~ '^[a-z][a-z0-9-]{0,63}$'",
                         name="ck_repositories_conversion_engine"),
         CheckConstraint(f"ingest_status IN {INGEST_STATUS}", name="ck_repositories_ingest_status"),
         CheckConstraint(

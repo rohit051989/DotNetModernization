@@ -46,9 +46,13 @@ def inputs_commit(root: Path, base: str, tip: str) -> str | None:
     that touches the instructions folder (the package commits before it touch project files only). Usually the one made
     when the conversion was prepared; after a review whose moves were applied, the one that rendered them again
     (app.engine.stages), which asks for the same package versions."""
+    from app import extensions
+
+    # An extension's input set too: a conversion prepared with only its option has no engine's folder (app.engine.options).
+    where = [*paths.WORK_ITEM_DIRS, *(p.rstrip("/") for p in extensions.input_paths())]
     found = None
     for sha in _platform_commits(root, base, tip):
-        if gitops.git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", sha, "--", *paths.WORK_ITEM_DIRS).strip():
+        if gitops.git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", sha, "--", *where).strip():
             found = sha
     return found
 
@@ -78,7 +82,15 @@ def applied_by_platform(root: Path, base: str, tip: str) -> list[dict]:
 
 def asked_for(root: Path, commit: str, engine: str | None = None) -> list[dict]:
     """[{project, package, current, asked, instruction}] from the package instructions in `commit`: the engine's own
-    when `engine` is given; else the first engine's that has any, as both engines' carry the same targets."""
+    when `engine` is given; else the first engine's that has any, as both engines' carry the same targets. An
+    extension's id as `engine` (a conversion of its option, app.engine.options) reads its work items through its hook."""
+    from app import extensions
+    from app.engine import engines
+
+    if engine and engine not in engines.ENGINES:
+        items = extensions.work_items_at(root, commit, engine) or {}
+        return render.package_targets({f"{paths.UPGRADE_SKILLS_DIR}/{name}.md": text for name, text in items.items()
+                                       if name.startswith("applying-package-")})
     for dirs in ([paths.work_item_dirs(engine)] if engine else [(d,) for d in paths.WORK_ITEM_DIRS]):
         names = gitops.git(root, "ls-tree", "-r", "--name-only", commit, "--", *dirs).splitlines()
         files = {n: gitops.git(root, "show", f"{commit}:{n}") for n in names

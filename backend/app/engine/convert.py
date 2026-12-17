@@ -46,7 +46,7 @@ from pathlib import Path
 
 from app import models
 from app.conversion import gitops, planner
-from app.engine import engines, siblings
+from app.engine import engines, options, siblings
 from app.engine.inputs import generate
 from app.experiment import instrument
 from app.results import last_scan
@@ -157,7 +157,8 @@ def _claude_opening(goal: str, solution: str | None, instructions: str | None) -
 def opening_for(record: dict, engine: str | None = None) -> str:
     """The first message of a conversion for `engine` (else the one a record from before both engines was prepared
     for). The same goal and done checks for both; each engine's own mechanics."""
-    engine = engine or engines.of_record(record)
+    option = options.of_record(record)
+    engine = engine or (option if options.is_engine(option) else engines.of_record(record))
     if record.get("techStack"):
         from app.engine import convert_stack
         return convert_stack.opening(record, engine)
@@ -282,14 +283,15 @@ class RemovalRefused(ValueError):
 
 
 def removal_refusal(rec: dict) -> str | None:
-    """Why this conversion cannot be removed (remove_superseded), or None. Only a conversion a scope change superseded
-    and that nobody ran: one that counts as run keeps its branch and worktree for good, and so does one where a person
+    """Why this conversion cannot be removed (remove_superseded), or None. Only a conversion a scope change or a change of
+    option (option_superseded) superseded and that nobody ran: one that counts as run keeps its branch and worktree for good, and so does one where a person
     left untracked files, which the removal would delete."""
     n = rec["number"]
     if rec.get("removed"):
         return f"conversion {n} was already removed"
     if not rec.get("supersededBy"):
-        return f"conversion {n} is not superseded: only a conversion a scope change superseded can be removed"
+        return (f"conversion {n} is not superseded: only a conversion a scope change or a change of option superseded "
+                "can be removed")
     state = worktree_state(Path(rec["worktree"]), rec["baseline"])
     if why := not_run_because(state):
         return f"conversion {n} counts as run ({why}): a run conversion is kept, with its branch and worktree"
@@ -368,17 +370,26 @@ def unrun(worktree: Path, base: str) -> bool:
     return not_run_because(worktree_state(worktree, base)) is None
 
 
-def files_in_the_way(db, engagement_id: str, slug: str, worktree: Path, scope: dict) -> list[str]:
-    """The files at paths a refresh would write (both engines' inputs, in-scope.sln, the scope's notes) that a person
-    put there: in the worktree, not tracked, and not a file the platform wrote earlier (its hash in an inputs manifest
-    there, or the same text it would write now). A refresh refuses before changing anything while there is one."""
+def inputs_commit(option: str | None) -> str:
+    """The message of the platform's inputs commit: naming the conversion's option (app.engine.options), or both engines
+    for a conversion prepared with every input set."""
+    if option is None:
+        return INPUTS_COMMIT
+    return f"Add generated conversion inputs for {options.name(option)} (do not edit)"
+
+
+def files_in_the_way(db, engagement_id: str, slug: str, worktree: Path, scope: dict, option: str | None = None) -> list[str]:
+    """The files at paths a refresh would write (the option's inputs, or both engines', in-scope.sln, the scope's notes)
+    that a person put there: in the worktree, not tracked, and not a file the platform wrote earlier (its hash in an
+    inputs manifest there, or the same text it would write now). A refresh refuses before changing anything while there
+    is one."""
     import hashlib
 
     from app.engine.inputs import build_both, manifest_path, model_for
     from app.scope import files as scope_files
 
     model, repository = model_for(db, engagement_id, slug, None)      # nothing applied yet: every input it could write
-    by_engine, _ = build_both(model, Path(repository.local_path))
+    by_engine, _ = build_both(model, Path(repository.local_path), option=option)
     planned = {p: t for files in by_engine.values() for p, t in files.items()}
     planned.update(scope_files.planned(scope, worktree))
     present = sorted(p for p in planned if (worktree / p).is_file())
@@ -386,7 +397,7 @@ def files_in_the_way(db, engagement_id: str, slug: str, worktree: Path, scope: d
         return []
     tracked = set(gitops.git(worktree, "ls-files", "--", *present).splitlines())
     own: dict[str, str] = {}
-    for engine in [*engines.ENGINES, *(e for e in by_engine if e not in engines.ENGINES)]:
+    for engine in [*engines.ENGINES, *(e for e in [*by_engine, *([option] if option else [])] if e not in engines.ENGINES)]:
         at = manifest_path(engine)
         manifest = worktree / at if at else None
         if manifest is not None and manifest.is_file():
@@ -419,40 +430,44 @@ def rendering_incomplete(unguided: list[dict]) -> dict | None:
 
 def _commit_inputs(db, engagement_id: str, slug: str, worktree: Path, applied: list[dict],
                    unguided: list | None = None, reorders: list[dict] | None = None,
-                   message: str = INPUTS_COMMIT, amendments: list[dict] | None = None
+                   message: str | None = None, amendments: list[dict] | None = None, option: str | None = None
                    ) -> tuple[list[dict], dict[str, dict[str, str]], dict[str, str]]:
-    """Generates both engines' inputs from one model and commits them together, as the platform. Returns ([{file,
-    references}]: each input that names a secret value by its file, key and line instead of quoting it
-    (app.engine.inputs.secrets); {engine: its files}; {engine: why it has none}). `unguided` receives what has no
-    engine-facing guidance (render.without_guidance)."""
+    """Generates the inputs from one model, only `option`'s (app.engine.options) or every input set when it is None, and
+    commits them together, as the platform. Returns ([{file, references}]: each input that names a secret value by its
+    file, key and line instead of quoting it (app.engine.inputs.secrets); {engine: its files}; {engine: why it has
+    none}). `unguided` receives what has no engine-facing guidance (render.without_guidance)."""
     from app.engine.inputs import generate_both, selfcontained
 
     warnings: list[dict] = []
     files, missing = generate_both(db, engagement_id, slug, worktree, applied=applied, warnings=warnings,
                                    unguided=unguided, reorders=reorders,
-                                   **({"amendments": amendments} if amendments else {}))
-    # Exactly the files generated, both engines', even where the repository's own ignore rules would hide one (.claude/
-    # often is); never a folder, so a person's untracked file beside them stays out of the platform's commit.
-    gitops.platform_commit(worktree, message, vocabulary=selfcontained.vocabulary(db), force=True,
-                           paths=sorted({p for engine_files in files.values() for p in engine_files}))
+                                   **({"amendments": amendments} if amendments else {}),
+                                   **({"option": option} if option else {}))
+    # Exactly the files generated, even where the repository's own ignore rules would hide one (.claude/ often is);
+    # never a folder, so a person's untracked file beside them stays out of the platform's commit.
+    paths = sorted({p for engine_files in files.values() for p in engine_files})
+    if paths:
+        gitops.platform_commit(worktree, message or inputs_commit(option), vocabulary=selfcontained.vocabulary(db),
+                               force=True, paths=paths)
     return warnings, files, missing
 
 
 def render_again(db, repository, rec: dict, *, reorders: list[dict] | None, message: str,
                  amendments: list[dict] | None = None) -> dict:
-    """Both engines' inputs rendered again from the one content model, with the review's proposed moves and its checked
-    amendments (the stages before the conversion, app.engine.stages; app.engine.inputs.amend), and committed as the
-    platform; the record and the runbook follow. Only for a conversion not run yet: the caller checks. Returns the
-    record."""
+    """The conversion's inputs (its option's, app.engine.options) rendered again from the one content model, with the
+    review's proposed moves and its checked amendments (the stages before the conversion, app.engine.stages;
+    app.engine.inputs.amend), and committed as the platform; the record and the runbook follow. Only for a conversion
+    not run yet: the caller checks. Returns the record."""
     worktree = Path(rec["worktree"])
     unguided: list[dict] = []
+    option = options.of_record(rec)
     secret_references, written, missing = _commit_inputs(db, repository.engagement_id, repository.slug, worktree,
                                                          rec.get("applied") or [], unguided, reorders, message,
-                                                         amendments)
+                                                         amendments, option)
     hazards = ((rec.get("engines") or {}).get(engines.CLAUDE) or {}).get("hazards") or []
     rec = {**rec, "head": gitops.head(worktree), "secretReferences": secret_references,
-           "engines": _engines_of(written, missing, hazards, worktree),
-           "extensions": _extensions_of(written, missing),
+           "engines": _engines_of(written, missing, hazards, worktree, option),
+           "extensions": _extensions_of(written, missing, option),
            "withoutGuidance": unguided, "incompleteInputs": rendering_incomplete(unguided)}
     _write_record(rec)
     Path(rec["runbook"]).write_text(render_runbook(rec), encoding="utf-8", newline="\n")
@@ -629,18 +644,38 @@ def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, g
     is not checked again; otherwise lookups older than their limit raise LookupsStale.
 
     Refused (ResultsMixed) when the repository's latest discovery run failed: the steps before the failure stored new
-    results, about the commit it scanned, and the rest still hold an earlier run's (app.results.last_scan)."""
+    results, about the commit it scanned, and the rest still hold an earlier run's (app.results.last_scan).
+
+    The repository's conversion option (app.engine.options) decides which inputs are written: only its own, or every
+    input set when none was chosen. A conversion is only refreshed with the option it was prepared with: when the
+    repository's option differs from the latest conversion's (a person changed it), whatever `when_run` says the next
+    conversion is prepared, and the latest is marked superseded by it, naming both options (option_superseded). Refused
+    (options.Unavailable) when the option is not offered on this machine (an extension not enabled here)."""
     repository = _repository(db, engagement_id, slug)
     if refused := last_scan.refusal(db, repository.id):
         raise ResultsMixed(refused)
+    option = options.chosen(repository)
+    if option is not None and option not in [o["id"] for o in options.offered()]:
+        raise options.Unavailable(f"this repository's conversion option, {options.name(option)}, is not enabled on this "
+                                  "machine: enable it, or choose another option on the Conversion tab")
+    latest = (records(engagement_id, slug) or [None])[-1]
+    option_changed = _option_changed(repository, latest)
+    if option_changed:
+        when_run = "next"
     # A repository whose projects are all of another tech stack (React / npm) is prepared by convert_stack; one with .NET
     # projects, or none, takes the .NET preparation below, unchanged.
     from app.engine import convert_stack
     if (stack_id := convert_stack.stack_of(db, repository)) is not None:
-        return convert_stack.prepare(db, engagement_id, slug, stack_id, baseline=baseline, goal=goal, when_run=when_run)
+        if option is not None and not options.is_engine(option):
+            raise options.Unavailable(f"{options.name(option)} prepares .NET conversions only: choose GitHub Copilot or "
+                                      "Claude Code for this repository on the Conversion tab")
+        result = convert_stack.prepare(db, engagement_id, slug, stack_id, baseline=baseline, goal=goal, when_run=when_run,
+                                       option=option)
+        if option_changed and result.get("action") == "prepared":
+            option_superseded(repository, result["number"], latest["number"])
+        return result
     engagement = db.get(models.Engagement, engagement_id)
     root = Path(repository.local_path)
-    latest = (records(engagement_id, slug) or [None])[-1]
     base = gitops.git(root, "rev-parse", baseline or repository.ingest_commit_sha or "HEAD").strip()
     goal = goal or (latest or {}).get("goal") or DEFAULT_GOAL
     if sibling_links is None:
@@ -664,7 +699,7 @@ def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, g
     if refresh:
         # A person's untracked file where the new inputs would be written is never overwritten: refused before
         # anything changes, naming each file.
-        in_the_way = files_in_the_way(db, engagement_id, slug, Path(latest["worktree"]), scope)
+        in_the_way = files_in_the_way(db, engagement_id, slug, Path(latest["worktree"]), scope, option)
         if in_the_way:
             why = (f"conversion {latest['number']} kept as it is: {len(in_the_way)} untracked file(s) in its worktree "
                    f"sit where the new inputs would be written ({_named(in_the_way)}). Move or delete them, or commit "
@@ -701,13 +736,58 @@ def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, g
     # Creating a conversion is all or nothing: if any part fails, everything this creation made goes (_undo_creation),
     # so the next preparation starts clean instead of finding a branch or folder without its record.
     try:
-        return _prepare_on(db, repository, engagement, root, latest, base, goal, sibling_links, canaries, baseline,
-                           lookups_from_discovery, refresh, number, folder, worktree, branch, plan, units, not_planned,
-                           scope, hazards)
+        result = _prepare_on(db, repository, engagement, root, latest, base, goal, sibling_links, canaries, baseline,
+                             lookups_from_discovery, refresh, number, folder, worktree, branch, plan, units, not_planned,
+                             scope, hazards, option)
     except BaseException:
         if not refresh:
             _undo_creation(db, root, folder, worktree, branch, plan)
         raise
+    if option_changed:
+        option_superseded(repository, number, latest["number"])
+        result = {**record(engagement_id, slug, number), "action": result["action"]}
+    return result
+
+
+def _option_changed(repository, latest: dict | None) -> bool:
+    """Whether the repository's option is not the one `latest` was prepared with, so it may not be refreshed with it.
+    A conversion prepared with every input set (before the repository had an option) counts as changed only when a
+    person changed the option after it was prepared: the first choice alone lets a rescan refresh it in place."""
+    option = options.chosen(repository)
+    if latest is None or option is None:
+        return False
+    if options.of_record(latest) is not None:
+        return options.of_record(latest) != option
+    if (repository.conversion_engine_version or 0) < 2 or repository.conversion_engine_at is None:
+        return False
+    try:
+        prepared = datetime.datetime.fromisoformat(latest.get("preparedAt") or "")
+    except ValueError:
+        return False
+    return repository.conversion_engine_at > prepared
+
+
+def option_superseded(repository, number: int, previous: int) -> None:
+    """After a change of the repository's option prepared conversion `number`: its record says the change that created
+    it (`optionChange`: from and to, both by name, who chose the new option, from which machine and when, and the
+    conversion it supersedes), and `previous` is marked superseded by it (`supersededBy`, reason "option changed").
+    Nothing else of the previous one changes: its branch, worktree, inputs, runbook and stages stay as they are, with the
+    option it was prepared with. Its record is not touched when something already superseded it."""
+    new = record(repository.engagement_id, repository.slug, number)
+    old = record(repository.engagement_id, repository.slug, previous)
+    if new is None or old is None:
+        return
+    change = {"from": options.of_record(old),
+              "fromName": old.get("optionName") or options.name(options.of_record(old)) or "every input set",
+              "to": options.of_record(new), "toName": new.get("optionName") or options.name(options.of_record(new)),
+              "by": repository.conversion_engine_by, "on": repository.conversion_engine_on,
+              "at": repository.conversion_engine_at.isoformat(timespec="seconds") if repository.conversion_engine_at else
+              datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    new["optionChange"] = {**change, "supersedes": previous}
+    _write_record(new)
+    if not old.get("supersededBy"):
+        old["supersededBy"] = {"number": number, "reason": "option changed", **change}
+        _write_record(old)
 
 
 def _outside_context(folder: Path) -> list[str]:
@@ -761,7 +841,7 @@ def _undo_creation(db, root: Path, folder: Path, worktree: Path, branch: str, pl
 def _prepare_on(db, repository, engagement, root: Path, latest: dict | None, base: str, goal: str,
                 sibling_links: list[str], canaries: list[dict], baseline: str | None, lookups_from_discovery: bool,
                 refresh: bool, number: int, folder: Path, worktree: Path, branch: str, plan, units,
-                not_planned: str | None, scope: dict, hazards: list[str] | None = None) -> dict:
+                not_planned: str | None, scope: dict, hazards: list[str] | None = None, option: str | None = None) -> dict:
     """prepare, from the advisories check to the written record and runbook."""
     engagement_id, slug = repository.engagement_id, repository.slug
 
@@ -803,17 +883,25 @@ def _prepare_on(db, repository, engagement, root: Path, latest: dict | None, bas
         changes, applied = [_unit_record(u) for u in units], applied_changes(units)
     packages_head = gitops.head(worktree)
     unguided: list[dict] = []
-    secret_references, written, missing = _commit_inputs(db, engagement_id, slug, worktree, applied, unguided)
+    secret_references, written, missing = _commit_inputs(db, engagement_id, slug, worktree, applied, unguided,
+                                                         option=option)
 
     solutions = sorted(p.name for p in worktree.glob("*.sln"))
     # The conversion builds its own solution, in-scope.sln: exactly the .NET projects in scope.
     solution = scope["build"] or (solutions[0] if solutions else None)
     record = {
         "number": number, "engagement": engagement_id, "repository": slug, "baseline": base, "branch": branch,
+        # The conversion option it was prepared with (app.engine.options), by id and name: only its inputs were written.
+        # None: every input set, for a repository with no option chosen.
+        "option": option, "optionName": options.name(option),
+        # The repository's own files Claude Code reads during the run, when the option runs in it and is not Claude Code
+        # itself (whose section names them): the Conversion tab warns.
+        "ownClaudeContext": own_claude_context(worktree) if options.runs_in_claude_code(option)
+                            and not options.is_engine(option) else [],
         # Both engines (Part Q): where each one's instructions and settings are, and whether it is usable here.
-        "engines": _engines_of(written, missing, hazards or [], worktree),
+        "engines": _engines_of(written, missing, hazards or [], worktree, option),
         # An installation-specific extension's input set (app.extensions), when one is enabled here: prepared, or why not.
-        "extensions": _extensions_of(written, missing),
+        "extensions": _extensions_of(written, missing, option),
         # Where the baseline came from: the commit discovery scanned, or the command line's --baseline.
         "baselineFrom": "the --baseline given" if baseline else "the commit discovery scanned"
                         if repository.ingest_commit_sha else "the checkout's HEAD",
@@ -858,11 +946,23 @@ def _prepare_on(db, repository, engagement, root: Path, latest: dict | None, bas
     return {**record, "action": action}
 
 
-def _engines_of(written: dict[str, dict[str, str]], missing: dict[str, str], hazards: list[str], worktree: Path) -> dict:
-    """{engine: {prepared, usable, unsafe | notPrepared, instructions, settings, ownInstructions}} for the record."""
+def own_claude_context(worktree: Path) -> list[str]:
+    """The repository's own CLAUDE.md, CLAUDE.local.md and .claude/ in the worktree (options.CLAUDE_OWN_CONTEXT): kept
+    unchanged, and read by Claude Code during the run."""
+    return [p for p in options.CLAUDE_OWN_CONTEXT if (worktree / p.rstrip("/")).exists()]
+
+
+def _engines_of(written: dict[str, dict[str, str]], missing: dict[str, str], hazards: list[str], worktree: Path,
+                option: str | None = None) -> dict:
+    """{engine: {prepared, usable, unsafe | notPrepared, instructions, settings, ownInstructions}} for the record. With
+    an option (app.engine.options), every other engine is not prepared, and says so."""
     out = {}
     for engine in engines.ENGINES:
         files = written.get(engine)
+        if option is not None and engine != option:
+            out[engine] = {"prepared": False, "usable": False,
+                           "notPrepared": f"not this conversion's option: it was prepared for {options.name(option)}"}
+            continue
         if files is None:
             out[engine] = {"prepared": False, "usable": False, "notPrepared": missing.get(engine) or "not prepared"}
             continue
@@ -878,13 +978,15 @@ def _engines_of(written: dict[str, dict[str, str]], missing: dict[str, str], haz
     return out
 
 
-def _extensions_of(written: dict[str, dict[str, str]], missing: dict[str, str]) -> dict:
+def _extensions_of(written: dict[str, dict[str, str]], missing: dict[str, str], option: str | None = None) -> dict:
     """{extension id: {prepared, notPrepared | manifest, ...}} for the enabled extensions with an input set (app.extensions):
-    {} on an installation without one."""
+    {} on an installation without one. With an option (app.engine.options), only that one's."""
     from app import extensions
 
     out = {}
     for hooks in extensions.enabled():
+        if option is not None and hooks.id != option:
+            continue
         if hooks.id in written:
             entry_of = getattr(hooks, "record_entry", None)
             out[hooks.id] = {"prepared": True, "manifest": extensions.manifest_path(hooks.id),
@@ -1064,7 +1166,21 @@ def runbook_header(record: dict) -> str:
 
     config = external.current()
     values = _runbook_values(record)
+    option = options.of_record(record)
+    name = record.get("optionName") or options.name(option)
+    section = {engines.COPILOT: "A", engines.CLAUDE: "B"}.get(option, "C")
+    if option is None:
+        values["follow_line"] = "GitHub Copilot users: follow section A. Claude Code users: follow section B."
+        values["prepared_for"] = ("The conversion is prepared for both assistants: GitHub Copilot (section A) and Claude "
+                                  "Code (section B). Use whichever is installed on this machine, and follow only its "
+                                  "section.")
+    else:
+        values["follow_line"] = f"Conversion option: {name}. Follow section {section}."
+        values["prepared_for"] = (f"The conversion is prepared for its repository's conversion option, {name}, only: its "
+                                  f"inputs are the only ones on the branch, and section {section} is the only section.")
     values["stages_line"] = (
+        "**Stages:** none before the conversion; it starts straight after preparation."
+        if option is not None and not options.is_engine(option) else
         "**Stages, in order:** the review (optional), "
         + (f"{config.label} (optional), " if config.enabled else "")
         + "then the conversion. The Conversion tab shows each stage's status and only the current stage's section; "
@@ -1081,19 +1197,22 @@ def stage_sections(record: dict) -> dict:
     from app import extensions
 
     config = external.current()
-    return {"review": {e: stages.review_section(record, e) for e in engines.ENGINES},
+    # Only the conversion's own option's (app.engine.options): an extension's option has no review stage.
+    return {"review": {e: stages.review_section(record, e) for e in engines.ENGINES if options.includes(record, e)},
             "external": stages.external_section(record, config) if config.enabled else None,
             "externalConversion": stages.external_conversion_section(record, config) if config.enabled else None,
             "externalName": config.label if config.enabled else None,
             # An enabled extension's section (app.extensions): offered straight after preparation, whatever the stage.
-            "extensions": extensions.runbook_sections(record)}
+            "extensions": [x for x in extensions.runbook_sections(record) if options.includes(record, x["id"])]}
 
 
 def runbook_footer(record: dict) -> str:
+    option = options.of_record(record)
     return (f"\n## After fixing an instruction\n\nTo start again, run `python -m app.engine.convert prepare --engagement "
             f"{record['engagement']} --repository {record['repository']}`. If this conversion has not been run, its "
-            "inputs are refreshed in place, for both assistants. Otherwise it prepares the next conversion, with its own "
-            "worktree and runbook.\n")
+            "inputs are refreshed in place, "
+            + (f"for its option, {record.get('optionName') or options.name(option)}. " if option else "for both assistants. ")
+            + "Otherwise it prepares the next conversion, with its own worktree and runbook.\n")
 
 
 def runbook_for(record: dict, engine: str) -> str:
@@ -1105,15 +1224,18 @@ def render_runbook(record: dict) -> str:
     """RUNBOOK.md: the shared header; the stages before the conversion (the review, for each engine, and the external
     preparation when enabled); then a complete section for each engine, GitHub Copilot's and Claude Code's, and the
     external tool's under its display name when enabled."""
+    own = [e for e in engines.ENGINES if options.includes(record, e)]       # the option's engine, or both without one
     if record.get("techStack"):
         # A React / npm conversion has no stage before it (app.engine.convert_stack): the header, a section for each engine.
-        return (runbook_header(record) + "".join("\n" + runbook_section(record, e) for e in engines.ENGINES)
+        return (runbook_header(record) + "".join("\n" + runbook_section(record, e) for e in own)
                 + runbook_footer(record))
     sections = stage_sections(record)
     before = "".join("\n" + text for text in sections["review"].values())
     if sections["external"]:
         before += "\n" + sections["external"]
-    conversion = "".join("\n" + runbook_section(record, e) for e in engines.ENGINES)
+    if not before:
+        before = "\nNone: this conversion's option has no stage before the conversion.\n"
+    conversion = "".join("\n" + runbook_section(record, e) for e in own)
     if sections["externalConversion"]:
         conversion += "\n" + sections["externalConversion"]
     conversion += "".join("\n" + x["runbook"] for x in sections["extensions"])
@@ -1161,6 +1283,23 @@ def assistants() -> dict[str, str]:
     if config.enabled:
         out[external.ASSISTANT] = config.label
     out.update(extensions.assistants())        # an installation-specific extension's (app.extensions), when enabled
+    return out
+
+
+def assistants_for(rec: dict | None) -> dict[str, str]:
+    """{assistant: its name} Verify offers for this conversion: its option's assistant (app.engine.options), and the
+    external tool while the external preparation is enabled, which is a stage, not an option; every one for a
+    conversion prepared with every input set."""
+    option = options.of_record(rec)
+    offered = assistants()
+    if option is None:
+        return offered
+    from app.engine import external
+
+    own = options.assistant(option)
+    out = {own: offered.get(own) or (rec or {}).get("optionName") or options.name(option)}
+    if external.ASSISTANT in offered:
+        out[external.ASSISTANT] = offered[external.ASSISTANT]
     return out
 
 
@@ -1223,10 +1362,11 @@ def verify(db, engagement_id: str, slug: str, branch: str, *, base: str | None =
               "engine": assistant or (engines.ran_with(own) or (engines.of_record(own) if not own.get("engines") else None))
               if own else assistant}
     if config["engine"] and config["engine"] not in engines.ENGINES:
-        # The external tool (app.engine.external): both engines' inputs say the same, so GitHub Copilot's copy is the
-        # one read; VERIFICATION.md names the tool.
+        # The external tool (app.engine.external) or an extension's assistant: VERIFICATION.md names it, and the inputs
+        # read are the ones the branch has. Every input set says the same, so for a conversion prepared with all of
+        # them GitHub Copilot's copy; else its option's (app.engine.options), an extension's through its `work_items`.
         config["assistant_name"] = assistant_name(own) or config["engine"]
-        config["engine"] = engines.COPILOT
+        config["engine"] = options.of_record(own) or engines.COPILOT
     return verifier.verify(db, engagement_id=engagement_id, slug=slug, base=base, ref=branch,
                            label=label or branch.replace("/", "-"), config=config, refresh_baseline=refresh_baseline)
 

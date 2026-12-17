@@ -135,18 +135,26 @@ def _change(db: Session, repo: models.Repository, row: models.ConversionStage, s
 
 def predates(rec: dict) -> str | None:
     """Why a conversion cannot take the stages before it, or None: it was prepared before they existed (its inputs have
-    no review skill), or it counts as run already. Its stages before the conversion are then skipped, by the platform,
-    with this reason, so a conversion from before this change keeps working as it did (CLAUDE.md rule 15)."""
+    no review skill), it counts as run already, or its option is an extension's, which has no stage before the
+    conversion (app.engine.options). Its stages before the conversion are then skipped, by the platform, with this
+    reason, so a conversion from before this change keeps working as it did (CLAUDE.md rule 15)."""
     from app.conversion import gitops
-    from app.engine import convert
+    from app.engine import convert, engines, options
+    from app.engine.inputs import claude
 
     worktree = Path(rec["worktree"])
     if not worktree.exists() or not rec.get("head"):
         return "its worktree is not on this machine"
+    option = options.of_record(rec)
+    if option is not None and not options.is_engine(option):
+        # An extension's option (app.engine.options) has no review stage: its runbook section starts the conversion.
+        return f"{rec.get('optionName') or options.name(option)}, this conversion's option, has no stage before the conversion"
     run = convert.not_run_because(convert.worktree_state(worktree, rec["baseline"]))
     if run:
         return f"the conversion had already been run when its stages were added ({run})"
-    skill = f"{paths.SKILLS_DIR}/{paths.REVIEW_SKILL}.md"
+    # The review skill of the conversion's own engine: a Claude Code conversion has no GitHub Copilot copy of it.
+    skill = (claude.skill_path(paths.REVIEW_SKILL) if option == engines.CLAUDE
+             else f"{paths.SKILLS_DIR}/{paths.REVIEW_SKILL}.md")
     if not gitops.git(worktree, "ls-tree", "--name-only", rec["head"], "--", skill, check=False).strip():
         return ("it was prepared before the review stage existed, so its inputs have no review skill: rescan the "
                 "repository to prepare it again with one")

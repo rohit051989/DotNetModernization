@@ -174,14 +174,58 @@ export interface ConversionRemoved {
   branchKept?: string
 }
 
-/** The later conversion that superseded this one, after a scope change. */
+/** The later conversion that superseded this one: after a scope change (reason "scope changed", scopeVersion), or a
+ * change of the repository's conversion option (reason "option changed", both options by id and name). */
 export interface SupersededBy {
   number: number
   reason: string
-  scopeVersion: number | null
+  scopeVersion?: number | null
+  from?: string | null
+  fromName?: string | null
+  to?: string | null
+  toName?: string | null
   by: string | null
   on: string | null
   at: string | null
+}
+
+/** One conversion option a machine offers: GitHub Copilot, Claude Code, or an enabled extension's, by display name. */
+export interface ConversionOption {
+  id: string
+  name: string
+}
+
+/** The repository's conversion option: who chose it, from which machine and when; its version for the edit check. */
+export interface ConversionOptionChoice {
+  option: string
+  name: string | null
+  version: number
+  by: string | null
+  on: string | null
+  at: string | null
+}
+
+/** The change of option that created a conversion: from and to, by id and name, who, where and when. */
+export interface OptionChange {
+  from: string | null
+  fromName: string | null
+  to: string | null
+  toName: string | null
+  by: string | null
+  on: string | null
+  at: string | null
+  supersedes?: number | null
+}
+
+/** What saving the option did: nothing (the same option), saved (the first choice), or a change, whose discovery run
+ * prepares the next conversion. */
+export interface OptionSaved extends ConversionOptionChoice {
+  unchanged: boolean
+  previous: string | null
+  job_execution_id: string | null
+  conversion: number | null
+  supersedes: number | null
+  note: string
 }
 
 export interface ConversionVerification {
@@ -279,6 +323,17 @@ export interface ConversionEntry {
   superseded_by?: SupersededBy | null
   /** Removed (its worktree and branch deleted, its record kept); only a superseded one nobody ran. */
   removed?: ConversionRemoved | null
+  /** The conversion option it was prepared with: only its inputs, runbook and review stage. Null or absent: every
+   * input set (prepared before the repository had an option). */
+  option?: string | null
+  option_name?: string | null
+  /** The change of option that created this conversion, if one did. */
+  option_change?: OptionChange | null
+  /** The repository's own CLAUDE.md, CLAUDE.local.md or .claude/ that Claude Code reads during the run, when the option
+   * runs in Claude Code without being Claude Code's own inputs. */
+  own_claude_context?: string[]
+  /** {assistant: name} Verify offers for this conversion: its option's, and the external tool's while enabled. */
+  assistants?: Record<string, string>
 }
 
 /** One installation-specific extension's path of a conversion. */
@@ -434,4 +489,8 @@ export interface Conversions {
   held?: ConversionsHeld | null
   /** The assistants Verify offers here: both engines, and the external tool while this machine enables it. */
   assistants?: Record<string, string>
+  /** The repository's conversion option; null until a person chooses one (then every input set is prepared). */
+  option?: ConversionOptionChoice | null
+  /** The options the repository's machine offers. */
+  options?: ConversionOption[]
 }

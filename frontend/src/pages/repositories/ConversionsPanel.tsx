@@ -8,6 +8,7 @@ import { ENGINE_NAMES, type ConversionEngine } from '../../types/catalog'
 import type { ConversionEntry, ConversionInstruction, ConversionState, Conversions, JobRef, PlanRef } from '../../types/conversion'
 import type { Toolchain } from '../../types/toolchain'
 import { RepositoryConversionSection } from './RepositoryConversionSection'
+import { ConversionOptionSection } from './ConversionOptionSection'
 import { ExtensionsSection } from './ExtensionsSection'
 import { StagesSection } from './StagesSection'
 import { ToolchainNotice } from './ToolchainNotice'
@@ -198,6 +199,18 @@ function scopeChanged(change: { at: string | null; by: string | null }): string 
   return `scope changed on ${day} by ${change.by ?? 'someone'}`
 }
 
+/** "option changed from <old> to <new> on <date> by <person>", as the records word it (app.engine.options). */
+function optionChanged(change: { at: string | null; by: string | null; from?: string | null; fromName?: string | null;
+  to?: string | null; toName?: string | null }): string {
+  const day = change.at ? change.at.slice(0, 10) : 'an unknown date'
+  return `option changed from ${change.fromName ?? change.from ?? 'every input set'} to ${change.toName ?? change.to} on ${day} by ${change.by ?? 'someone'}`
+}
+
+/** Why a conversion was superseded: a scope change, or a change of the repository's conversion option. */
+function supersededWhy(by: NonNullable<ConversionEntry['superseded_by']>): string {
+  return by.reason === 'option changed' ? optionChanged(by) : scopeChanged(by)
+}
+
 function ConversionCard({
   repositoryId,
   entry,
@@ -227,11 +240,17 @@ function ConversionCard({
   /** Offered for a superseded conversion nobody ran: asks to confirm, then removes its worktree and branch. */
   onRemove?: (entry: ConversionEntry) => void
 }) {
-  const viewed = useEngineView()
+  const remembered = useEngineView()
+  // A conversion prepared with one option shows only that option: its engine, or an extension's section alone. One
+  // prepared with every input set shows the engine chosen in this browser.
+  const fixed = entry.option && (ENGINES as string[]).includes(entry.option) ? (entry.option as ConversionEngine) : null
+  const extensionOption = entry.option && !fixed ? entry.option : null
+  const viewed = fixed ?? remembered
   // A conversion from before both engines: its one engine. The server says which are prepared.
-  const state = entry.engines?.[viewed]
-  const opening = state ? (state.opening ?? null) : viewed === (entry.engine ?? 'github-copilot') ? entry.opening_message : null
-  const runbook = state ? (state.runbook ?? null) : viewed === (entry.engine ?? 'github-copilot') ? entry.runbook : null
+  const state = extensionOption ? undefined : entry.engines?.[viewed]
+  const opening = extensionOption ? null : state ? (state.opening ?? null) : viewed === (entry.engine ?? 'github-copilot') ? entry.opening_message : null
+  const runbook = extensionOption ? null : state ? (state.runbook ?? null) : viewed === (entry.engine ?? 'github-copilot') ? entry.runbook : null
+  const offered = entry.assistants && Object.keys(entry.assistants).length > 0 ? entry.assistants : assistants
   const [assistant, setAssistant] = useState<string | null>(null)
   const step = entry.package_step ?? {}
   const items = entry.left_for_agent?.items ?? []
@@ -251,9 +270,14 @@ function ConversionCard({
           </span>
         )}
         {entry.verifying && <span className="text-[11px] text-sky-700">verifying…</span>}
+        {entry.option && (
+          <span className="rounded border border-violet-200 bg-violet-50 px-1.5 text-[11px] text-violet-800" data-testid="conversion-option-badge">
+            {entry.option_name ?? entry.option}
+          </span>
+        )}
         {entry.superseded_by && (
           <span className="rounded border border-neutral-300 bg-neutral-50 px-1.5 text-[11px] text-neutral-700" data-testid="conversion-superseded">
-            superseded by conversion {entry.superseded_by.number}, {scopeChanged(entry.superseded_by)}
+            superseded by conversion {entry.superseded_by.number}, {supersededWhy(entry.superseded_by)}
           </span>
         )}
         {entry.removed && (
@@ -282,7 +306,12 @@ function ConversionCard({
           </dd>
           <dt className="text-neutral-500">Inputs</dt>
           <dd data-testid="conversion-engines">
-            {ENGINES.map((e) => {
+            {entry.option ? (
+              <span className="mr-3" data-testid="conversion-prepared-with">
+                {entry.option_name ?? entry.option} only: its option’s inputs, runbook{extensionOption ? '' : ' and review stage'}
+                {state && !state.prepared ? <span className="text-amber-700"> (not prepared: {state.notPrepared})</span> : null}
+              </span>
+            ) : ENGINES.map((e) => {
               const s = entry.engines?.[e]
               const said = !s ? (e === (entry.engine ?? 'github-copilot') ? 'prepared' : 'not prepared') : !s.prepared ? 'not prepared' : s.usable ? 'prepared' : 'not safe to use here'
               return (
@@ -297,6 +326,16 @@ function ConversionCard({
               </span>
             )}
           </dd>
+          {entry.option_change && (
+            <>
+              <dt className="text-neutral-500">Created by</dt>
+              <dd data-testid="conversion-created-by-option">
+                a change of option: {optionChanged(entry.option_change)}
+                {entry.option_change.supersedes ? `; supersedes conversion ${entry.option_change.supersedes}` : ''}. Prepared
+                after discovery ran again.
+              </dd>
+            </>
+          )}
           {entry.scope_change && (
             <>
               <dt className="text-neutral-500">Created by</dt>
@@ -349,22 +388,30 @@ function ConversionCard({
           <dd>{items.length === 0 ? 'nothing' : items.map((i) => `${i.item} (${i.places})`).join(', ')}</dd>
         </dl>
 
-        <label className="flex items-center gap-2 text-xs text-neutral-700">
-          <span className="font-medium">Assistant</span>
-          <select
-            value={viewed}
-            onChange={(e) => setEngineView(e.target.value as ConversionEngine)}
-            aria-label="Which assistant's inputs and runbook to show"
-            title="Every conversion is prepared for both. Shown: the one installed on this machine; remembered in this browser."
-            className="rounded border border-neutral-300 px-1 py-0.5 text-xs"
-          >
-            {ENGINES.map((e) => (
-              <option key={e} value={e}>
-                {ENGINE_NAMES[e]}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!entry.option && (
+          <label className="flex items-center gap-2 text-xs text-neutral-700">
+            <span className="font-medium">Assistant</span>
+            <select
+              value={viewed}
+              onChange={(e) => setEngineView(e.target.value as ConversionEngine)}
+              aria-label="Which assistant's inputs and runbook to show"
+              title="This conversion was prepared for both. Shown: the one installed on this machine; remembered in this browser."
+              className="rounded border border-neutral-300 px-1 py-0.5 text-xs"
+            >
+              {ENGINES.map((e) => (
+                <option key={e} value={e}>
+                  {ENGINE_NAMES[e]}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {entry.own_claude_context && entry.own_claude_context.length > 0 && (
+          <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800" data-testid="own-claude-context">
+            The repository has its own {entry.own_claude_context.join(', ')}: kept unchanged, and Claude Code reads it during the
+            run of {entry.option_name ?? entry.option}. Check it says nothing that contradicts the conversion’s inputs.
+          </p>
+        )}
         {entry.one_engine && (
           <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800" data-testid="one-engine">
             Prepared for one engine only ({ENGINE_NAMES[entry.one_engine.engine]}). {entry.one_engine.how}
@@ -416,13 +463,14 @@ function ConversionCard({
 
         <ExtensionsSection repositoryId={repositoryId} entry={entry} refusal={refusal} onChanged={onChanged} />
 
-        <Instructions repositoryId={repositoryId} number={entry.number} engine={viewed} />
+        {!extensionOption && <Instructions repositoryId={repositoryId} number={entry.number} engine={viewed} />}
 
         <div className="flex flex-wrap items-center gap-2">
           {verifiable && assistant === null ? (
             <button
               type="button"
-              onClick={() => setAssistant(entry.assistant ?? viewed)}
+              onClick={() => setAssistant(entry.assistant && entry.assistant in offered ? entry.assistant
+                : viewed in offered && !extensionOption ? viewed : Object.keys(offered)[0])}
               disabled={verifyBusy || !!entry.verify_refusal || !!refusal}
               className="rounded border border-violet-300 bg-violet-50 px-2 py-1 text-xs font-medium text-violet-800 hover:bg-violet-100 disabled:opacity-50"
               title={refusal ?? entry.verify_refusal ?? `Verify conversion ${entry.number}, independent of the engine`}
@@ -440,7 +488,7 @@ function ConversionCard({
                   aria-label="Which assistant did the conversion"
                   className="rounded border border-neutral-300 px-1 py-0.5 text-xs"
                 >
-                  {Object.entries(assistants).map(([value, name]) => (
+                  {Object.entries(offered).map(([value, name]) => (
                     <option key={value} value={value}>
                       {name}
                     </option>
@@ -659,6 +707,22 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
         </div>
       )}
 
+      {data.options && data.options.length > 0 && (
+        <ConversionOptionSection
+          repositoryId={repositoryId}
+          choice={data.option ?? null}
+          offered={data.options}
+          refusal={refusal ?? (data.held ? `This repository is on ${data.held.held_on}: its option is changed there.` : null)}
+          jobRunning={running(data.discovery_job) || running(data.preparation_job ?? null)}
+          nextNumber={next.number}
+          currentNumber={current.length > 0 ? current[0].number : null}
+          onSaved={(note) => {
+            setMessage(note)
+            load()
+          }}
+        />
+      )}
+
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -710,9 +774,9 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
             {showSuperseded ? 'Hide' : 'Show'} {superseded.length} superseded conversion{superseded.length === 1 ? '' : 's'}
           </button>
           <span className="ml-2 text-xs text-neutral-500" data-testid="superseded-never-run">
-            {neverRun} of them never run{removed > 0 ? `, ${removed} removed` : ''}. A scope change superseded each; each is kept as it
-            was, with its branch, worktree and commits, unless it was never run and someone removed it (its worktree and branch
-            deleted, its record kept).
+            {neverRun} of them never run{removed > 0 ? `, ${removed} removed` : ''}. A scope change or a change of option superseded
+            each; each is kept as it was, with its branch, worktree, commits and option, unless it was never run and someone removed
+            it (its worktree and branch deleted, its record kept).
           </span>
           {showSuperseded && (
             <LimitedList items={superseded} name={(entry) => [`Conversion ${entry.number}`, entry.branch]} noun="conversions">
@@ -753,8 +817,8 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
         message={
           `Discovery scans the repository again, then prepares conversion ${next.number} on a new branch, ${next.branch}, ` +
           `starting from ${from}${subject}: the commit discovery scans. It gets fresh package changes, the agent's ` +
-          `instructions and a runbook. No existing conversion is changed, and no engine runs: you run the conversion ` +
-          `yourself, from its runbook.`
+          `instructions and a runbook` + (data.option ? `, for this repository's option, ${data.option.name ?? data.option.option}` : '') +
+          `. No existing conversion is changed, and no engine runs: you run the conversion yourself, from its runbook.`
         }
         confirmLabel={`Start conversion ${next.number}`}
         onConfirm={onStartNext}

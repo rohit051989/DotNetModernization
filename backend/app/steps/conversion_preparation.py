@@ -23,6 +23,10 @@ the branch and worktree, the package step, the engine's inputs under .github, an
   (packages.config on .NET 5 and later), are not instructions the engine follows: it is told not to make them. The
   preparation completes, and `incomplete` names each one, for the Conversion tab.
 
+- It prepares with the repository's conversion option (app.engine.options): only that option's inputs. When a person
+  changed the option, the latest conversion is not refreshed with the new one: the next is prepared, and the latest is
+  marked superseded, naming both options (app.engine.convert.option_superseded).
+
 - After a scope change it is the only step of its own short job, conversion-rescope (app.scope.change): it prepares the
   next conversion from the latest completed discovery results, always a new one, records in it the scope change that
   created it, marks the conversion before it superseded, and records the change on the Activity tab. It first checks
@@ -73,8 +77,9 @@ def problem(error: Exception) -> tuple[str, list[str]]:
             details = [f"{f['file']}:{f['line']}: {f['check']} ({f['match']})" for f in findings]
         return (f"Refused, {what}: {len(findings)} finding(s) in {len(files)} file(s). Nothing was written.", details)
     from app.engine.convert import ResultsMixed
+    from app.engine.options import Unavailable
 
-    if isinstance(error, (ResultsMixed, scope_change_refused)):      # already a sentence that says what to do
+    if isinstance(error, (ResultsMixed, scope_change_refused, Unavailable)):      # already a sentence that says what to do
         return str(error), []
     lines = [line for line in str(error).splitlines() if line.strip()] or [""]
     return f"{type(error).__name__}: {lines[0]}"[:300], [line.strip() for line in lines[1:]]
@@ -180,6 +185,14 @@ def run(context: StepContext) -> StepResult:
             _record_scope_change(db, repository, result["number"], previous, change)
             if previous is not None:
                 attempt["message"] += f"; conversion {previous} superseded"
+        # The conversion option it was prepared with (app.engine.options), and the change of option that made it.
+        attempt["option"] = result.get("option")
+        if result["action"] == "prepared" and (option_change := result.get("optionChange")):
+            from app.engine import options
+
+            attempt["optionChange"] = option_change
+            attempt["message"] += (f"; conversion {option_change['supersedes']} superseded "
+                                   f"({options.describe_change(option_change)})")
         record_attempt(repository.engagement_id, repository.slug, attempt)
         shared_conversions.publish_after_step(db, repository)
         return StepResult(exit_status="COMPLETED", exit_message=attempt["message"])

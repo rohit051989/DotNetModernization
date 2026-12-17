@@ -1,6 +1,16 @@
 import { api, apiUrl } from './client'
 import type { ConversionEngine } from '../types/catalog'
-import type { ConversionInstruction, ConversionRemoved, ConversionStage, Conversions, ExtensionCheck, RepositoryConversion, StageName } from '../types/conversion'
+import type {
+  ConversionInstruction,
+  ConversionOption,
+  ConversionRemoved,
+  ConversionStage,
+  Conversions,
+  ExtensionCheck,
+  OptionSaved,
+  RepositoryConversion,
+  StageName,
+} from '../types/conversion'
 
 /** The repository's conversion plan (the newest, or `planId`), its units in
  * order, and the test results before and after. 409 until a plan exists. */
@@ -48,6 +58,17 @@ export function removeSupersededConversion(repositoryId: string, number: number)
     `/api/repositories/${encodeURIComponent(repositoryId)}/conversions/${number}/removal`,
     { confirm: number },
   )
+}
+
+/** The conversion options this machine offers: GitHub Copilot, Claude Code, and an enabled extension's. */
+export function listConversionOptions() {
+  return api.get<ConversionOption[]>('/api/conversion-options')
+}
+
+/** Chooses or changes the repository's conversion option; `version` is the choice's as shown (0 when none was made).
+ * A change runs discovery, which prepares the next conversion with the new option. */
+export function saveConversionOption(repositoryId: string, option: string, version: number) {
+  return api.put<OptionSaved>(`/api/repositories/${encodeURIComponent(repositoryId)}/conversion-option`, { option }, { version })
 }
 
 /** Check result: the platform reads each stage's evidence in the conversion's worktree and moves its status. */

@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.conversion import evidence as evidence_files
 from app.db import get_db
+from app.engine import options
 from app.errors import ErrorResponse, error
 from app.results import conversions as shared, held
 
@@ -387,6 +388,17 @@ class ConversionEntryOut(BaseModel):
     # Removed from the Conversion tab (app.engine.convert.remove_superseded): {by, on, at, worktree, branch}. Its
     # worktree and branch are gone; its record, runbook and stages stay.
     removed: dict | None = None
+    # The conversion option it was prepared with (app.engine.options): only its inputs, runbook section and review stage;
+    # None for one prepared with every input set. `option_change`: the change of option that created it ({from,
+    # fromName, to, toName, by, on, at, supersedes}).
+    option: str | None = None
+    option_name: str | None = None
+    option_change: dict | None = None
+    # The repository's own CLAUDE.md, CLAUDE.local.md or .claude/, when its option runs in Claude Code without being
+    # Claude Code's own inputs: Claude Code reads them during the run, and the tab warns.
+    own_claude_context: list[str] = []
+    # {assistant: name} Verify offers for this conversion: its option's (and the external tool's while enabled).
+    assistants: dict = {}
 
 
 class InstructionOut(BaseModel):
@@ -429,6 +441,11 @@ class ConversionsOut(BaseModel):
     held: "ConversionsHeldOut | None" = None  # on another machine: as it last published them
     # {assistant: name} Verify offers here: both engines, and the external tool while this machine enables it.
     assistants: dict = {}
+    # The repository's conversion option (app.engine.options): {option, name, version, by, on, at}, or None when none
+    # was chosen (every conversion gets every input set until a person chooses). `options`: [{id, name}] this machine
+    # offers.
+    option: dict | None = None
+    options: list[dict] = []
 
 
 def _job_ref(db: Session, job_name: str, repository_id: uuid.UUID) -> JobRefOut | None:
@@ -605,7 +622,8 @@ def list_conversions(repository_id: uuid.UUID, db: Session = Depends(get_db)):
         preparation_job=_job_ref(db, _RESCOPE_JOB, repository_id),
         verification_job=_job_ref(db, _VERIFICATION_JOB, repository_id),
         other_plans=[ref(p) for p in plans if str(p.id) not in tied],
-        held=held_out, assistants=_assistants())
+        held=held_out, assistants=_assistants(),
+        option=options.of_repository(repo), options=options.offered())
 
 
 def _assistants() -> dict:
@@ -816,14 +834,15 @@ def verify_conversion(repository_id: uuid.UUID, number: int, payload: VerifyIn, 
                       db: Session = Depends(get_db)):
     from app.engine import convert
 
-    offered = convert.assistants()
-    if payload.assistant not in offered:
-        raise error(422, f"'{payload.assistant}' is not an assistant: one of {', '.join(offered)}.",
-                    field="assistant", code="UNKNOWN_ENGINE")
     repo = _repository(db, repository_id)
     rec = convert.record(repo.engagement_id, repo.slug, number)
     if rec is None:
         raise error(404, f"{repo.slug} has no conversion {number}", code="NOT_FOUND")
+    # The conversion's own option's assistant (app.engine.options), and the external tool's while enabled.
+    offered = convert.assistants_for(rec)
+    if payload.assistant not in offered:
+        raise error(422, f"'{payload.assistant}' is not an assistant of this conversion: one of {', '.join(offered)}.",
+                    field="assistant", code="UNKNOWN_ENGINE")
     refusal = convert.verify_refusal(rec)
     if refusal:
         raise error(409, f"Not verified: {refusal}.", code="VERIFY_REFUSED")
@@ -888,6 +907,119 @@ def remove_superseded_conversion(repository_id: uuid.UUID, number: int, payload:
     shared.publish(db, repo)
     db.commit()
     return RemovedOut(number=number, branch=rec["branch"], worktree=rec["worktree"], removed=rec["removed"])
+
+
+class ConversionOptionOut(BaseModel):
+    id: str
+    name: str
+
+
+@router.get(
+    "/conversion-options",
+    response_model=list[ConversionOptionOut],
+    summary="The conversion options this machine offers: GitHub Copilot, Claude Code, and an enabled extension's",
+    operation_id="list_conversion_options",
+)
+def list_conversion_options():
+    """For the Register drawer, which asks for a new repository's option before it exists (app.engine.options)."""
+    return [ConversionOptionOut(**o) for o in options.offered()]
+
+
+class OptionIn(BaseModel):
+    option: str                         # an id from GET /api/conversion-options
+
+
+class OptionSavedOut(BaseModel):
+    option: str
+    name: str | None = None
+    version: int
+    by: str | None = None
+    on: str | None = None
+    at: str | None = None
+    unchanged: bool = False             # the same option again: nothing saved, nothing prepared
+    previous: str | None = None         # the option it replaced; None for the first choice
+    job_execution_id: str | None = None   # a change's discovery run, which prepares the next conversion
+    conversion: int | None = None       # the conversion that run prepares
+    supersedes: int | None = None       # the conversion it supersedes, kept as it is
+    note: str
+
+
+@router.put(
+    "/repositories/{repository_id}/conversion-option",
+    response_model=OptionSavedOut,
+    summary="Choose or change the repository's conversion option; a change prepares the next conversion with it",
+    operation_id="save_conversion_option",
+    responses={404: {"model": ErrorResponse, "description": "Repository not found."},
+               409: {"model": ErrorResponse, "description": "Someone else changed the option first (STALE_COPY); or a "
+                                                            "discovery or preparation of the repository is running "
+                                                            "(JOB_RUNNING)."},
+               422: {"model": ErrorResponse, "description": "Not an option this machine offers (OPTION)."},
+               428: {"model": ErrorResponse, "description": "The save names no version (VERSION_REQUIRED)."}},
+)
+def save_conversion_option(repository_id: uuid.UUID, payload: OptionIn, background_tasks: BackgroundTasks,
+                           if_match: str | None = Header(None), db: Session = Depends(get_db)):
+    """Owner or admin, on the repository's machine (app.auth.policy), version-checked (app.auth.versions), recorded in
+    the Activity tab. The first choice is saved: the next preparation uses it (a rescan refreshes an unrun conversion in
+    place with only its inputs). A change always runs the full discovery job, which prepares the next conversion with
+    the new option whether or not the current one has been run; the current one is kept as it is, superseded
+    (app.engine.convert.option_superseded). The same option again changes nothing. A change is refused while a
+    discovery or a preparation of the repository runs."""
+    import datetime
+
+    from app.auth import activity, actor as actors, versions
+    from app.engine import convert
+    from app.repositories import service as repositories
+    from app.scope import change as scope_change
+
+    repo = versions.locked(db, models.Repository, repository_id)
+    if repo is None or repo.deleted_at is not None:
+        raise error(404, "Repository not found", code="NOT_FOUND")
+    try:
+        options.check(payload.option)
+    except options.Unavailable as unavailable:
+        raise error(422, f"Not saved: {unavailable}.", field="option", code="OPTION") from None
+    versions.check(db, repo.conversion_engine_version, if_match, "repository", str(repo.id),
+                   "the repository's conversion option")
+    current = options.of_repository(repo)
+    previous = options.chosen(repo)          # an engine choice from before 2026-11-23 is not one (options.chosen)
+    if previous == payload.option:
+        db.rollback()
+        return OptionSavedOut(**{k: v for k, v in current.items() if k in OptionSavedOut.model_fields}, unchanged=True,
+                              note=f"Nothing changed: {current['name']} is already this repository's option.")
+    if previous is not None and (job := scope_change._running(db, repo.id)):
+        db.rollback()
+        what = "Discovery" if job == scope_change.DISCOVERY else "A conversion's preparation"
+        raise error(409, f"Not saved: {what} of this repository is running. Change the option once it ends.",
+                    code="JOB_RUNNING")
+    who = actors.current()
+    repo.conversion_engine = payload.option
+    repo.conversion_engine_version = (repo.conversion_engine_version or 0) + 1
+    repo.conversion_engine_by = who.label() if who else None
+    repo.conversion_engine_on = who.hostname if who else None
+    repo.conversion_engine_at = datetime.datetime.now(datetime.timezone.utc)
+    name = options.name(payload.option)
+    latest = (convert.records(repo.engagement_id, repo.slug) or [None])[-1]
+    if previous is None:
+        activity.record(db, "choose conversion option", "repository", str(repo.id),
+                        summary=f"conversion option chosen: {name}")
+        db.commit()
+        return OptionSavedOut(**options.of_repository(repo), note=(
+            f"Saved. This repository's conversions are prepared with {name} only, from its next preparation"
+            + (f": a rescan refreshes conversion {latest['number']} in place if it has not been run." if latest else ".")))
+    number = (latest["number"] + 1) if latest else 1
+    activity.record(db, "change conversion option", "repository", str(repo.id),
+                    summary=f"conversion option changed from {options.name(previous)} to {name}: discovery runs and "
+                            f"prepares conversion {number}"
+                            + (f", superseding conversion {latest['number']}" if latest else ""))
+    token = repositories.start_rescan(repo)
+    job = _launch(db, background_tasks, _DISCOVERY_JOB, {
+        "engagement_id": repo.engagement_id, "repository_id": str(repo.id), "ingest_token": token,
+        "prepare_conversion": True, "new_conversion": True})
+    return OptionSavedOut(**options.of_repository(repo), previous=previous, job_execution_id=job, conversion=number,
+                          supersedes=latest["number"] if latest else None, note=(
+        f"Saved. Discovery runs, then conversion {number} is prepared with {name} only"
+        + (f"; conversion {latest['number']} is kept as it is, with {options.name(options.of_record(latest)) or 'every input set'}, "
+           "superseded by it." if latest else ".")))
 
 
 class BaselineRunIn(BaseModel):
