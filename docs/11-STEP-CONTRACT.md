@@ -90,7 +90,13 @@ Notes:
 - `working_dir` is scratch and may be wiped. `output_dir` is where artifacts are
   written and is preserved.
 - `database_url` is provided because most `P`-owned steps write directly to platform
-  tables. Steps from other teams may ignore it.
+  tables. Steps from other teams may ignore it. A step waits for the database rather
+  than giving up on a busy machine: the C# step programs (`DatabaseUrl.ToNpgsqlConnectionString`)
+  allow a minute to connect and no limit of their own on a command, as the Python side
+  does, and the step's time and stall limits end one that truly hangs. Their sessions
+  take the name in `PGAPPNAME`, so a test run's lock-wait report and teardown see them
+  with the run's own (2026-12-18: Npgsql's defaults, 15 s to connect and 30 s a command,
+  had failed discoveries in full test runs while nothing was wrong).
 - `step_context` is how a step resumes mid-work after a failure — a chunk-oriented
   step records its cursor here.
 

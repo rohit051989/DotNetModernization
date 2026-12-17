@@ -350,6 +350,10 @@ export interface ConversionExtension {
   needsDecision?: string[]
   runbook: string
   check?: ExtensionCheck | null
+  /** The name of the button that runs its post-check ("Check result" when the extension names none). */
+  checkLabel?: string
+  /** When its path was started in the conversion's worktree (its start marker), or null. */
+  started?: string | null
 }
 
 /** An extension's post-check: what it found, never fixed, and the answers read back for the work items that needed a

@@ -96,6 +96,20 @@ class _Hooks:
     def check(self, db, repository, record: dict) -> dict:
         return check_conversion(db, repository, record)
 
+    def check_label(self) -> str:
+        return "Check the goals"
+
+    def started(self, record: dict) -> str | None:
+        """When the runbook's first step wrote its start marker in the worktree, or None."""
+        import datetime
+
+        from app.extensions.goal_workflow import check
+
+        marker = Path(record.get("worktree") or "") / check.MARKER
+        if not record.get("worktree") or not marker.is_file():
+            return None
+        return datetime.datetime.fromtimestamp(marker.stat().st_mtime, datetime.timezone.utc).isoformat(timespec="seconds")
+
 
 EXTENSION = _Hooks()
 

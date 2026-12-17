@@ -31,6 +31,27 @@ public sealed class DatabaseUrlTests
     }
 
     [Fact]
+    public void A_step_waits_for_a_busy_database_and_its_sessions_carry_the_starting_process_s_name()
+    {
+        var name = Environment.GetEnvironmentVariable("PGAPPNAME");
+        try
+        {
+            Environment.SetEnvironmentVariable("PGAPPNAME", "test_run_20261218000000_abcdef");
+            var built = new NpgsqlConnectionStringBuilder(DatabaseUrl.ToNpgsqlConnectionString("postgresql://u:p@localhost/db"));
+            Assert.Equal(60, built.Timeout);
+            Assert.Equal(0, built.CommandTimeout);
+            Assert.Equal("test_run_20261218000000_abcdef", built.ApplicationName);
+
+            Environment.SetEnvironmentVariable("PGAPPNAME", null);
+            Assert.Null(new NpgsqlConnectionStringBuilder(DatabaseUrl.ToNpgsqlConnectionString("postgresql://u:p@localhost/db")).ApplicationName);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("PGAPPNAME", name);
+        }
+    }
+
+    [Fact]
     public void A_url_without_options_has_no_search_path()
     {
         var built = new NpgsqlConnectionStringBuilder(DatabaseUrl.ToNpgsqlConnectionString("postgresql://u:p@localhost/db"));

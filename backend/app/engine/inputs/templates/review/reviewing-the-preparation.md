@@ -37,6 +37,10 @@ there is one; this review is part of a mode with both assistants' inputs. Only t
 extension's generated files being absent is not a finding, and finding them on the branch is. The repository's own
 `.github/` files and its own `CLAUDE.md` are as at the baseline; one the platform's commits changed is a finding.
 
+**Every message and command in a fenced block.** In the runbook, every message the person is told to send and every
+command they are told to run is a fenced code block of its own, never inline text or a table cell. One given inline is
+a finding.
+
 **Both engines' inputs, with the same content.** The work items, the addendum and the decision sheet say the same
 things for GitHub Copilot and for Claude Code; only where each engine reads them differs. A difference in content
 between the two is a finding.

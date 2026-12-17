@@ -151,6 +151,46 @@ class Runbook(unittest.TestCase):
         # The SSIS project is listed as not converted, by path.
         self.assertIn("`Source/Area/Etl/Etl.dtproj`", text)
 
+    def test_every_message_and_command_is_a_fenced_block(self):
+        """Both engines' sections, the review for each, the external tool's stage and conversion sections, the design
+        questions, the footer, and a React / npm conversion's: every message to send and every command is a fenced
+        code block, which the Conversion tab gives a copy button (tests/runbook_fences.py)."""
+        from unittest import mock
+
+        from app.engine import external, stages
+        from tests import runbook_fences
+
+        with mock.patch.object(convert, "design_work_items", return_value=["applying-x"]), \
+                mock.patch.object(convert, "work_item_names", return_value=["applying-x"]):
+            texts = {"runbook": convert.render_runbook(self.RECORD),
+                     **{e: convert.runbook_for(self.RECORD, e) for e in ("github-copilot", "claude-code")}}
+            npm = {**self.RECORD, "techStack": "npm",
+                   "commands": {"install": "npm ci", "build": "npm run build", "test": "npm test"}}
+            texts["npm"] = convert.render_runbook(npm)
+        config = external.Configuration(enabled=True, name="Sample tool")
+        with mock.patch.object(external, "prompt_text", return_value="Prepare it."):
+            texts["external"] = stages.external_section(self.RECORD, config)
+            texts["external conversion"] = stages.external_conversion_section(self.RECORD, config)
+        for name, text in texts.items():
+            self.assertEqual(runbook_fences.unfenced(text), [], name)
+            self.assertTrue(runbook_fences.fences_balanced(text), name)
+        # The replies, the messages after a stop and the commands are each a block of their own.
+        runbook = texts["runbook"]
+        for message in ("Continue.", "Use the defaults.", "No. Continue without it.",
+                        "Commit all remaining changes on the current branch.",
+                        "Report done only after every check in my first message, each with the command you ran and its "
+                        "result.", stages.review_message("claude-code"), stages.review_message("github-copilot")):
+            self.assertIn(f"```text\n{message}\n```", runbook, message)
+        for command in ("claude --continue", "claude --resume", f'git -C "{self.WT}" branch --show-current',
+                        "python -m app.engine.convert prepare --engagement test-client-a --repository accountsapi-net10"):
+            self.assertRegex(runbook, rf"```powershell\n(?:[^`]*\n)?{re.escape(command)}\n", command)
+        self.assertIn("```powershell\nnpm ci\nnpm run build\nnpm test\n```", texts["npm"])
+        # The checker itself finds what it is there to find.
+        self.assertTrue(runbook_fences.unfenced("If it stops, send `Continue.`"))
+        self.assertTrue(runbook_fences.unfenced("| If the agent asks | Reply |"))
+        self.assertTrue(runbook_fences.unfenced("Then run `claude --continue` there."))
+        self.assertEqual(runbook_fences.unfenced("> Written by `python -m app.engine.convert prepare`."), [])
+
     def test_the_tab_shows_the_header_and_one_engines_section(self):
         claude = convert.runbook_for(self.RECORD, "claude-code")
         self.assertIn("## B. Claude Code", claude)

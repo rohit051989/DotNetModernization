@@ -1075,6 +1075,29 @@ takes the scope saved for it). A preparation, a re-render and a verification rea
   owner. Claude Code: applied, the same. An extension's set: applied, the same; it is still built from GitHub Copilot's
   rendering. Only whose scope is read changed; the content model and the parity test are unchanged.
 
+**Every message and command in a fenced block; the tab shows only the conversion's mode (2026-12-18).** The
+Conversion tab renders the runbook as markdown and gives every code block a copy button (`04-FRONTEND-SPEC.md`,
+"The runbook as markdown"), so the runbook writes every message a person sends and every command they run as a fenced
+code block of its own: the standard replies (no longer a table of replies: each "If the agent asks ..." is followed by
+its reply in a `text` block), "Continue.", the done-report and commit messages, "Use the defaults.", the review's
+message (no longer a block quote), `cd` and `claude`, `claude --continue` and `claude --resume`, the branch check
+(`git -C <worktree> branch --show-current`), an npm conversion's install, build and test commands, the post-check,
+Verify and preparing again (the footer). `tests/runbook_fences.py` finds a message or command given inline; the
+runbook tests of both modes run it on the rendered runbook. The tab shows only the conversion's own mode: an
+`ai-assistant` conversion nothing of an extension's mode; an extension's mode one card (its runbook section, its
+check button, named by the extension's `check_label` hook, and **Skip**, which skips the conversion stage and so
+finishes the workflow; its status from the check, the skip and the `started` hook); a "mixed" conversion everything,
+as before.
+
+- **Rule 20, per engine.** GitHub Copilot: applied: its runbook section (`conversion-runbook-copilot.md`, and the npm
+  one) and its review section give every message and command as a fenced block; what it is told to send is unchanged,
+  word for word. Claude Code: applied, the same (`conversion-runbook-claude.md`, the npm one, its review section).
+  The external tool's stage and conversion sections and the goal workflow's section: applied, the same (its section
+  names its button **Check the goals**). The shared header, the design-questions step and the footer: applied, once
+  for all. No work item, rule, decision sheet, addendum, scope or opening message changed: only the runbook's form, so
+  the content model and the parity test are unchanged. The review skill gains one check, "Every message and command in
+  a fenced block", in both engines' copies (one template), as the reviewer's guide does (rule 22).
+
 **Everything that holds for Copilot's inputs holds for Claude Code's:** the self-containedness and secret checks, the
 inputs manifest (`.claude/conversion/inputs-manifest.json`), exclusion from the diff, impact comparison and
 re-discovery (`.claude/` is engine state, like `.github/upgrades/`), and the attribution of changed files to the
@@ -1199,7 +1222,7 @@ call, and the inputs alone cannot make it. Such a resolution is flagged in the c
   "Design decisions" section with every question, default and answer.
 - **The runbook** opens with one line pointing each engine's users to their section (A: GitHub Copilot, B: Claude
   Code), and each section, after its first message, says to expect the questions first, naming the work items, and to
-  answer them or reply `Use the defaults.`
+  answer them or send `Use the defaults.` (a fenced block of its own, from 2026-12-18)
 
 Rule 20, for each engine:
 

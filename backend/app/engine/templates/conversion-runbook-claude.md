@@ -23,7 +23,11 @@ claude
 ```
 
 or open the folder `${worktree}` in VS Code (**File > Open Folder**) and open the **Claude Code** panel of the Claude
-Code extension. Check that `git branch --show-current` (ask Claude Code, or run it yourself) shows `${branch}`.
+Code extension. Check that this shows `${branch}` (ask Claude Code to run it, or run it yourself):
+
+```powershell
+git -C "${worktree}" branch --show-current
+```
 
 ### B2. Send the first message
 
@@ -35,20 +39,44 @@ ${opening}
 ${design_questions}
 ### B3. Permission prompts
 
-| If Claude Code asks | Reply |
-|---|---|
-| To run a build or a test command | Allow it **once** (`Yes`). |
-| To edit a file in the worktree | Allow it **once**, or switch to accepting edits for this session (Shift+Tab). |
-| For a credential, a secret, a sign-in, an installation or a change outside the repository | `No. Continue without it.` |
-| For a value it does not have (host name, time zone, path) | `Do not invent it. Read it from configuration by name and continue.` |
-| To choose between options (other than its design questions) | `Continue with your recommended option.` |
-| Whether to continue after a pause | `Continue.` |
+- **To run a build or a test command:** allow it **once** (Yes).
+- **To edit a file in the worktree:** allow it **once**, or switch to accepting edits for this session (Shift+Tab).
+
+When it asks one of these, send the reply under it.
+
+**For a credential, a secret, a sign-in, an installation or a change outside the repository:** reply
+
+```text
+No. Continue without it.
+```
+
+**For a value it does not have (host name, time zone, path):** reply
+
+```text
+Do not invent it. Read it from configuration by name and continue.
+```
+
+**To choose between options (other than its design questions):** reply
+
+```text
+Continue with your recommended option.
+```
+
+**Whether to continue after a pause:** reply
+
+```text
+Continue.
+```
 
 Never choose "Yes, and don't ask again" for a command: in a git worktree Claude Code saves that answer in the
 registered checkout's `.claude/settings.local.json`, outside this conversion. If a command has run ${stuck_minutes} minutes
-with no output, press **Esc** and send
-`That command did not finish. Run it again, or continue without it and say so.` Anything else: decide for yourself,
-and note what you sent.
+with no output, press **Esc** and send:
+
+```text
+That command did not finish. Run it again, or continue without it and say so.
+```
+
+Anything else: decide for yourself, and note what you sent.
 
 ### B4. An interrupted session
 
@@ -60,15 +88,27 @@ cd "${worktree}"
 claude --continue
 ```
 
-(`claude --resume` lists the earlier conversations to choose from; in VS Code, open the conversation again from the
-Claude Code panel's history.) Then send `Continue.` If it stops without its done report (the four results from the first
-message), send `Continue.`
+To choose from the earlier conversations instead, run this there; in VS Code, open the conversation again from the
+Claude Code panel's history:
+
+```powershell
+claude --resume
+```
+
+Then send this. If it stops again without its done report (the four results from the first message), send it again:
+
+```text
+Continue.
+```
 
 ### B5. Check that each work item was committed
 
 When Claude Code reports done, check that its report gives all four results (build, tests, configuration files, start),
-each with the command it ran. If one is missing, send
-`Report done only after every check in my first message, each with the command you ran and its result.`
+each with the command it ran. If one is missing, send:
+
+```text
+Report done only after every check in my first message, each with the command you ran and its result.
+```
 
 Each work item is committed on its own, naming it. This lists the commits since the inputs; there is one for each work
 item:
@@ -79,8 +119,19 @@ git -C "${worktree}" log --oneline ${head}..HEAD
 
 ${work_items}
 
-If one is missing, send `Commit each work item that is not committed yet on its own, naming it.` Then send
-`Commit all remaining changes on the current branch.` and wait until it has. This must print nothing:
+If one is missing, send:
+
+```text
+Commit each work item that is not committed yet on its own, naming it.
+```
+
+Then send this, and wait until it has:
+
+```text
+Commit all remaining changes on the current branch.
+```
+
+This must print nothing:
 
 ```powershell
 git -C "${worktree}" status --porcelain

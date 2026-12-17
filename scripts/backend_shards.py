@@ -340,10 +340,19 @@ def run(shards: int, tier: str, modules: list[str], log_dir: Path) -> tuple[int,
                         "began": time.monotonic()})
     merged = {"modules": {}, "tests": {}, "ran": 0, "skipped": 0, "failures": [], "errors": []}
     failed = []
+    # Each shard's own time is when it ended, not when this loop got to it: watched together.
+    waiting = list(running)
+    while waiting:
+        for shard in list(waiting):
+            if shard["process"].poll() is not None:
+                shard["ended"] = time.monotonic()
+                waiting.remove(shard)
+        if waiting:
+            time.sleep(1)
     for shard in running:
         code = shard["process"].wait()
         shard["handle"].close()
-        minutes = (time.monotonic() - shard["began"]) / 60
+        minutes = (shard["ended"] - shard["began"]) / 60
         try:
             data = json.loads(shard["out"].read_text(encoding="utf-8"))
         except (OSError, ValueError):

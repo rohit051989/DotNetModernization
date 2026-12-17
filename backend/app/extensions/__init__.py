@@ -20,6 +20,9 @@ Hooks, each optional:
 - `runbook_section(record)`: its section of the conversion runbook, offered straight after preparation.
 - `check(db, repository, record)`: its post-check of what was done in the worktree, as a dict, recorded in the
   conversion's record and shown on the Conversion tab.
+- `check_label()`: the name of the Conversion tab's button that runs that post-check ("Check result" without it).
+- `started(record)`: when the person started its path in the conversion's worktree (its start marker's time), or None:
+  the Conversion tab shows it in progress from then.
 - `assistant()`: the assistant id Verify offers for it.
 - `runs_in()`: the engine its conversion runs in ("claude-code"): the Conversion tab warns that the repository's own
   CLAUDE.md or .claude/ is read during the run.
@@ -136,12 +139,15 @@ def manifest_path(extension_id: str) -> str | None:
 
 
 def runbook_sections(record: dict) -> list[dict]:
-    """[{id, name, runbook}] for each enabled extension with a runbook section: offered straight after preparation."""
+    """[{id, name, runbook, checkLabel, started}] for each enabled extension with a runbook section: offered straight
+    after preparation, with its check button's name and when its path was started in the worktree (or None)."""
     out = []
     for e in enabled():
         text = _call(e, "runbook_section", record)
         if text:
-            out.append({"id": e.id, "name": _call(e, "label", default=e.id), "runbook": text})
+            out.append({"id": e.id, "name": _call(e, "label", default=e.id), "runbook": text,
+                        "checkLabel": _call(e, "check_label", default=None) or "Check result",
+                        "started": _call(e, "started", record, default=None)})
     return out
 
 

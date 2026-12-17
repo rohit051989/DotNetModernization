@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ApiError } from '../../api/client'
 import { checkConversionStages, redactExternalOutput, reviewAmendmentsCsvHref, skipConversionStage } from '../../api/conversion'
 import { LimitedList } from '../../components/LimitedList'
+import { MarkdownDocument } from '../../components/Markdown'
 import { ENGINE_NAMES, type ConversionEngine } from '../../types/catalog'
 import type { ConversionEntry, ConversionStage, ReviewAmendment, StageStatus, SuggestedFix } from '../../types/conversion'
 
@@ -26,14 +27,6 @@ const STATUS_LABEL: Record<StageStatus, string> = {
   completed: 'completed',
   refused: 'refused',
   skipped: 'skipped',
-}
-
-function Pre({ text }: { text: string }) {
-  return (
-    <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded border border-neutral-200 bg-neutral-50 p-2 font-mono text-[11px] leading-snug text-neutral-800">
-      {text}
-    </pre>
-  )
 }
 
 function Details({ items }: { items: string[] }) {
@@ -274,13 +267,13 @@ export function StagesSection({ repositoryId, entry, viewed, refusal, onChanged 
       {reviewRunbook && (
         <details open className="rounded border border-neutral-200" data-testid="stage-runbook-review">
           <summary className="cursor-pointer px-2 py-1 text-xs font-medium text-neutral-700">Runbook: review, with {ENGINE_NAMES[viewed]}</summary>
-          <div className="p-2"><Pre text={reviewRunbook} /></div>
+          <div className="p-2"><MarkdownDocument text={reviewRunbook} /></div>
         </details>
       )}
       {externalRunbook && (
         <details open className="rounded border border-neutral-200" data-testid="stage-runbook-external">
           <summary className="cursor-pointer px-2 py-1 text-xs font-medium text-neutral-700">Runbook: {stages.find((s) => s.stage === 'external')?.name}</summary>
-          <div className="p-2"><Pre text={externalRunbook} /></div>
+          <div className="p-2"><MarkdownDocument text={externalRunbook} /></div>
         </details>
       )}
       {current && current !== 'conversion' && (

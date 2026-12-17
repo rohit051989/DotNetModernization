@@ -1218,9 +1218,9 @@ def runbook_design(record: dict) -> str:
         return ""
     return ("\n**Expect questions first.** Before changing any code, the assistant asks you 3 to 5 questions about how to "
             "implement each of these work items, all in one round: " + ", ".join(f"`{n}`" for n in names) + ". Answer "
-            "them, or reply `Use the defaults.` to accept the default each question names. It records the questions and "
-            f"your answers in `{paths.DESIGN_DECISIONS}`, committed with the first work item, then works through every "
-            "work item without asking them again.\n")
+            "them, or send this to accept the default each question names:\n\n```text\nUse the defaults.\n```\n\n"
+            f"It records the questions and your answers in `{paths.DESIGN_DECISIONS}`, committed with the first work "
+            "item, then works through every work item without asking them again.\n")
 
 
 def runbook_scope(record: dict) -> str:
@@ -1342,9 +1342,9 @@ def stage_sections(record: dict) -> dict:
 
 def runbook_footer(record: dict) -> str:
     mode = modes.of_record(record)
-    return (f"\n## After fixing an instruction\n\nTo start again, run `python -m app.engine.convert prepare --engagement "
-            f"{record['engagement']} --repository {record['repository']}`. If this conversion has not been run, its "
-            "inputs are refreshed in place, "
+    return (f"\n## After fixing an instruction\n\nTo start again, run this from `backend`:\n\n```powershell\n"
+            f"python -m app.engine.convert prepare --engagement {record['engagement']} --repository "
+            f"{record['repository']}\n```\n\nIf this conversion has not been run, its inputs are refreshed in place, "
             + (f"in its mode, {record.get('modeName') or modes.name(mode)}. " if modes.is_extension(mode)
                else "for both assistants. ")
             + "Otherwise it prepares the next conversion, with its own worktree and runbook.\n")

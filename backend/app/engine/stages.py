@@ -611,8 +611,9 @@ def review_section(rec: dict, engine: str) -> str:
 
     worktree = rec["worktree"]
     if engine == engines.CLAUDE:
-        open_it = (f"Open a terminal at the worktree's root and start Claude Code there: `cd '{worktree}'; claude` (or open "
-                   "that folder in VS Code with the Claude Code extension). Start it in the worktree, not above it.")
+        open_it = ("Open a terminal at the worktree's root and start Claude Code there (or open that folder in VS Code "
+                   "with the Claude Code extension). Start it in the worktree, not above it:\n\n"
+                   f"   ```powershell\n   cd '{worktree}'\n   claude\n   ```")
     else:
         open_it = (f"Open the worktree's folder `{worktree}` in VS Code, or `{convert.solution_path(rec)}` in Visual "
                    "Studio, with GitHub Copilot Chat in agent mode.")
@@ -633,7 +634,7 @@ def review_section(rec: dict, engine: str) -> str:
         f"2. {open_it}",
         "3. Send this message:",
         "",
-        "   > " + review_message(engine),
+        "```text", review_message(engine), "```",
         "",
         "4. Answer its questions, and agree or decline each amendment it proposes: it writes only the ones you agree, "
         "with your name. It writes `" + REVIEW_OUTPUT + "` and says it is done.",
@@ -694,7 +695,8 @@ def external_conversion_section(rec: dict, config) -> str:
         "3. Send this message, exactly:", "",
         "```text", external.conversion_message(config), "```", "",
         f"4. When it reports done, check that each work item was committed on `{rec['branch']}`, then verify: on the "
-        f"Conversion tab, **Verify** and choose {config.label}, or `{convert.verify_command(rec)} --assistant external`.",
+        f"Conversion tab, **Verify** and choose {config.label}, or run this from `backend`:", "",
+        "```powershell", f"{convert.verify_command(rec)} --assistant external", "```",
         ""])
 
 

@@ -10,7 +10,8 @@ import type { Toolchain } from '../../types/toolchain'
 import { RepositoryConversionSection } from './RepositoryConversionSection'
 import { ModePicker } from './ConversionModeChoice'
 import { useIsAdmin, useMyUserId } from '../../auth/AuthContext'
-import { ExtensionsSection } from './ExtensionsSection'
+import { ExtensionModeCard, ExtensionsSection } from './ExtensionsSection'
+import { MarkdownDocument } from '../../components/Markdown'
 import { StagesSection } from './StagesSection'
 import { ToolchainNotice } from './ToolchainNotice'
 import { setEngineView, useEngineView } from './engineView'
@@ -465,7 +466,10 @@ function ConversionCard({
           </p>
         )}
 
-        <StagesSection repositoryId={repositoryId} entry={entry} viewed={viewed} refusal={refusal} onChanged={onChanged} />
+        {/* An extension's mode has none of the ai-assistant mode's stages: its one card below is its whole path. */}
+        {!extensionOption && (
+          <StagesSection repositoryId={repositoryId} entry={entry} viewed={viewed} refusal={refusal} onChanged={onChanged} />
+        )}
 
         {opening && (
           <div className="space-y-1">
@@ -483,22 +487,28 @@ function ConversionCard({
               Runbook for {ENGINE_NAMES[viewed]} <span className="font-mono font-normal text-neutral-500">{entry.runbook_path}</span>
             </summary>
             <div className="p-2">
-              <Pre text={runbook} />
+              <MarkdownDocument text={runbook} testId="conversion-runbook" />
             </div>
           </details>
         )}
-        {entry.external_conversion && (
+        {!extensionOption && entry.external_conversion && (
           <details className="rounded border border-neutral-200" data-testid="external-conversion-runbook">
             <summary className="cursor-pointer px-2 py-1 text-xs font-medium text-neutral-700">
               Runbook for {entry.external_conversion.name}
             </summary>
             <div className="p-2">
-              <Pre text={entry.external_conversion.runbook} />
+              <MarkdownDocument text={entry.external_conversion.runbook} />
             </div>
           </details>
         )}
 
-        <ExtensionsSection repositoryId={repositoryId} entry={entry} refusal={refusal} onChanged={onChanged} />
+        {/* Only the conversion's own mode: an extension's mode its one card; ai-assistant nothing of an extension; a
+            "mixed" conversion (before modes) every input set's, as it always was. */}
+        {extensionOption ? (
+          <ExtensionModeCard repositoryId={repositoryId} entry={entry} refusal={refusal} onChanged={onChanged} />
+        ) : entry.mode !== 'ai-assistant' ? (
+          <ExtensionsSection repositoryId={repositoryId} entry={entry} refusal={refusal} onChanged={onChanged} />
+        ) : null}
 
         {!extensionOption && <Instructions repositoryId={repositoryId} number={entry.number} engine={viewed} />}
 

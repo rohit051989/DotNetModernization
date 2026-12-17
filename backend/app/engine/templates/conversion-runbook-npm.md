@@ -9,8 +9,10 @@ Worktree `${worktree}`, branch `${branch}`, from baseline `${base}`. Prepared wi
 
 This is a React / npm conversion. ${prepared_for} Node and npm must be installed
 (the repository's page says whether this machine has what its projects ask for). The conversion installs, builds and
-tests with:
+tests with these commands, in this order (install, build, test):
 
-- install: `${install_command}`
-- build: `${build_command}`
-- test: `${test_command}`
+```powershell
+${install_command}
+${build_command}
+${test_command}
+```

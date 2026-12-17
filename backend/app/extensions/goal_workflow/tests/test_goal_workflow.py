@@ -291,6 +291,31 @@ class RunbookAndVerify(Switched):
         self.assertIn("`WI-05-applying-undecided-way`", text)
         self.assertIn("--assistant goal-workflow", text)
 
+    def test_every_message_and_command_is_a_fenced_block(self):
+        """The create-goals and run messages, the start marker, the post-check and Verify: each a fenced block, which the
+        Conversion tab gives a copy button (tests/runbook_fences.py)."""
+        from tests import runbook_fences
+
+        text = goal_workflow.runbook_section(self.record())
+        self.assertEqual(runbook_fences.unfenced(text), [])
+        self.assertTrue(runbook_fences.fences_balanced(text))
+        self.assertIn("```text\n" + goal_workflow.create_goals_message() + "\n```", text)
+        self.assertIn("```text\n" + goal_workflow.conversion_message(self.record()) + "\n```", text)
+        self.assertIn("```powershell\n" + goal_workflow.check_command(self.record()) + "\n```", text)
+        self.assertRegex(text, r"```powershell\npython -m app\.engine\.convert verify[^\n]* --assistant goal-workflow\n```")
+        self.assertIn("**Check the goals**", text)
+
+    def test_the_tab_names_its_check_and_sees_it_started(self):
+        from app import extensions
+
+        listed = extensions.runbook_sections(self.record())[0]
+        self.assertEqual(listed["checkLabel"], "Check the goals")
+        self.assertIsNone(listed["started"])                        # no marker: waiting
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / check.MARKER).parent.mkdir(parents=True)
+            (Path(tmp) / check.MARKER).write_text("", encoding="utf-8")
+            self.assertTrue(extensions.runbook_sections({**self.record(), "worktree": tmp})[0]["started"])
+
     def test_not_prepared_says_why(self):
         rec = {**self.record(), "extensions": {ID: {"prepared": False, "notPrepared": "the repository already has x"}}}
         self.assertIn("Not prepared for Goal flow: the repository already has x.", goal_workflow.runbook_section(rec))

@@ -46,6 +46,15 @@ Conversion tab shows it. A conversion with no `mode` (before modes, or with them
 - **"Mixed".** A conversion with every input set, prepared before modes or with them off, is judged as below. That is
   not a gap.
 
+**Every message and command in a fenced block.** In `RUNBOOK.md`, every message the person is told to send (the first
+message, each standard reply, "Continue.", the review's message, the create-goals and run messages) and every command
+they are told to run (the start markers, `cd` and `claude`, the git checks, the post-check, Verify, preparing again) is
+a fenced code block of its own, never inline text or a table cell (from 2026-12-18): the Conversion tab renders the
+runbook as markdown and gives each block a copy button. A message or command given inline is a gap. The Conversion tab
+shows only the conversion's own mode: an `ai-assistant` conversion its stages and both engines' sections, a goal
+workflow conversion one card (its runbook section, **Check the goals** and **Skip**), and a "mixed" one everything, as
+before.
+
 **Both engines' inputs, with the same content.** A conversion in `ai-assistant` mode, or "mixed", is prepared for
 GitHub Copilot and for Claude Code from one content model. The work items, the addendum and the decision sheet say the
 same things in both; only where each engine reads them differs. A difference in content between the two is a gap. The
@@ -466,12 +475,14 @@ engines' inputs; an `ai-assistant` one does not have it. Where it is not present
   places and the open question, and its row in the Clarification Record is `UNRESOLVED: ask the developer; never
   guess`. The developer answers it during goal creation; the platform's post-check reads the answer back.
 - **No review stage for this path.** Its runbook section ("C." under its display name) is offered straight after
-  preparation. The goals it creates are checked by the platform's post-check instead (**Check result** under it on the
-  Conversion tab): every work item in exactly one task, in its goal and order; Key files unchanged; no default of
-  another stack left unmarked; the Clarification Record unchanged but for the answers; nothing changed outside the
-  goals' folder. Both engines keep their review stage. A default of another stack counts as marked when its line (or
-  a heading's first line) says "N/A", "not applicable", "does not apply", "omit the section" or "no ... section";
-  anything else that names one (the template's example of undocumented message topics) is reported.
+  preparation. The goals it creates are checked by the platform's post-check instead (**Check the goals** in its card
+  on the Conversion tab, which shows nothing of the `ai-assistant` mode: no stage list, no review, no engine's
+  section; **Skip**, with a reason, finishes the workflow without the check): every work item in exactly one task, in
+  its goal and order; Key files unchanged; no default of another stack left unmarked; the Clarification Record
+  unchanged but for the answers; nothing changed outside the goals' folder. Both engines keep their review stage. A
+  default of another stack counts as marked when its line (or a heading's first line) says "N/A", "not applicable",
+  "does not apply", "omit the section" or "no ... section"; anything else that names one (the template's example of
+  undocumented message topics) is reported.
 - **Absent by design.** The developer's email in `.goal-workflow.md` (a placeholder: never generated), any fetch or
   rebase before a task, a coverage threshold, the plugin's own name (its display name and command come from the
   installation's settings), and the goals themselves (the plugin writes them, uncommitted).

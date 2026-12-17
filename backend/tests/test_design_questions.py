@@ -161,7 +161,7 @@ class Runbook(unittest.TestCase):
         self.assertEqual(text.splitlines()[2], "**GitHub Copilot users: follow section A. Claude Code users: follow section B.**")
         self.assertEqual(text.count("**Expect questions first.**"), 2)                 # sections A and B
         self.assertIn(f"about how to implement each of these work items, all in one round: `{FLAGGED}`", text)
-        self.assertIn("`Use the defaults.`", text)
+        self.assertIn("```text\nUse the defaults.\n```", text)
         with mock.patch.object(convert, "design_work_items", return_value=[]):
             self.assertEqual(convert.runbook_design(record), "")
 

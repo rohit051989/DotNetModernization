@@ -547,11 +547,27 @@ which, under each mode's name (`GET /api/conversion-modes`); with one, or none, 
   conversion** (in its confirmation). Each but Register is pre-selected with the repository's last choice; a choice
   is required before confirming. With one mode, Start the next conversion's confirmation names it.
 - **Each conversion shows its own mode**, where modes are configured, or when it has one: a badge with its name.
-  - `ai-assistant`: both engines, the **Assistant** dropdown, and **Verify** offers both.
-  - An extension's mode: "<name> only: its mode's inputs and runbook section; no generated .claude/ or Copilot files",
-    its own section alone, no **Assistant** dropdown, no instructions list, and **Verify** offers only its assistant.
-    Where it runs in Claude Code, an amber warning names the repository's own `CLAUDE.md` (or `.claude/`), which
-    Claude Code reads during the run.
+  - **Only its own mode is shown (2026-12-18).** `ai-assistant`: its stages, both engines, the **Assistant** dropdown,
+    the instructions list and each engine's runbook section and first message; **Verify** offers both. Nothing of an
+    extension's mode: no card, section, runbook text, stage or button, even where the machine enables one.
+  - An extension's mode (`ExtensionModeCard` in `ExtensionsSection.tsx`): "<name> only: its mode's inputs and runbook
+    section; no generated .claude/ or Copilot files", then **one card** and nothing of the `ai-assistant` mode: no
+    stage list, no review stage, no **Assistant** dropdown, no instructions list, no GitHub Copilot or Claude Code
+    section. The card holds its runbook section, its check button under the name the extension gives it (the goal
+    workflow's: **Check the goals**), which runs its post-check and shows the result in the card (the problems listed,
+    or passed, with the answers read back), and **Skip** with a reason, which skips the conversion stage and so
+    finishes the workflow (`POST .../stages/conversion/skip`, version-checked). Its status reads waiting, in progress
+    (its start marker is in the worktree, or the branch has the assistant's work), checked, passed or checked, with
+    problems, or skipped (with the reason). **Verify** offers only its assistant. Where it runs in Claude Code, an
+    amber warning names the repository's own `CLAUDE.md` (or `.claude/`), which Claude Code reads during the run.
+  - A "mixed" conversion (before modes, or with them off) keeps the view it always had: its stages, both engines and
+    each enabled extension's section with **Check result**.
+- **The runbook as markdown (2026-12-18; `MarkdownDocument` in `components/Markdown.tsx`).** Every runbook the tab
+  shows (an engine's, a stage's, the external tool's, an extension's) is rendered as markdown: headings, lists, tables,
+  block quotes and code blocks, never raw HTML (it shows as text). Every code block has a copy button (the
+  two-overlapping-squares icon, named "Copy message" for a message and "Copy command" for a command) that copies its
+  exact text and shows "Copied" for a moment. The runbook writes every message to send and every command to run as a
+  fenced code block of its own, so each has one. The renderer is the platform's own, no dependency.
 - **Created by a change of mode.** "Created by: a change of mode: mode changed from <old> to <new> on <date> by
   <person>". A superseded conversion says why: "scope changed on <date> by <person>", "mode changed from <old> to
   <new>", both joined by "and", or "a new conversion started on <date>".
