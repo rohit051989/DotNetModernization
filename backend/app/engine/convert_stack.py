@@ -90,16 +90,17 @@ def runbook_values(record: dict) -> dict:
 
 
 def prepare(db, engagement_id: str, slug: str, stack_id: str, *, baseline: str | None = None, goal: str | None = None,
-            when_run: str = "new", mode: str | None = None) -> dict:
+            when_run: str = "new", mode: str | None = None, owner_user_id=None) -> dict:
     """Prepares the repository's conversion of one other tech stack. `when_run` is as convert.prepare's: "keep" (a rescan)
     refreshes an unrun latest conversion in place and leaves a run one; "new" refreshes an unrun one, else starts the next;
     "next" always starts a new one. `mode`: the conversion's mode (app.engine.modes), ai-assistant or None (every input
-    set): its inputs are written."""
+    set): its inputs are written. `owner_user_id`: whose conversion it is (convert.prepare): only their conversions here
+    are refreshed, and a new one's number comes from the database."""
     repository = convert._repository(db, engagement_id, slug)
     if refused := last_scan.refusal(db, repository.id):
         raise convert.ResultsMixed(refused)
     root = Path(repository.local_path)
-    latest = (convert.records(engagement_id, slug) or [None])[-1]
+    latest = (convert.owner_records(repository, owner_user_id) or [None])[-1]
     base = gitops.git(root, "rev-parse", baseline or repository.ingest_commit_sha or "HEAD").strip()
 
     latest_state = convert.worktree_state(Path(latest["worktree"]), latest["baseline"]) if latest is not None else None
@@ -115,12 +116,12 @@ def prepare(db, engagement_id: str, slug: str, stack_id: str, *, baseline: str |
 
     model = stack_inputs.collect(db, repository, stack_id)
     goal = goal or (latest or {}).get("goal") or goal_for(model)
-    number = latest["number"] if refresh else (latest["number"] + 1 if latest else 1)
+    if convert.worktree_inside(convert.conversions_dir(engagement_id, slug), root):
+        raise ValueError(f"{convert.conversions_dir(engagement_id, slug)} would be inside the registered checkout")
+    number = latest["number"] if refresh else convert.new_number(db, repository, owner_user_id)
     folder = convert.conversions_dir(engagement_id, slug) / str(number)
     worktree = folder / "wt"
     branch = f"conversion/{number}"
-    if worktree.resolve().is_relative_to(root.resolve()):
-        raise ValueError(f"{worktree} would be inside the registered checkout")
     hazards = convert._outside_context(folder)
 
     if refresh:
@@ -137,22 +138,29 @@ def prepare(db, engagement_id: str, slug: str, stack_id: str, *, baseline: str |
                 raise convert.FilesInTheWay(why, in_the_way)
             return {**latest, "action": "kept", "keptBecause": "collision", "reason": why + ".", "reasonDetails": in_the_way}
     else:
-        if folder.exists():
-            raise RuntimeError(f"{folder} exists without a conversion record: resolve it by hand")
-        if gitops.git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).strip():
-            raise RuntimeError(f"branch {branch} exists without its conversion record: resolve it by hand")
+        if folder.exists() or gitops.git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}",
+                                         check=False).strip():
+            from app.engine import numbers
+
+            numbers.release(db, repository.id, number)
+            what = f"{folder} exists" if folder.exists() else f"branch {branch} exists"
+            raise RuntimeError(f"{what} without its conversion record: resolve it by hand")
 
     try:
         return _prepare_on(db, repository, model, root, latest, base, goal, baseline, refresh, number, folder, worktree, branch, hazards,
-                           mode)
+                           mode, owner_user_id)
     except BaseException:
         if not refresh:
             convert._undo_creation(db, root, folder, worktree, branch, None)
+            from app.engine import numbers
+
+            numbers.release(db, repository.id, number)
         raise
 
 
 def _prepare_on(db, repository, model, root: Path, latest, base: str, goal: str, baseline, refresh: bool, number: int,
-                folder: Path, worktree: Path, branch: str, hazards: list[str], mode: str | None = None) -> dict:
+                folder: Path, worktree: Path, branch: str, hazards: list[str], mode: str | None = None,
+                owner=None) -> dict:
     engagement_id, slug = repository.engagement_id, repository.slug
     sibling_links = latest["siblingLinks"] if latest and latest.get("siblingLinks") is not None else siblings.detect(root)
     if refresh:
@@ -177,6 +185,7 @@ def _prepare_on(db, repository, model, root: Path, latest, base: str, goal: str,
         "number": number, "engagement": engagement_id, "repository": slug, "baseline": base, "branch": branch,
         "techStack": model["techStack"], "commands": commands_of(model),
         **convert.mode_fields(mode),
+        **convert.owner_fields(db, owner, root),
         "engines": convert._engines_of(files, missing, hazards, worktree, mode),
         "baselineFrom": "the --baseline given" if baseline else "the commit discovery scanned"
                         if repository.ingest_commit_sha else "the checkout's HEAD",

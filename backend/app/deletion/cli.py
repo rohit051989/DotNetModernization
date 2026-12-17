@@ -92,7 +92,10 @@ def main(argv: list[str] | None = None) -> int:
             if repo is None:
                 print(f"No repository {args.repository} in engagement {engagement.id}.", file=sys.stderr)
                 return 1
-            if why := policy.machine_refusal(repo, person.hostname) or policy.repository_refusal(db, person, repo):
+            from app.repositories import owners
+
+            if why := (None if person.is_admin else "Only an admin may delete a repository.") \
+                    or owners.deletion_refusal(db, repo) or policy.machine_refusal(repo, person.hostname):
                 print(f"Refused: {why}", file=sys.stderr)
                 return 1
             plan = service.repository_plan(db, repo)

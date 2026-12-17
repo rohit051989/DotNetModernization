@@ -139,9 +139,10 @@ class ModeRepositories:
         cls.tmp.cleanup()
 
     @classmethod
-    def make_repository(cls, name: str) -> Path:
+    def make_repository(cls, name: str, extra: dict | None = None) -> Path:
+        """A two-project repository with its own .github/workflows and CLAUDE.md (and `extra` files), committed."""
         root = Path(cls.tmp.name).resolve() / name
-        for rel, body in FILES.items():
+        for rel, body in {**FILES, **(extra or {})}.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(body, encoding="utf-8")
         git(root, "init", "-q", "-b", "main")
@@ -194,10 +195,15 @@ class ModeRepositories:
     def assert_only(self, rec: dict, *, copilot: bool, claude: bool, extension: str | None = None) -> None:
         """The conversion's worktree and branch hold only the inputs of its mode; the repository's own files stay."""
         wt = Path(rec["worktree"])
-        self.assertEqual(bool(self.committed(wt, COPILOT_GENERATED)), copilot, self.committed(wt, COPILOT_GENERATED))
-        self.assertEqual(bool(self.committed(wt, CLAUDE_GENERATED)), claude, self.committed(wt, CLAUDE_GENERATED))
+        # Generated: on the branch and not at the baseline (the repository's own .claude/ files, if any, are not).
+        own = set(git(wt, "ls-tree", "-r", "--name-only", rec["baseline"]).splitlines())
+        copilot_files = [f for f in self.committed(wt, COPILOT_GENERATED) if f not in own]
+        claude_files = [f for f in self.committed(wt, CLAUDE_GENERATED) if f not in own]
+        self.assertEqual(bool(copilot_files), copilot, copilot_files)
+        self.assertEqual(bool(claude_files), claude, claude_files)
         self.assertEqual((wt / paths.COPILOT_INSTRUCTIONS).exists(), copilot)
-        self.assertEqual((wt / paths.CLAUDE_DIR).exists(), claude)
+        if not any(f.startswith(".claude/") for f in own):
+            self.assertEqual((wt / paths.CLAUDE_DIR).exists(), claude)
         if extension is not None:
             from app import extensions
 
@@ -214,7 +220,8 @@ class ModeRepositories:
                  for p in sorted(folder.rglob("*")) if p.is_file() and "/.git/" not in p.as_posix()}
         self.db.expire_all()
         fresh = self.db.get(models.Repository, repo.id)
-        return {"files": files, "branch": git(Path(fresh.local_path), "rev-parse", f"refs/heads/{rec['branch']}"),
+        checkout = convert.checkout_of(self.db, fresh, rec)          # its own checkout, whoever scanned last
+        return {"files": files, "branch": git(checkout, "rev-parse", f"refs/heads/{rec['branch']}"),
                 "status": git(Path(rec["worktree"]), "status", "--porcelain=v1", "--untracked-files=all"),
                 "stages": stages.listing(self.db, fresh, rec["number"], [stages.REVIEW, stages.CONVERSION])}
 

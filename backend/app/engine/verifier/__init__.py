@@ -720,7 +720,8 @@ def verify(db, *, engagement_id: str, slug: str, base: str, ref: str, label: str
     repository = (db.query(models.Repository).filter_by(engagement_id=engagement_id, slug=slug)
                   .filter(models.Repository.deleted_at.is_(None)).one())
     engagement = db.get(models.Engagement, engagement_id)
-    root = Path(repository.local_path)
+    # The conversion's own checkout (its owner's clone, convert.checkout_of), else the repository's.
+    root = Path((config or {}).get("checkout") or repository.local_path)
     base_sha = gitops.git(root, "rev-parse", base).strip()
     tip_sha = gitops.git(root, "rev-parse", ref).strip()
     home = RUNS / engagement_id / slug / "verification"

@@ -310,6 +310,18 @@ class ModeChecks(unittest.TestCase):
                 if not ok:
                     self.assertIn("'extension-y' is not a conversion mode here", preflight.results[0][2])
 
+    def test_the_repositorys_own_claude_files_are_named_its_claude_folder_too(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            worktree = Path(tmp)
+            self.assertEqual(convert.own_claude_context(worktree), [])
+            (worktree / ".claude" / "commands").mkdir(parents=True)
+            (worktree / ".claude" / "commands" / "build.md").write_text("x\n", encoding="utf-8")
+            self.assertEqual(convert.own_claude_context(worktree), [".claude/"])
+            (worktree / "CLAUDE.md").write_text("x\n", encoding="utf-8")
+            self.assertEqual(convert.own_claude_context(worktree), ["CLAUDE.md", ".claude/"])
+
     def test_a_value_that_is_not_a_mode_is_no_choice(self):
         import datetime
         from types import SimpleNamespace

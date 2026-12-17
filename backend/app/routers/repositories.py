@@ -12,7 +12,7 @@ from app.auth.service import Refused
 from app.repositories import clones
 from app.db import get_db
 from app.engine import modes
-from app.routers.conversion import ModeIn, choose_mode
+from app.routers.conversion import ModeIn, choose_mode, discover_from_own_clone
 from app.errors import ErrorResponse, error, errors
 from app.repositories import service as repositories_service
 from app.repositories.schemas import (
@@ -108,26 +108,35 @@ def _launch_discovery(
     return job_execution
 
 
-def _ownership(db: Session, repo: models.Repository, *, clone_paths: dict[uuid.UUID, str] | None = None) -> dict:
-    """The owner, and whether the signed-in person may act on it here (app.auth.policy), for the UI to show."""
+def _ownership(db: Session, repo: models.Repository, *, clone_paths: dict[uuid.UUID, str] | None = None,
+               owner_rows: dict | None = None) -> dict:
+    """The owners, and whether the signed-in person may act on it here (app.auth.policy), for the UI to show.
+    `owner_rows`: every listed repository's owner rows, loaded at once (owners.by_repository)."""
+    from app.repositories import owners
+
     person = actors.current()
-    reason = edit_reason = None
-    if person is not None:
-        edit_reason = policy.repository_refusal(db, person, repo)
-        reason = policy.machine_refusal(repo, person.hostname) or edit_reason
+    listed = owners.listing(db, repo, preloaded=owner_rows.get(repo.id) if owner_rows is not None else None)
+    # An owner acts from their own clone on their own machine: a rescan without one recorded here says so.
+    edit_reason = reason = owners.refusal_of(listed, person)
     from app.results import held
 
-    return {"owner_user_id": repo.owner_user_id, "owner_name": policy.owner_name(db, repo),
+    acting = owners.acting_of(listed, person)
+    return {"owner_user_id": listed[0]["user_id"] if listed else None,
+            "owner_name": ", ".join(o["name"] or o["login"] or o["user_id"] for o in listed) or None,
+            "owners": listed, "owners_version": repo.owners_version or 0,
+            "acting_owner_id": acting,
             "registered_host": repo.registered_host, "can_act": reason is None, "cannot_act_reason": reason,
             "cannot_edit_reason": edit_reason,
-            "files_held_on": held.repository_where(db, repo) if held.elsewhere(repo.registered_host) else None,
+            "files_held_on": held.repository_where(db, repo, (owner_rows or {}).get(("clones", repo.id)))
+            if held.elsewhere(repo.registered_host) else None,
             "my_clone_path": clones.path_for(db, repo, person, machine.hostname(), paths=clone_paths),
             "clone_command": clones.clone_command(repo)}
 
 
 def _repository_out(db: Session, repo: models.Repository, detail: bool = False, *,
-                    clone_paths: dict[uuid.UUID, str] | None = None):
-    summary = RepositorySummary.model_validate(repo).model_copy(update=_ownership(db, repo, clone_paths=clone_paths))
+                    clone_paths: dict[uuid.UUID, str] | None = None, owner_rows: dict | None = None):
+    summary = RepositorySummary.model_validate(repo).model_copy(
+        update=_ownership(db, repo, clone_paths=clone_paths, owner_rows=owner_rows))
     if not detail:
         return summary
 
@@ -323,15 +332,21 @@ def list_repositories(
     owner_ids = {repo.owner_user_id for repo in repos if repo.owner_user_id is not None}
     owners = db.query(models.User).filter(models.User.id.in_(owner_ids)).all() if owner_ids else []
     person = actors.current()
-    clone_paths = {}
-    if person is not None and person.user_id is not None and repos:
-        rows = (db.query(models.RepositoryClone.repository_id, models.RepositoryClone.local_path)
-                .filter(models.RepositoryClone.repository_id.in_([r.id for r in repos]),
-                        models.RepositoryClone.user_id == person.user_id,
-                        func.lower(models.RepositoryClone.hostname) == machine.hostname().strip().lower()).all())
-        clone_paths = dict(rows)
     # Keep owners in the identity map for policy and file-location descriptions.
-    result = [_repository_out(db, r, clone_paths=clone_paths) for r in repos]
+    from app.repositories import owners as repo_owners
+
+    owner_rows = repo_owners.by_repository(db, [r.id for r in repos])
+    clone_paths = {}
+    here = machine.hostname().strip().lower()
+    if repos:   # every listed repository's clone rows, at once: the person's own here, and whose checkout was scanned
+        for r in repos:
+            owner_rows[("clones", r.id)] = []
+        for row in db.query(models.RepositoryClone).filter(models.RepositoryClone.repository_id.in_([r.id for r in repos])):
+            owner_rows[("clones", row.repository_id)].append(row)
+            if person is not None and person.user_id is not None and row.user_id == person.user_id \
+                    and row.hostname.strip().lower() == here:
+                clone_paths[row.repository_id] = row.local_path
+    result = [_repository_out(db, r, clone_paths=clone_paths, owner_rows=owner_rows) for r in repos]
     return result
 
 
@@ -391,7 +406,11 @@ def delete_repository(
     deleted_by: str | None = Query(None, description="Free-text identity performing the delete — there is no auth system yet to source one from."),
     db: Session = Depends(get_db),
 ):
+    from app.repositories import owners
+
     repo = _get_repository(db, repository_id)
+    if why := owners.deletion_refusal(db, repo):
+        raise error(409, why, code="HAS_OWNERS")
     repositories_service.soft_delete(repo, deleted_by)
     db.commit()
     return RepositorySoftDeleteResponse(id=repo.id, deleted_at=repo.deleted_at)
@@ -437,6 +456,7 @@ def rescan_repository(repository_id: uuid.UUID, background_tasks: BackgroundTask
     """
     repo = _get_repository(db, repository_id)
     choose_mode(db, repo, payload.mode if payload else None, why="for a rescan")
+    discover_from_own_clone(db, repo)        # the acting owner's own clone on this machine (app.repositories.owners)
     ingest_token = repositories_service.start_rescan(repo)
     job_execution = _launch_discovery(db, background_tasks, repo.engagement_id, repo.id, ingest_token)
     db.refresh(repo)

@@ -131,7 +131,7 @@ class FailedScan(unittest.TestCase):
         # An attempt from an earlier run says nothing; nor does a later run's successful preparation.
         newer = self.run_of(T1 + datetime.timedelta(hours=1))
         self.assertIsNone(views.get_repository_results(self.repo.id, self.db).failed_scan)
-        row = self.db.get(models.ConversionResult, self.repo.id)
+        row = self.db.query(models.ConversionResult).filter_by(repository_id=self.repo.id).one()
         row.last_prepare = {**attempt, "jobExecutionId": str(newer.id), "status": "prepared"}
         self.db.commit()
         self.assertIsNone(views.get_repository_results(self.repo.id, self.db).failed_scan)

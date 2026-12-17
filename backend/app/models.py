@@ -959,12 +959,16 @@ class Repository(Base):
     last_scanned_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_by: Mapped[str | None] = mapped_column(Text)
-    # The developer who registered it: only they (and an admin) may rescan it, prepare and verify its conversions, or
-    # delete it (app.auth.policy). Null for a repository registered before sign-in existed, until an admin assigns one.
+    # Its owner before a repository could have several (2026-12-18): kept, unchanged, and read only as the owner of
+    # the conversions prepared before then, whose records name none. The owners are RepositoryOwner rows
+    # (app.repositories.owners).
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL", name="fk_repositories_owner"))
-    # The machine it was registered on: its local path is only meaningful there.
+    # The machine of the checkout the latest discovery scanned (`local_path`): the machine it was registered on until
+    # another owner scans it from their own clone (app.repositories.owners.point_at). Its raw outputs are there.
     registered_host: Mapped[str | None] = mapped_column(Text)
+    # The owner list's version, for the edit check (app.auth.versions).
+    owners_version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -3329,8 +3333,9 @@ class ResultArtifact(Base):
 
 
 class ConversionResult(Base):
-    """A repository's conversions as its owner's machine last saw them (app.results.conversions), with each one's
-    runbook and VERIFICATION.md: what the Conversion tab shows on every other machine."""
+    """A repository's conversions as one machine last saw them (app.results.conversions), with each one's runbook and
+    VERIFICATION.md: what the Conversion tab shows on every other machine. One row per machine: each owner's machine
+    publishes its own conversions."""
 
     __tablename__ = "conversion_results"
 
@@ -3338,7 +3343,7 @@ class ConversionResult(Base):
                                                      primary_key=True)
     conversions: Mapped[dict] = mapped_column(JSONB, nullable=False)
     last_prepare: Mapped[dict | None] = mapped_column(JSONB)
-    published_host: Mapped[str | None] = mapped_column(Text)
+    published_host: Mapped[str] = mapped_column(Text, primary_key=True, server_default="")
     published_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
@@ -3408,6 +3413,36 @@ class AccessRequest(Base):
         Index("ix_access_requests_account", text("lower(windows_account)"), "requested_at"),
     )
 
+class RepositoryOwner(Base):
+    """One owner of a repository (app.repositories.owners): an owner rescans it, saves their own scope and prepares
+    their own conversions, from their own clone on their own machine. Admins add and remove owners; a repository with
+    none is read-only until an admin adds one."""
+
+    __tablename__ = "repository_owners"
+
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"),
+                                                     primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"),
+                                               primary_key=True)
+    added_by: Mapped[str | None] = mapped_column(Text)
+    added_on: Mapped[str | None] = mapped_column(Text)
+    added_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class RepositoryConversion(Base):
+    """One conversion's number, owner and machine (app.engine.numbers): numbers are allocated here, unique across a
+    repository's owners and machines. Its files are on `hostname`, under that machine's RUNS_DIR."""
+
+    __tablename__ = "repository_conversions"
+
+    repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"),
+                                                     primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"))
+    hostname: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class RepositoryClone(Base):
     """Where one person's clone of a repository is, on one of their machines (app.repositories.clones). File
     locations are stored relative to the repository; an editor link joins the viewer's own clone with them. The owner's
@@ -3456,8 +3491,11 @@ class ConversionScope(Base):
 
     __tablename__ = "conversion_scopes"
 
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     repository_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("repositories.id", ondelete="CASCADE"),
-                                                     primary_key=True)
+                                                     nullable=False)
+    # Whose scope it is (2026-12-18): each owner has their own. Null only for a repository that had no owner then.
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"))
     excluded_projects: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     known_projects: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     # What happens to an excluded project: only "leave_untouched" for now.
@@ -3471,6 +3509,8 @@ class ConversionScope(Base):
 
     __table_args__ = (
         CheckConstraint("treatment IN ('leave_untouched')", name="ck_conversion_scopes_treatment"),
+        Index("uq_conversion_scopes_repository_owner", "repository_id", "owner_user_id", unique=True,
+              postgresql_nulls_not_distinct=True),
     )
 
 

@@ -545,6 +545,18 @@ describe('conversion modes', () => {
       .toBe('AI assistant (GitHub Copilot and Claude Code)')
   })
 
+  it("warns about the repository's own .claude/ folder too, not only its CLAUDE.md", async () => {
+    const both = { ...extensionOnly, number: 1, branch: 'conversion/1', state: 'prepared' as const, own_claude_context: ['CLAUDE.md', '.claude/'] }
+    await shownWith({ modes: twoModes, conversions: [both] })
+    expect(screen.getByTestId('own-claude-context').textContent?.replace(/\s+/g, ' ')).toContain(
+      'own CLAUDE.md and .claude/ folder (settings, commands, agents, skills): kept unchanged, and Claude Code reads them')
+    cleanup()
+    const folderOnly = { ...both, own_claude_context: ['.claude/'] }
+    await shownWith({ modes: twoModes, conversions: [folderOnly] })
+    expect(screen.getByTestId('own-claude-context').textContent?.replace(/\s+/g, ' ')).toContain(
+      'own .claude/ folder (settings, commands, agents, skills): kept unchanged, and Claude Code reads it')
+  })
+
   it('a conversion superseded by a scope change that also changed the mode, or by a new conversion, says so', async () => {
     const both = { ...aiAssistant, number: 1, branch: 'conversion/1', state: 'prepared' as const,
       superseded_by: { number: 2, reason: 'scope and mode changed', reasons: ['scope' as const, 'mode' as const], scopeVersion: 2,
@@ -561,5 +573,37 @@ describe('conversion modes', () => {
       .toBe('superseded by conversion 2, scope changed on 2026-12-16 by Ann (ann) and mode changed from mixed (every input set) to AI assistant')
     expect(screen.getByTestId('conversion-2').querySelector('[data-testid="conversion-superseded"]')?.textContent)
       .toBe('superseded by conversion 3, a new conversion started on 2026-12-17')
+  })
+})
+
+describe('several owners', () => {
+  const base = {
+    branch: '', baseline: 'e89bc6a1', baseline_from: null, scanned_at: null, head: null, commits_beyond_inputs: 1, uncommitted: [],
+    worktree: 'D:/runs/wt', prepared_at: '2026-12-18T09:00:00Z', runbook_path: 'D:/runs/RUNBOOK.md', runbook: 'r', opening_message: 'm',
+    package_step: {}, left_for_agent: {}, verify_refusal: null, verification: null, verifying: false, plan: null,
+    superseded_plans: [], one_engine: null, state: 'run' as const,
+  }
+
+  it("groups conversions by owner and machine, the reader's first; another machine's are read-only", async () => {
+    const anns = { ...base, number: 1, branch: 'conversion/1', owner_user_id: 'ann', owner_name: 'Ann', machine: 'HOST-A' }
+    const bobs = { ...base, number: 2, branch: 'conversion/2', owner_user_id: 'bob', owner_name: 'Bob', machine: 'HOST-B',
+      held_on: "on Bob's machine (HOST-B)", published_at: '2026-12-18T10:00:00Z' }
+    api.listConversions.mockResolvedValue({ ...conversions({ at: null, status: 'prepared', message: 'x', number: 1, jobExecutionId: null }),
+      conversions: [bobs, anns], acting_owner: 'ann', has_conversion_here: true })
+    render(<ConversionsPanel repositoryId="r" refreshToken={0} />)
+    await act(async () => {})
+    const groups = screen.getAllByTestId('conversion-group').map((g) => g.textContent ?? '')
+    expect(groups[0]).toBe("Ann's conversions on HOST-A")                    // the reader's first, though numbered lower
+    expect(groups[1]).toContain("Bob's conversions on HOST-B — read-only here")
+    const verifyBobs = screen.getByTestId('conversion-2').querySelector('button[title*="open it from the platform there"]')
+    expect(verifyBobs).not.toBeNull()
+  })
+
+  it('with no conversion of the reader on this machine, says the next action runs the full discovery', async () => {
+    api.listConversions.mockResolvedValue({ ...conversions({ at: null, status: 'prepared', message: 'x', number: 1, jobExecutionId: null }),
+      conversions: [], acting_owner: 'dan', has_conversion_here: false })
+    render(<ConversionsPanel repositoryId="r" refreshToken={0} />)
+    await act(async () => {})
+    expect(screen.getByTestId('no-conversion-here').textContent).toContain('each run the full discovery on your clone')
   })
 })

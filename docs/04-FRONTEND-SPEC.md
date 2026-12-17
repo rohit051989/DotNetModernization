@@ -654,10 +654,17 @@ the backend would refuse.
 - **Developers** register repositories and act on the ones they own. The master catalog's edit controls are hidden
   from them, with "Read-only: only an admin changes the master catalog." **+ New engagement**, **Delete
   engagement…** and **Run estate consolidation** are disabled for them, titled "Only an admin can do this."
-- **A repository's owner** shows on its page ("Owner: Alice", or "No owner: admins only"); an admin assigns or changes
-  it there. For anyone who may not act on it (not its owner, or not on the machine it was registered on), **Rescan**,
-  **Verify path**, **Edit**, **Delete** and the conversion buttons are disabled, each titled with the backend's reason
-  (`cannot_act_reason`), and a line under the header says "Read-only for you: ...".
+- **A repository's owners** show on its page ("Owner: Alice", one chip each, or "No owner: read-only"); an admin adds
+  one (**Add owner**) and removes one (**×**, after a confirmation that says what they keep, and, for the last owner,
+  that the repository becomes read-only). For anyone who may not act on it (not an owner), **Rescan**, **Verify path**,
+  **Edit** and Start the next conversion are disabled, each titled with the backend's reason (`cannot_act_reason`), and
+  a line under the header says "Read-only for you: ...". **Delete** is an admin's, and disabled while it has any owner.
+  A rescan or scope save refused for want of the person's clone on this machine shows the backend's message.
+- **Per owner** (2026-12-18). The Scope tab names whose scope it shows ("Ann's scope: each owner of the repository has
+  their own"). The Conversion tab groups conversions by owner and machine, the reader's first, under "Ann's
+  conversions on PC-17"; another machine's are read-only there ("read-only here, as that machine last published
+  them"), and each conversion's actions are its owner's (or an admin's), from its machine. With no conversion of the
+  reader's on this machine, a line says the next rescan, scope change or new conversion runs the full discovery.
 - **A stale copy.** Edits of shared records send the version of the copy shown in `If-Match`: catalog items
   (`edit_version`) and their resolutions, item decisions, and an engagement's estate settings. A 409 `STALE_COPY`
   shows the backend's message: who changed it first, and that nothing was overwritten.

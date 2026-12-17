@@ -35,6 +35,7 @@ ON = {"GOAL_WORKFLOW_ENABLED": "true", "GOAL_WORKFLOW_NAME": "Goal flow", "GOAL_
       "GOAL_WORKFLOW_GOALS_DIR": "docs/implementation"}
 ID = goal_workflow.ID
 ENGAGEMENT = "t-engagement-goal-mode"
+OWN_COMMAND = ".claude/commands/build.md"
 PREFLIGHT = Path(__file__).resolve().parents[5] / "scripts" / "preflight.py"
 
 
@@ -78,7 +79,8 @@ class TheGoalWorkflowAsAMode(ModeRepositories, unittest.TestCase):
         for p in cls.switched:
             p.start()
         cls.start(ENGAGEMENT)
-        cls.goal = cls.register(cls.make_repository("GoalFirst"), ID)
+        # Its own .claude/ folder too: Claude Code reads it during the run, as it reads CLAUDE.md.
+        cls.goal = cls.register(cls.make_repository("GoalFirst", extra={OWN_COMMAND: "Build with dotnet build.\n"}), ID)
         cls.repo = cls.register(cls.make_repository("AssistantFirst"), modes.AI)
 
     @classmethod
@@ -92,11 +94,11 @@ class TheGoalWorkflowAsAMode(ModeRepositories, unittest.TestCase):
         self.assertEqual(answer.status, 200, answer.body)
         return answer.json()
 
-    def assert_goal_only(self, rec: dict) -> None:
+    def assert_goal_only(self, rec: dict, own: tuple = ("CLAUDE.md",)) -> None:
         self.assertEqual((rec["mode"], rec["modeName"]), (ID, "Goal flow"))
         self.assert_only(rec, copilot=False, claude=False, extension=ID)
         self.assertTrue(rec["extensions"][ID]["prepared"])
-        self.assertEqual(rec["ownClaudeContext"], ["CLAUDE.md"])
+        self.assertEqual(rec["ownClaudeContext"], list(own))
         runbook = Path(rec["runbook"]).read_text(encoding="utf-8")
         self.assertIn("## C. Goal flow", runbook)
         self.assertIn("**Conversion mode: Goal flow. Follow section C.**", runbook)
@@ -115,11 +117,13 @@ class TheGoalWorkflowAsAMode(ModeRepositories, unittest.TestCase):
 
     def test_2_registered_in_its_mode_conversion_1_has_only_its_inputs_and_the_repositorys_own_files(self):
         rec = self.records(self.goal)[1]
-        self.assert_goal_only(rec)
+        self.assert_goal_only(rec, ("CLAUDE.md", ".claude/"))
+        # The repository's own .claude/ file is as committed, and no generated one sits beside it.
+        self.assertEqual(self.committed(Path(rec["worktree"]), (".claude",)), [OWN_COMMAND])
         self.assertEqual(git(Path(rec["worktree"]), "log", "-1", "--format=%s", rec["head"]),
                          "Add generated conversion inputs for Goal flow (do not edit)")
         entry = self.tab(self.goal)["conversions"][0]
-        self.assertEqual(entry["own_claude_context"], ["CLAUDE.md"])
+        self.assertEqual(entry["own_claude_context"], ["CLAUDE.md", ".claude/"])
         self.assertEqual(entry["assistants"], {ID: "Goal flow"})
         self.assertIsNone(entry["opening_message"])
         self.assertEqual([x["id"] for x in entry["extensions"]], [ID])

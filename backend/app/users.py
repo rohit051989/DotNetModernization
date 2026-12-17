@@ -14,7 +14,8 @@
     python -m app.users delete --login asmith
     python -m app.users remove-machine --login asmith --host LAPTOP-12
     python -m app.users owners [--engagement test-client-a]
-    python -m app.users assign-owner --engagement test-client-a --repository orderservice --login asmith
+    python -m app.users add-owner --engagement test-client-a --repository orderservice --login asmith
+    python -m app.users remove-owner --engagement test-client-a --repository orderservice --login asmith
 
 create-first-admin is run once, at installation, before anyone can sign in: it registers the person running it as an
 admin, with this machine's Windows account and hostname unless --windows-account and --host say otherwise, and
@@ -128,10 +129,12 @@ def main(argv: list[str] | None = None) -> int:
     removing.add_argument("--host", required=True)
     owners = sub.add_parser("owners", help="repositories and their owners; those with none first")
     owners.add_argument("--engagement")
-    assign = sub.add_parser("assign-owner", help="give a repository its owner (admins)")
-    assign.add_argument("--engagement", required=True)
-    assign.add_argument("--repository", required=True, help="its slug, or its id")
-    assign.add_argument("--login", required=True, help="the owner's sign-in name, or 'none' to leave it ownerless")
+    for command, what in (("add-owner", "add an owner to a repository (admins)"),
+                          ("remove-owner", "remove an owner from a repository; the last may go: then ownerless (admins)")):
+        changing = sub.add_parser(command, help=what)
+        changing.add_argument("--engagement", required=True)
+        changing.add_argument("--repository", required=True, help="its slug, or its id")
+        changing.add_argument("--login", required=True, help="the owner's sign-in name")
     args = parser.parse_args(argv)
 
     with SessionLocal() as db:
@@ -230,7 +233,8 @@ def main(argv: list[str] | None = None) -> int:
                 db.commit()
                 print(f"Disabled {user.name}: their sessions have ended, and they cannot sign in until enabled.")
                 if owned:
-                    print(f"They still own {management.describe_owned(owned)}: reassign any with assign-owner.")
+                    print(f"They still own {management.describe_owned(owned)}: remove them with remove-owner, and add "
+                          "another owner with add-owner where one is needed.")
                 return 0
             if args.command == "enable":
                 admin = service.cli_actor(db, admin=True)
@@ -259,20 +263,26 @@ def main(argv: list[str] | None = None) -> int:
                 query = db.query(models.Repository).filter(models.Repository.deleted_at.is_(None))
                 if args.engagement:
                     query = query.filter(models.Repository.engagement_id == args.engagement)
-                rows = sorted(query, key=lambda r: (r.owner_user_id is not None, r.engagement_id, r.slug))
-                for repo in rows:
-                    owner = db.get(models.User, repo.owner_user_id) if repo.owner_user_id else None
-                    print(f"{repo.engagement_id:20} {repo.slug:30} {owner.login if owner else '(no owner: admins only)'}")
+                from app.repositories import owners as repo_owners
+
+                listed = [(repo, [o["login"] for o in repo_owners.listing(db, repo)]) for repo in query]
+                for repo, logins in sorted(listed, key=lambda r: (bool(r[1]), r[0].engagement_id, r[0].slug)):
+                    print(f"{repo.engagement_id:20} {repo.slug:30} {', '.join(logins) or '(no owner: read-only)'}")
                 return 0
-            if args.command == "assign-owner":
+            if args.command in ("add-owner", "remove-owner"):
+                from app.repositories import owners as repo_owners
+
                 service.cli_actor(db, admin=True)
                 repo = _repository(db, args.engagement, args.repository)
-                owner = None if args.login.lower() == "none" else _user(db, args.login)
-                repo.owner_user_id = owner.id if owner else None
-                activity.record(db, "assign_repository_owner", "repository", str(repo.id),
-                                f"Owner: {owner.name if owner else 'none'}")
+                user = _user(db, args.login)
+                try:
+                    changed = (repo_owners.add if args.command == "add-owner" else repo_owners.remove)(db, repo, user)
+                except repo_owners.OwnersRefused as refused:
+                    raise SystemExit(f"Not added: {refused}.") from None
                 db.commit()
-                print(f"{repo.engagement_id}/{repo.slug}: owned by {owner.name if owner else 'nobody (admins only)'}")
+                left = [o["login"] for o in repo_owners.listing(db, repo)]
+                print(f"{repo.engagement_id}/{repo.slug}: " + ("" if changed else "nothing changed; ")
+                      + f"owned by {', '.join(left) or 'nobody (read-only)'}")
                 return 0
         except service.Refused as refused:
             db.rollback()

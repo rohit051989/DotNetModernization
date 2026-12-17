@@ -135,3 +135,20 @@ def record_registered(db: Session, repository: models.Repository) -> None:
     else:
         row.local_path = repository.local_path
     db.flush()
+
+
+def keep_registered(db: Session, repository: models.Repository) -> None:
+    """Before the repository's checkout is pointed at another owner's clone (app.repositories.owners.point_at): the
+    folder it names now stays someone's recorded clone. When no one has it recorded on that machine, it is the folder
+    the repository was registered from, so it is kept as its owner's from before (owner_user_id)."""
+    host = repository.registered_host
+    kept = (db.query(models.RepositoryClone)
+            .filter(models.RepositoryClone.repository_id == repository.id,
+                    func.lower(models.RepositoryClone.hostname) == host.strip().lower(),
+                    models.RepositoryClone.local_path == repository.local_path)
+            .first())
+    if kept is None and repository.owner_user_id is not None \
+            and _row(db, repository, repository.owner_user_id, host) is None:
+        db.add(models.RepositoryClone(repository_id=repository.id, user_id=repository.owner_user_id, hostname=host,
+                                      local_path=repository.local_path))
+        db.flush()

@@ -113,5 +113,5 @@ export const api = {
     request<T>(path, { method: 'POST', body: body !== undefined ? JSON.stringify(body) : undefined, headers: versionHeader(options) }),
   put: <T>(path: string, body?: unknown, options?: EditOptions) =>
     request<T>(path, { method: 'PUT', body: body !== undefined ? JSON.stringify(body) : undefined, headers: versionHeader(options) }),
-  delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+  delete: <T>(path: string, options?: EditOptions) => request<T>(path, { method: 'DELETE', headers: versionHeader(options) }),
 }

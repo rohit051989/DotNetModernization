@@ -121,8 +121,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "discover":
             repository = (db.query(models.Repository).filter_by(engagement_id=engagement.id, slug=args.repository)
                           .filter(models.Repository.deleted_at.is_(None)).one())
-            if why := policy.machine_refusal(repository, person.hostname) or policy.repository_refusal(db, person, repository):
+            if why := policy.repository_refusal(db, person, repository):
                 print(f"refused: {why}", file=sys.stderr)
+                return 1
+            from app.repositories import owners
+
+            try:                                   # the person's own clone on this machine (app.repositories.owners)
+                owners.ready_to_discover(db, repository, person)
+            except owners.NoCheckout as missing:
+                print(f"refused: {missing}", file=sys.stderr)
                 return 1
             activity.record(db, "rescan_repository", "repository", str(repository.id), f"Rescanned {repository.name}")
             return _report(db, discover(db, repository, args.lookup_offline))

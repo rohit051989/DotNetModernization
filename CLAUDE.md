@@ -25,8 +25,9 @@ developer registers live on that developer's machine; every lifecycle step execu
 
 This is what justifies local filesystem paths as first-class API input, in-process background execution
 (`BackgroundTasks`, not a job queue), no object storage and no distributed workers. It is also why a repository has
-an owner and a machine: only its owner (or an admin) acts on it, and only from the machine it was registered on, where
-its folder and run output are. One backend runs per machine (`app.heartbeat`); a backend runs only the jobs queued on
+owners and each conversion a machine (`app.repositories.owners`): each owner rescans, saves their own scope and prepares
+their own conversions from their own clone on their own machine, and a conversion is acted on only by its owner (or an
+admin) from the machine its files are on. One backend runs per machine (`app.heartbeat`); a backend runs only the jobs queued on
 its own machine, and at startup fails only its own machine's jobs left `STARTED`.
 
 File locations are stored relative to the repository; each person records their own clone of it on their own machine

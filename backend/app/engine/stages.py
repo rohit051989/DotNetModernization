@@ -275,14 +275,20 @@ def _changed_outside(rec: dict) -> list[str]:
 
 def check(db: Session, repo: models.Repository, rec: dict | None = None) -> list[dict]:
     """Reads each stage's evidence in the conversion's worktree and moves its status (the Conversion tab, read on the
-    repository's machine, and its "Check result" button). Defaults to the latest conversion. Commits."""
+    repository's machine, and its "Check result" button). Defaults to each owner's latest conversion on this machine
+    (app.repositories.owners). Commits."""
     from app.engine import convert, external
 
     if rec is None:
-        known = convert.records(repo.engagement_id, repo.slug)
-        if not known:
-            return []
-        rec = known[-1]
+        from app.repositories import owners
+
+        latest: dict = {}
+        for known in convert.here_records(repo.engagement_id, repo.slug):
+            latest[owners.owner_of(repo, known)] = known
+        out: list[dict] = []
+        for known in sorted(latest.values(), key=lambda r: r["number"]):
+            out = check(db, repo, known)
+        return out
     config = external.current(db)
     rows = ensure(db, repo, rec, config.enabled)
     worktree = Path(rec["worktree"])
@@ -431,9 +437,13 @@ def apply_review(db, repo, rec: dict, moves: list[dict], amendments: list[dict] 
     from app.engine import convert
     from app.engine.inputs import amend, model_for, render
 
-    model, repository = model_for(db, repo.engagement_id, repo.slug, rec.get("applied") or [])
+    from app.repositories import owners
+    from app.scope import service as scope_service
+
+    with scope_service.as_owner(owners.owner_of(repo, rec)):
+        model, repository = model_for(db, repo.engagement_id, repo.slug, rec.get("applied") or [])
     checked = amend.validate(model, amendments or [], moves=moves, lookup=amend.catalog_lookup(db, repo.engagement_id),
-                             root=Path(repository.local_path) if repository.local_path else None,
+                             root=convert.checkout_of(db, repo, rec),
                              vocabulary=model.get("vocabulary"))
     model["reorders"] = moves
     outcomes = render.reorder_outcomes(model)
@@ -479,7 +489,9 @@ def _check_external(db, repo, rec, row, done: Path, evidence: dict, config) -> d
             _change(db, repo, row, REFUSED, reason=f"{path} is not UTF-8 text: the output must be text the conversion "
                     "can read", evidence=evidence)
             return None
-    root = Path(repo.local_path)
+    from app.engine import convert
+
+    root = convert.checkout_of(db, repo, rec)
     found = secrets.check(texts, root)
     if found:
         _change(db, repo, row, REFUSED, reason=f"secret check: {len(found)} finding(s) in the output; name a secret by its "
@@ -532,7 +544,9 @@ def redact_external(db: Session, repo: models.Repository, number: int, if_match:
     folder = worktree / external.OUTPUT_DIR
     files = {f.relative_to(worktree).as_posix(): f for f in sorted(folder.rglob("*")) if f.is_file()}
     texts = {p: f.read_bytes().decode("utf-8") for p, f in files.items()}          # its own line endings, kept
-    redacted, done = secrets.redact_output(texts, Path(repo.local_path))
+    from app.engine import convert
+
+    redacted, done = secrets.redact_output(texts, convert.checkout_of(db, repo, rec))
     for path, text in redacted.items():
         if text != texts[path]:
             files[path].write_text(text, encoding="utf-8", newline="")

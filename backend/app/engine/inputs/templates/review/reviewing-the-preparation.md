@@ -41,6 +41,10 @@ extension's generated files being absent is not a finding, and finding them on t
 things for GitHub Copilot and for Claude Code; only where each engine reads them differs. A difference in content
 between the two is a finding.
 
+**Its owner's scope and conversions.** A repository may have several owners, each with their own scope and
+conversions: judge this one against the scope it was prepared with, which its instructions name, never another owner's.
+A conversion of another owner with a lower number is not superseded by this one, and that is not a finding.
+
 **A superseded conversion.** A later conversion, in another mode or another scope, does not change this one: judge it
 against its own mode and scope, never the latest conversion's.
 

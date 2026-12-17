@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.conversion import evidence as evidence_files
 from app.db import get_db
+from app.auth import machine
 from app.engine import modes
 from app.errors import ErrorResponse, error
 from app.results import conversions as shared, held
@@ -400,6 +401,13 @@ class ConversionEntryOut(BaseModel):
     own_claude_context: list[str] = []
     # {assistant: name} Verify offers for this conversion: its mode's (and the external tool's while enabled).
     assistants: dict = {}
+    # Whose it is and the machine its files are on (app.repositories.owners). `held_on`: set for a conversion on
+    # another machine, shown as that machine last published it, read-only here.
+    owner_user_id: str | None = None
+    owner_name: str | None = None
+    machine: str | None = None
+    held_on: str | None = None
+    published_at: str | None = None
 
 
 class InstructionOut(BaseModel):
@@ -446,6 +454,12 @@ class ConversionsOut(BaseModel):
     # choice, {mode, name, by, on, at}, or None. Start the next conversion asks only with several modes.
     modes: list[dict] = []
     mode_choice: dict | None = None
+    # The owner the person reading acts as (app.repositories.owners), this machine, and whether that owner has a
+    # conversion on it: without one, a rescan, a scope change and Start the next conversion all run discovery and
+    # prepare the next number.
+    acting_owner: str | None = None
+    here: str | None = None
+    has_conversion_here: bool = False
 
 
 def _job_ref(db: Session, job_name: str, repository_id: uuid.UUID) -> JobRefOut | None:
@@ -487,17 +501,34 @@ ConversionsOut.model_rebuild()
 
 
 def _snapshot(db: Session, repo: models.Repository) -> tuple[dict, ConversionsHeldOut | None]:
-    """The conversions from this machine's files (published for everyone else as they are read), or, for a
-    repository registered on another machine, as that machine last published them."""
-    where = _held_on(db, repo)
-    if where is None:
-        # On the repository's machine: the stages read from the evidence in the worktree first (app.engine.stages).
-        shared.check_stages(db, repo)
-        snapshot = shared.publish(db, repo)
-        db.commit()
-        return snapshot, None
-    snapshot, row = shared.stored_snapshot(db, repo)
-    return snapshot, ConversionsHeldOut(held_on=where, as_of=row.published_at.isoformat() if row is not None else None)
+    """The repository's conversions (app.repositories.owners): this machine's from its files (published for everyone
+    else as they are read), and every other machine's as that machine last published them, each marked with the
+    machine it is on (`held_on`): read-only here. Newest number first. `held` is set only when there is nothing on
+    this machine and the conversions are on one other machine."""
+    from app.repositories import owners
+
+    here = machine.hostname()
+    shared.check_stages(db, repo)
+    local = shared.publish(db, repo)
+    db.commit()
+    others, rows = shared.stored_snapshot(db, repo, except_host=here)
+    names: dict[str, str | None] = {}
+    entries = []
+    for entry, elsewhere in [(e, False) for e in local["entries"]] + [(e, True) for e in others["entries"]]:
+        who = entry.get("owner_user_id") or owners.owner_of(repo, None)     # before several owners: the owner then
+        if who and who not in names:
+            names[who] = owners.name_of(db, who)
+        owner_name = entry.get("owner_name") or names.get(who)
+        where = None
+        if elsewhere:
+            where = f"on {owner_name + chr(39) + 's' if owner_name else 'another'} machine ({entry.get('machine') or 'unknown'})"
+        entries.append({**entry, "owner_name": owner_name, "held_on": where})
+    entries.sort(key=lambda e: e["number"], reverse=True)
+    held_out = None
+    if not local["entries"] and rows and len({r.published_host for r in rows}) == 1:
+        held_out = ConversionsHeldOut(held_on=entries[0]["held_on"] if entries else rows[0].published_host,
+                                      as_of=rows[0].published_at.isoformat())
+    return {"entries": entries, "next": local["next"], "last_prepare": local["last_prepare"]}, held_out
 
 
 def _prepare_attempt(snapshot: dict) -> PrepareAttemptOut | None:
@@ -608,7 +639,14 @@ def list_conversions(repository_id: uuid.UUID, db: Session = Depends(get_db)):
             plan=ref(current) if current else None,
             superseded_plans=[ref(p) for p in mine if p is not current]))
 
-    number = (snapshot["entries"][0]["number"] + 1) if snapshot["entries"] else 1
+    from app.auth import actor as actors
+    from app.engine import convert, numbers
+    from app.repositories import owners
+
+    # The next number from the database (app.engine.numbers): unique across every owner and machine.
+    local = max((r["number"] for r in convert.records(repo.engagement_id, repo.slug)), default=0)
+    number = numbers.next_number(db, repo.id, local)
+    acting = owners.acting(db, repo, actors.current())
     superseded = [e for e in entries if e.superseded_by]
     return ConversionsOut(
         conversions=entries,
@@ -623,7 +661,10 @@ def list_conversions(repository_id: uuid.UUID, db: Session = Depends(get_db)):
         verification_job=_job_ref(db, _VERIFICATION_JOB, repository_id),
         other_plans=[ref(p) for p in plans if str(p.id) not in tied],
         held=held_out, assistants=_assistants(),
-        modes=modes.offered(), mode_choice=modes.choice_of(repo))
+        modes=modes.offered(), mode_choice=modes.choice_of(repo),
+        acting_owner=str(acting) if acting else None,
+        here=machine.hostname(),
+        has_conversion_here=any(e.owner_user_id == (str(acting) if acting else None) and not e.held_on for e in entries))
 
 
 def _assistants() -> dict:
@@ -817,6 +858,7 @@ def start_next_conversion(repository_id: uuid.UUID, background_tasks: Background
 
     repo = _repository(db, repository_id)
     choose_mode(db, repo, payload.mode if payload else None, why="for the next conversion")
+    discover_from_own_clone(db, repo)
     token = repositories.start_rescan(repo)
     return LaunchedOut(job_execution_id=_launch(db, background_tasks, _DISCOVERY_JOB, {
         "engagement_id": repo.engagement_id, "repository_id": str(repo.id), "ingest_token": token,
@@ -944,6 +986,33 @@ def list_conversion_modes(repository_id: uuid.UUID | None = None, db: Session = 
     pre-selected with the repository's last choice."""
     last = modes.choice_of(_repository(db, repository_id)) if repository_id is not None else None
     return ConversionModesOut(modes=[ConversionModeOut(**m) for m in modes.offered()], asks=modes.asks(), last=last)
+
+
+CLONE_PATH = "CLONE_PATH"
+
+
+def discover_from_own_clone(db: Session, repo) -> None:
+    """Points the repository's checkout at the acting person's own clone on this machine before a discovery
+    (app.repositories.owners.ready_to_discover), or 409 CLONE_PATH, saying how to record it, before anything changes."""
+    from app.auth import actor as actors
+    from app.repositories import owners
+
+    from app.scope import change as scope_change
+
+    person = actors.current()
+    try:
+        path = owners.checkout_here(db, repo, person)
+    except owners.NoCheckout as missing:
+        db.rollback()
+        raise error(409, f"Not started: {missing}", code=CLONE_PATH) from None
+    moves = repo.local_path != path or not repo.registered_host or not machine.same(repo.registered_host, machine.hostname())
+    if moves and (job := scope_change._running(db, repo.id)):
+        # A running job reads the checkout the repository names: it is never pointed elsewhere under it.
+        db.rollback()
+        what = "Discovery" if job == scope_change.DISCOVERY else "A conversion's preparation"
+        raise error(409, f"Not started: {what} of this repository is running, from another clone. Start this once it "
+                         "ends.", code="JOB_RUNNING")
+    owners.ready_to_discover(db, repo, person)
 
 
 def choose_mode(db: Session, repo, requested: str | None, *, why: str) -> str | None:

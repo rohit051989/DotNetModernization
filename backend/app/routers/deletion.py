@@ -70,7 +70,16 @@ def repository_deletion_plan(repository_id: uuid.UUID, db: Session = Depends(get
 @router.post("/repositories/{repository_id}/deletion", summary="Hard delete the repository from its engagement",
              operation_id="delete_repository_hard", responses={404: {"model": ErrorResponse}, **_REFUSED})
 def delete_repository_hard(repository_id: uuid.UUID, body: ConfirmIn, db: Session = Depends(get_db)) -> dict:
-    return _delete(db, service.repository_plan(db, _repository(db, repository_id)), body.confirm)
+    """Admins only (app.auth.policy), and refused while the repository has any owner (app.repositories.owners)."""
+    from app.auth import actor as actors, policy
+    from app.repositories import owners
+
+    repository = _repository(db, repository_id)
+    person = actors.current()
+    if why := owners.deletion_refusal(db, repository) or (policy.machine_refusal(repository, person.hostname)
+                                                         if person is not None else None):
+        raise error(409, why, code="HAS_OWNERS" if why.startswith("Not deleted") else "ELSEWHERE")
+    return _delete(db, service.repository_plan(db, repository), body.confirm)
 
 
 @router.get("/engagements/{engagement_id}/deletion", summary="What a hard delete of the engagement would remove",

@@ -25,6 +25,8 @@ export interface ScopeSolution {
 }
 
 export interface ConversionScope {
+  /** Whose scope this is: each owner has their own (the reader's when they own the repository, else its first owner's). */
+  owner?: { userId: string; name: string | null } | null
   /** 0 when no scope was ever saved: every project is in scope. */
   version: number
   saved: { by: string; on: string | null; at: string; reason: string | null } | null

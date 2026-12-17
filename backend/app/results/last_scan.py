@@ -119,9 +119,13 @@ def failed_preparation(db: Session, repository_id: uuid.UUID) -> dict | None:
     latest = sorted(runtime.list_executions(db, job_name=DISCOVERY, repository_id=str(repository_id), limit=1)
                     + runtime.list_executions(db, job_name=RESCOPE, repository_id=str(repository_id), limit=1),
                     key=lambda e: e.created_at, reverse=True)
-    row = db.get(models.ConversionResult, repository_id)
-    attempt = (row.last_prepare if row is not None else None) or {}
-    if not latest or attempt.get("status") != "failed" or str(attempt.get("jobExecutionId")) != str(latest[0].id):
+    if not latest:
+        return None
+    # Each machine publishes its own (one row per machine): the attempt of the latest run, from whichever machine ran it.
+    attempt = next((row.last_prepare for row in db.query(models.ConversionResult)
+                    .filter(models.ConversionResult.repository_id == repository_id)
+                    if str((row.last_prepare or {}).get("jobExecutionId")) == str(latest[0].id)), None) or {}
+    if attempt.get("status") != "failed":
         return None
     execution = latest[0]
     step = next((s for s in runtime.get_step_executions(db, execution.id) if s.step_name == PREPARATION), None)

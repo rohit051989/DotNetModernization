@@ -3,7 +3,7 @@ the activity record."""
 import datetime
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -60,13 +60,16 @@ class OnlineOut(BaseModel):
 
 
 class OwnerIn(BaseModel):
-    owner_user_id: str | None = Field(description="The developer (or admin) who owns it; null to leave it ownerless.")
+    user_id: str = Field(description="The developer (or admin) to add as an owner.")
 
 
-class OwnerOut(BaseModel):
+class OwnersOut(BaseModel):
+    """A repository's owners after the change (app.repositories.owners), first added first, and the list's version."""
     repository_id: str
-    owner_user_id: str | None
-    owner_name: str | None
+    owners: list[dict]
+    version: int
+    changed: bool
+    note: str
 
 
 class ActivityOut(BaseModel):
@@ -81,8 +84,8 @@ class ActivityOut(BaseModel):
 
 def _out(db: Session, user: models.User) -> UserOut:
     last = db.query(func.max(models.UserSession.created_at)).filter_by(user_id=user.id).scalar()
-    owned = db.query(models.Repository).filter(models.Repository.owner_user_id == user.id,
-                                               models.Repository.deleted_at.is_(None)).count()
+    owned = (db.query(models.RepositoryOwner).join(models.Repository, models.Repository.id == models.RepositoryOwner.repository_id)
+             .filter(models.RepositoryOwner.user_id == user.id, models.Repository.deleted_at.is_(None)).count())
     return UserOut(id=str(user.id), login=user.login, name=user.name, windows_account=user.windows_account, role=user.role,
                    hosts=service.hosts(db, user), active=user.deactivated_at is None,
                    must_change_password=user.must_change_password, last_sign_in_at=last, repositories_owned=owned)
@@ -360,21 +363,66 @@ def list_online(db: Session = Depends(get_db)):
     return [OnlineOut(**entry) for entry in heartbeat.online(db)]
 
 
-@router.put("/repositories/{repository_id}/owner", response_model=OwnerOut, summary="Assign a repository's owner",
-            operation_id="assign_repository_owner",
-            responses={404: {"model": ErrorResponse, "description": "No such repository or user."}})
-def assign_owner(repository_id: uuid.UUID, payload: OwnerIn, db: Session = Depends(get_db)):
-    """Admins only. The owner (with any admin) is the only one who may rescan it, prepare and verify its conversions,
-    or delete it. A repository registered before sign-in existed has none until one is assigned here or with
-    `python -m app.users assign-owner`."""
-    repository = db.get(models.Repository, repository_id)
-    if repository is None:
+def _owners_out(db: Session, repository: models.Repository, changed: bool, note: str) -> OwnersOut:
+    from app.repositories import owners
+
+    return OwnersOut(repository_id=str(repository.id), owners=owners.listing(db, repository),
+                     version=repository.owners_version or 0, changed=changed, note=note)
+
+
+def _owned_repository(db: Session, repository_id: uuid.UUID, if_match: str | None) -> models.Repository:
+    from app.auth import versions
+
+    repository = versions.locked(db, models.Repository, repository_id)
+    if repository is None or repository.deleted_at is not None:
         raise error(404, f"No repository '{repository_id}'", code="NOT_FOUND")
-    owner = _user(db, payload.owner_user_id) if payload.owner_user_id else None
-    repository.owner_user_id = owner.id if owner else None
+    versions.check(db, repository.owners_version, if_match, "repository", str(repository.id), "this repository's owners")
+    return repository
+
+
+_OWNER_RESPONSES = {404: {"model": ErrorResponse, "description": "No such repository or user."},
+                    409: {"model": ErrorResponse, "description": "Someone else changed the owners first (STALE_COPY)."},
+                    428: {"model": ErrorResponse, "description": "The change names no version (VERSION_REQUIRED)."}}
+
+
+@router.post("/repositories/{repository_id}/owners", response_model=OwnersOut, summary="Add an owner to a repository",
+             operation_id="add_repository_owner", responses=_OWNER_RESPONSES)
+def add_owner(repository_id: uuid.UUID, payload: OwnerIn, if_match: str | None = Header(None), db: Session = Depends(get_db)):
+    """Admins only. An owner rescans the repository, saves their own scope and prepares their own conversions, from their
+    own clone on their own machine (app.repositories.owners). Version-checked (the owners' version in If-Match) and
+    recorded on the Activity tab. Adding someone who already owns it changes nothing."""
+    from app.repositories import owners
+
+    repository = _owned_repository(db, repository_id, if_match)
+    user = _user(db, payload.user_id)
+    try:
+        changed = owners.add(db, repository, user)
+    except owners.OwnersRefused as refused:
+        db.rollback()
+        raise error(422, f"Not added: {refused}.", field="user_id", code="OWNER") from None
     db.commit()
-    return OwnerOut(repository_id=str(repository.id), owner_user_id=str(owner.id) if owner else None,
-                    owner_name=owner.name if owner else None)
+    return _owners_out(db, repository, changed, f"{user.name} added as an owner." if changed
+                       else f"Nothing changed: {user.name} already owns it.")
+
+
+@router.delete("/repositories/{repository_id}/owners/{user_id}", response_model=OwnersOut,
+               summary="Remove an owner from a repository", operation_id="remove_repository_owner",
+               responses=_OWNER_RESPONSES)
+def remove_owner(repository_id: uuid.UUID, user_id: uuid.UUID, if_match: str | None = Header(None),
+                 db: Session = Depends(get_db)):
+    """Admins only. A removed owner can no longer rescan, change their scope or start a conversion; their conversions
+    stay theirs, to open, run the stages of and verify from their machine. Removing the last owner leaves the repository
+    ownerless and read-only: only an admin can add an owner or delete it. Version-checked and recorded."""
+    from app.repositories import owners
+
+    repository = _owned_repository(db, repository_id, if_match)
+    user = _user(db, str(user_id))
+    changed = owners.remove(db, repository, user)
+    db.commit()
+    left = owners.ids(db, repository)
+    return _owners_out(db, repository, changed, (f"{user.name} removed as an owner" + (
+        "." if left else "; it has no owner now: read-only until an admin adds one.")) if changed
+        else f"Nothing changed: {user.name} does not own it.")
 
 
 @router.get("/activity", response_model=list[ActivityOut], summary="Who did what, from which machine",

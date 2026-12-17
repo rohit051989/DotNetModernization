@@ -42,6 +42,7 @@ import json
 import string
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 from app import models
@@ -188,6 +189,61 @@ def records(engagement_id: str, slug: str) -> list[dict]:
     return sorted(found, key=lambda r: r["number"])
 
 
+def owner_records(repository, owner_user_id) -> list[dict]:
+    """This machine's conversions of one owner (app.repositories.owners), oldest first: a record from before several
+    owners belongs to the repository's owner from then."""
+    from app.repositories import owners
+
+    wanted = str(owner_user_id) if owner_user_id else None
+    return [r for r in here_records(repository.engagement_id, repository.slug) if owners.owner_of(repository, r) == wanted]
+
+
+def is_here(rec: dict) -> bool:
+    """Whether a conversion's files are on this machine: its record names this machine, or no machine (before
+    several owners, when only the repository's own machine prepared)."""
+    from app.auth import machine
+
+    return not rec.get("machine") or machine.same(rec["machine"], machine.hostname())
+
+
+def here_records(engagement_id: str, slug: str) -> list[dict]:
+    """The conversions whose files are on this machine (is_here), oldest first."""
+    return [r for r in records(engagement_id, slug) if is_here(r)]
+
+
+def owner_fields(db, owner_user_id, root: Path) -> dict:
+    """What a record says of whose it is (2026-12-18): its owner, the machine its files are on, and the checkout its
+    worktree belongs to."""
+    from app.auth import machine
+    from app.repositories import owners
+
+    return {"owner": {"userId": str(owner_user_id) if owner_user_id else None, "name": owners.name_of(db, owner_user_id)},
+            "machine": machine.hostname(), "checkout": str(root)}
+
+
+def checkout_of(db, repository, rec: dict) -> Path:
+    """The checkout a conversion's worktree belongs to: its record's; for one from before records named it, its owner's
+    clone on this machine, else the repository's checkout."""
+    if rec.get("checkout"):
+        return Path(rec["checkout"])
+    if db is None:
+        from sqlalchemy.orm import object_session
+
+        db = object_session(repository)
+    if db is None:
+        return Path(repository.local_path)
+    from app.auth import actor as actors, machine
+    from app.repositories import clones, owners
+
+    owner = owners.owner_of(repository, rec)
+    if owner:
+        person = actors.Actor(user_id=uuid.UUID(owner), login="", name="", role="developer", hostname=machine.hostname())
+        path = clones.path_for(db, repository, person, machine.hostname())
+        if path:
+            return Path(path)
+    return Path(repository.local_path)
+
+
 def record(engagement_id: str, slug: str, number: int) -> dict | None:
     """Conversion `number`'s record, or None."""
     path = conversions_dir(engagement_id, slug) / str(number) / RECORD
@@ -307,7 +363,7 @@ def remove_superseded(repository, number: int, *, by: str | None, host: str | No
         raise LookupError(f"{repository.slug} has no conversion {number}")
     if why := removal_refusal(rec):
         raise RemovalRefused(why)
-    root = Path(repository.local_path)
+    root = checkout_of(None, repository, rec)
     siblings.remove(Path(rec["folder"]), rec.get("siblingLinks") or [])
     gitops.remove(root, Path(rec["worktree"]))
     gitops.git(root, "branch", "-D", rec["branch"], check=False)
@@ -464,9 +520,12 @@ def render_again(db, repository, rec: dict, *, reorders: list[dict] | None, mess
     worktree = Path(rec["worktree"])
     unguided: list[dict] = []
     mode = modes.of_record(rec)
-    secret_references, written, missing = _commit_inputs(db, repository.engagement_id, repository.slug, worktree,
-                                                         rec.get("applied") or [], unguided, reorders, message,
-                                                         amendments, mode)
+    from app.repositories import owners
+
+    with scope_service.as_owner(owners.owner_of(repository, rec)):          # the scope of the conversion's owner
+        secret_references, written, missing = _commit_inputs(db, repository.engagement_id, repository.slug, worktree,
+                                                             rec.get("applied") or [], unguided, reorders, message,
+                                                             amendments, mode)
     hazards = ((rec.get("engines") or {}).get(engines.CLAUDE) or {}).get("hazards") or []
     rec = {**rec, "head": gitops.head(worktree), "secretReferences": secret_references,
            "engines": _engines_of(written, missing, hazards, worktree, mode),
@@ -629,7 +688,7 @@ class FilesInTheWay(RuntimeError):
 
 def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, goal: str | None = None,
             sibling_links: list[str] | None = None, canaries: list[dict] | None = None, when_run: str = "new",
-            lookups_from_discovery: bool = False, cause: str | None = None) -> dict:
+            lookups_from_discovery: bool = False, cause: str | None = None, owner_user_id=None) -> dict:
     """Prepares the repository's conversion. `when_run`:
     - "keep" (a rescan): refreshes an unrun latest conversion in place (unrun: one check, not_run_because); leaves
       one that has been run, and prepares nothing — a person starts the next conversion from the UI. A kept
@@ -656,12 +715,37 @@ def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, g
     `cause`: what asked for it, "rescan", "next" (Start the next conversion) or "scope" (a scope change, whose step marks
     the one before superseded itself, record_scope_change). A new conversion that changes the mode, or that "next"
     started with the feature on, marks the latest one superseded by it (supersede). Refused (modes.Unavailable) when an
-    extension's mode is asked of a repository of another tech stack, which that extension does not prepare."""
+    extension's mode is asked of a repository of another tech stack, which that extension does not prepare.
+
+    `owner_user_id`: whose conversion it is (app.repositories.owners); default, the owner the person acting acts as.
+    Only that owner's conversions on this machine are refreshed or superseded, their scope is the one read, and the
+    number of a new conversion is allocated from the database (app.engine.numbers), unique across every owner."""
     repository = _repository(db, engagement_id, slug)
     if refused := last_scan.refusal(db, repository.id):
         raise ResultsMixed(refused)
+    from app.auth import actor as actors
+    from app.repositories import owners
+
+    owner = owner_user_id or owners.acting(db, repository, actors.current()) or owners.legacy_owner(repository)
+    with scope_service.as_owner(owner):
+        return _prepare(db, repository, engagement_id, slug, baseline=baseline, goal=goal, sibling_links=sibling_links,
+                        canaries=canaries, when_run=when_run, lookups_from_discovery=lookups_from_discovery, cause=cause,
+                        owner=owner)
+
+
+def new_number(db, repository, owner) -> int:
+    """A new conversion's number, from the database (app.engine.numbers)."""
+    from app.auth import machine
+    from app.engine import numbers
+
+    local = max((r["number"] for r in records(repository.engagement_id, repository.slug)), default=0)
+    return numbers.allocate(db, repository.id, owner, machine.hostname(), local=local)
+
+
+def _prepare(db, repository, engagement_id: str, slug: str, *, baseline, goal, sibling_links, canaries, when_run: str,
+             lookups_from_discovery: bool, cause, owner) -> dict:
     mode = modes.target(repository)
-    latest = (records(engagement_id, slug) or [None])[-1]
+    latest = (owner_records(repository, owner) or [None])[-1]
     if latest is not None and modes.of_record(latest) != (mode or modes.MIXED):
         when_run = "next"
     # A repository whose projects are all of another tech stack (React / npm) is prepared by convert_stack; one with .NET
@@ -672,7 +756,7 @@ def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, g
             raise modes.Unavailable(f"{modes.name(mode)} prepares .NET conversions only: choose another conversion mode "
                                     "for this repository")
         result = convert_stack.prepare(db, engagement_id, slug, stack_id, baseline=baseline, goal=goal, when_run=when_run,
-                                       mode=mode)
+                                       mode=mode, owner_user_id=owner)
         return _superseding(repository, result, latest, cause)
     engagement = db.get(models.Engagement, engagement_id)
     root = Path(repository.local_path)
@@ -708,21 +792,24 @@ def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, g
                 raise FilesInTheWay(why, in_the_way)
             return {**latest, "action": "kept", "keptBecause": "collision", "reason": why + ".",
                     "reasonDetails": in_the_way}
-    number = latest["number"] if refresh else (latest["number"] + 1 if latest else 1)
+    if worktree_inside(conversions_dir(engagement_id, slug), root):
+        raise ValueError(f"{conversions_dir(engagement_id, slug)} would be inside the registered checkout")
+    number = latest["number"] if refresh else new_number(db, repository, owner)
     folder = conversions_dir(engagement_id, slug) / str(number)
     worktree = folder / "wt"
     branch = f"conversion/{number}"
-    if worktree.resolve().is_relative_to(root.resolve()):
-        raise ValueError(f"{worktree} would be inside the registered checkout")
     # Claude Code also reads instruction files above the folder it starts in: under one, its inputs are prepared but
     # marked not safe to use here; GitHub Copilot's stay usable (Part Q).
     hazards = _outside_context(folder)
 
     if not refresh:
-        if folder.exists():
-            raise RuntimeError(f"{folder} exists without a conversion record: resolve it by hand")
-        if gitops.git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).strip():
-            raise RuntimeError(f"branch {branch} exists without its conversion record: resolve it by hand")
+        if folder.exists() or gitops.git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}",
+                                         check=False).strip():
+            from app.engine import numbers
+
+            numbers.release(db, repository.id, number)
+            what = f"{folder} exists" if folder.exists() else f"branch {branch} exists"
+            raise RuntimeError(f"{what} without its conversion record: resolve it by hand")
 
     # The package step's plan. A repository the planner cannot plan (no unit test project, two target frameworks)
     # gets no package step: its package changes go to the agent as instructions, and the reason is recorded.
@@ -738,10 +825,13 @@ def prepare(db, engagement_id: str, slug: str, *, baseline: str | None = None, g
     try:
         result = _prepare_on(db, repository, engagement, root, latest, base, goal, sibling_links, canaries, baseline,
                              lookups_from_discovery, refresh, number, folder, worktree, branch, plan, units, not_planned,
-                             scope, hazards, mode)
+                             scope, hazards, mode, owner)
     except BaseException:
         if not refresh:
             _undo_creation(db, root, folder, worktree, branch, plan)
+            from app.engine import numbers
+
+            numbers.release(db, repository.id, number)
         raise
     return _superseding(repository, result, latest, cause)
 
@@ -855,6 +945,11 @@ def _commit_scope(worktree: Path, scope: dict) -> dict:
     return written
 
 
+def worktree_inside(folder: Path, root: Path) -> bool:
+    """Whether a conversions folder lies inside the checkout (never allowed)."""
+    return folder.resolve().is_relative_to(root.resolve())
+
+
 def _undo_creation(db, root: Path, folder: Path, worktree: Path, branch: str, plan) -> None:
     """Removes what a failed creation made: the worktree, the conversion's folder (its partial record and runbook), the
     branch and the plan. Each existed only because this creation made it: prepare refuses to start over a folder or
@@ -878,7 +973,8 @@ def _undo_creation(db, root: Path, folder: Path, worktree: Path, branch: str, pl
 def _prepare_on(db, repository, engagement, root: Path, latest: dict | None, base: str, goal: str,
                 sibling_links: list[str], canaries: list[dict], baseline: str | None, lookups_from_discovery: bool,
                 refresh: bool, number: int, folder: Path, worktree: Path, branch: str, plan, units,
-                not_planned: str | None, scope: dict, hazards: list[str] | None = None, mode: str | None = None) -> dict:
+                not_planned: str | None, scope: dict, hazards: list[str] | None = None, mode: str | None = None,
+                owner=None) -> dict:
     """prepare, from the advisories check to the written record and runbook."""
     engagement_id, slug = repository.engagement_id, repository.slug
 
@@ -931,6 +1027,8 @@ def _prepare_on(db, repository, engagement, root: Path, latest: dict | None, bas
         # The conversion mode it was prepared with (app.engine.modes), by id and name: only its inputs were written. No
         # mode (the feature off): every input set, "mixed".
         **mode_fields(mode),
+        # Whose it is, the machine its files are on and the checkout its worktree belongs to (app.repositories.owners).
+        **owner_fields(db, owner, root),
         # The repository's own files Claude Code reads during the run, when an extension's mode runs in it (Claude Code
         # itself (whose section names them): the Conversion tab warns.
         "ownClaudeContext": own_claude_context(worktree) if modes.runs_in_claude_code(mode) else [],
@@ -1401,6 +1499,11 @@ def verify(db, engagement_id: str, slug: str, branch: str, *, base: str | None =
               # the ones the verifier reads on the branch, never the other engine's copy of them.
               "engine": assistant or (engines.ran_with(own) or (engines.of_record(own) if not own.get("engines") else None))
               if own else assistant}
+    repository = (db.query(models.Repository).filter_by(engagement_id=engagement_id, slug=slug)
+                  .filter(models.Repository.deleted_at.is_(None)).one_or_none())
+    if own is not None and repository is not None:
+        # The checkout its worktree belongs to: its owner's clone (app.repositories.owners), whoever scanned last.
+        config["checkout"] = str(checkout_of(db, repository, own))
     if config["engine"] and config["engine"] not in engines.ENGINES:
         # The external tool (app.engine.external) or an extension's assistant: VERIFICATION.md names it, and the inputs
         # read are the ones the branch has. Every input set says the same, so for a conversion prepared with all of
@@ -1408,8 +1511,11 @@ def verify(db, engagement_id: str, slug: str, branch: str, *, base: str | None =
         # through its `work_items`.
         config["assistant_name"] = assistant_name(own) or config["engine"]
         config["engine"] = modes.of_record(own) if modes.is_extension(modes.of_record(own)) else engines.COPILOT
-    return verifier.verify(db, engagement_id=engagement_id, slug=slug, base=base, ref=branch,
-                           label=label or branch.replace("/", "-"), config=config, refresh_baseline=refresh_baseline)
+    from app.repositories import owners
+
+    with scope_service.as_owner(owners.owner_of(repository, own) if own is not None and repository is not None else None):
+        return verifier.verify(db, engagement_id=engagement_id, slug=slug, base=base, ref=branch,
+                               label=label or branch.replace("/", "-"), config=config, refresh_baseline=refresh_baseline)
 
 
 # ---------------------------------------------------------------- the command line

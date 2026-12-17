@@ -11,7 +11,12 @@ cover. The rest are left untouched.
   once; nothing is saved until there are none.
 - A save names the version of the scope it was made from (app.auth.versions), and records who, from which machine,
   when and why.
+- Each owner of the repository has their own scope (2026-12-18; app.repositories.owners): the owner who had it then
+  keeps the repository's scope; a new owner starts with every project. Whose scope is read: the owner named, else the
+  owner a preparation is for (as_owner), else the owner the person acting acts as, else the first owner.
 """
+import contextlib
+import contextvars
 import datetime
 import uuid
 from pathlib import Path
@@ -28,6 +33,37 @@ from app.errors import error, errors
 SCOPED_TECH_STACK_ID = "(tech_stack_id IS NULL OR tech_stack_id IN ('dotnet', 'npm'))"
 SUBJECT = "conversion_scope"
 LEAVE_UNTOUCHED = "leave_untouched"
+
+_preparing_for: contextvars.ContextVar[str | None] = contextvars.ContextVar("scope_owner", default=None)
+
+
+@contextlib.contextmanager
+def as_owner(owner_user_id):
+    """Within it, the scope read is this owner's: a preparation, a re-render or a verification of their conversion."""
+    token = _preparing_for.set(str(owner_user_id) if owner_user_id else None)
+    try:
+        yield
+    finally:
+        _preparing_for.reset(token)
+
+
+def owner_for(db: Session, repository: models.Repository, owner_user_id=None) -> uuid.UUID | None:
+    """Whose scope is meant (the module's docstring)."""
+    from app.repositories import owners
+
+    chosen = owner_user_id or _preparing_for.get()
+    if chosen:
+        return uuid.UUID(str(chosen))
+    return owners.acting(db, repository, actors.current()) or owners.first(db, repository)
+
+
+def row(db: Session, repository: models.Repository, owner_user_id=None, *, lock: bool = False):
+    """The owner's saved scope, or None (every project)."""
+    owner_id = owner_for(db, repository, owner_user_id)
+    query = db.query(models.ConversionScope).filter(models.ConversionScope.repository_id == repository.id)
+    query = query.filter(models.ConversionScope.owner_user_id == owner_id) if owner_id is not None \
+        else query.filter(models.ConversionScope.owner_user_id.is_(None))
+    return (query.with_for_update() if lock else query).one_or_none()
 
 
 def _projects(db: Session, repository_id) -> list[dict]:
@@ -125,13 +161,13 @@ def _saved(scope: models.ConversionScope | None) -> dict | None:
     return {"by": scope.saved_by_name, "on": scope.saved_on, "at": scope.saved_at.isoformat(), "reason": scope.reason}
 
 
-def tree(db: Session, repository: models.Repository) -> dict:
+def tree(db: Session, repository: models.Repository, owner_user_id=None) -> dict:
     """The scope as the editor shows it: every solution with its projects, every project with its solutions, its
     dependencies, its work items, whether it is excluded and whether it is new since the scope was saved.
 
     Whole, not a page at a time: the editor checks a draft against every project's dependencies as people tick, and
     shows it 20 rows at a time. A project is a path, a name and its references, so even a large repository's is small."""
-    scope = db.get(models.ConversionScope, repository.id)
+    scope = row(db, repository, owner_user_id)
     projects = _projects(db, repository.id)
     paths = {p["path"] for p in projects}
     excluded = set(scope.excluded_projects) & paths if scope else set()
@@ -148,7 +184,12 @@ def tree(db: Session, repository: models.Repository) -> dict:
         for s in p["solutions"]:
             name = s.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".sln")
             solutions.setdefault(s, {"path": s, "name": name, "projects": []})["projects"].append(p["path"])
+    owner_id = owner_for(db, repository, owner_user_id)
+    from app.repositories import owners
+
     return {
+        # Whose scope this is (app.repositories.owners).
+        "owner": {"userId": str(owner_id), "name": owners.name_of(db, owner_id)} if owner_id else None,
         "version": scope.version if scope else 0,
         "saved": _saved(scope),
         "treatment": scope.treatment if scope else LEAVE_UNTOUCHED,
@@ -162,9 +203,10 @@ def tree(db: Session, repository: models.Repository) -> dict:
     }
 
 
-def excluded_paths(db: Session, repository_id) -> set[str]:
-    """The projects excluded now: saved as excluded, and still in the repository."""
-    scope = db.get(models.ConversionScope, repository_id)
+def excluded_paths(db: Session, repository_id, owner_user_id=None) -> set[str]:
+    """The projects excluded now, in the owner's scope: saved as excluded, and still in the repository."""
+    repository = db.get(models.Repository, repository_id)
+    scope = row(db, repository, owner_user_id) if repository is not None else None
     if scope is None or not scope.excluded_projects:
         return set()
     present = set(db.execute(text(f"SELECT relative_path FROM projects WHERE repository_id = :r AND {SCOPED_TECH_STACK_ID}"),
@@ -202,15 +244,15 @@ def convertible(path: str) -> bool:
     return any(path.lower().endswith(ext) for ext in CONVERTIBLE)
 
 
-def for_conversion(db: Session, repository: models.Repository) -> dict:
+def for_conversion(db: Session, repository: models.Repository, owner_user_id=None) -> dict:
     """What a conversion is prepared with, and records: the projects left out ({path, name}), with who decided, when
     and why; the conversion's own solution (`build`, `in-scope.sln` at the repository's root, for every conversion)
     listing exactly the convertible projects kept (`keptProjects`: {path, name, guid, type, solution}, how a solution of
     the repository lists each, if one does), wherever they live, each once; and the projects that are not .NET projects
     this track converts (`notConverted`: {path, name}), never in the solution, whatever the scope."""
-    scope = db.get(models.ConversionScope, repository.id)
+    scope = row(db, repository, owner_user_id)
     projects = _projects(db, repository.id)
-    excluded = excluded_paths(db, repository.id)
+    excluded = excluded_paths(db, repository.id, owner_user_id)
     out = {"excluded": sorted(excluded, key=str.lower), "projects": len(projects), "kept": len(projects) - len(excluded),
            "treatment": scope.treatment if scope else LEAVE_UNTOUCHED, "version": scope.version if scope else 0,
            "left": [], "build": SOLUTION, "keptProjects": [],
@@ -238,16 +280,18 @@ def owner(path: str, projects: list[str]) -> str | None:
 
 
 def save(db: Session, repository: models.Repository, excluded: list[str], reason: str | None,
-         if_match: str | None, guard=None, then: str | None = None) -> dict:
+         if_match: str | None, guard=None, then: str | None = None, owner_user_id=None) -> dict:
     """Saves the scope, or refuses with every problem listed (422 SCOPE_INVALID), a stale copy (409 STALE_COPY) or no
     version (428). Returns the projects newly excluded and re-included, for the caller's summary.
 
     A selection identical to the current scope (the same projects excluded) saves nothing: `unchanged`, the version as
     it was, no activity record (app.scope.change: it creates no conversion). `guard()`, when given, is called once the
     selection is known to change the scope and before anything is written: it raises to refuse the save. `then`: what
-    the save goes on to do, added to its activity record (the conversion it prepares)."""
+    the save goes on to do, added to its activity record (the conversion it prepares). The scope saved is the owner's
+    (owner_for)."""
     db.get(models.Repository, repository.id, with_for_update=True)      # one save at a time, a first one included
-    scope = versions.locked(db, models.ConversionScope, repository.id)
+    owner_id = owner_for(db, repository, owner_user_id)
+    scope = row(db, repository, owner_id, lock=True)
     versions.check(db, scope.version if scope else None, if_match, SUBJECT, str(repository.id),
                    "this repository's conversion scope")
     projects = _projects(db, repository.id)
@@ -270,7 +314,7 @@ def save(db: Session, repository: models.Repository, excluded: list[str], reason
         guard()
     who = actors.current() or actors.SYSTEM
     if scope is None:
-        scope = models.ConversionScope(repository_id=repository.id, version=0)
+        scope = models.ConversionScope(repository_id=repository.id, owner_user_id=owner_id, version=0)
         db.add(scope)
     scope.excluded_projects = sorted(wanted, key=str.lower)
     scope.known_projects = sorted(paths, key=str.lower)

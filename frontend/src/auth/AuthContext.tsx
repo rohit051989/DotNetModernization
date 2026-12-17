@@ -54,5 +54,11 @@ export function useIsAdmin(): boolean {
   return state ? state.me?.role === 'admin' : true
 }
 
+/** The signed-in person's id; null outside a provider (a component test of something else) or when signed out. */
+export function useMyUserId(): string | null {
+  const state = useContext(AuthContext)
+  return state?.me?.id ?? null
+}
+
 /** The words shown on a control a developer cannot use. */
 export const ADMIN_ONLY = 'Only an admin can do this.'

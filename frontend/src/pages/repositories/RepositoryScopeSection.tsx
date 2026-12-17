@@ -193,6 +193,9 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
       if (error instanceof ApiError && error.status === 422 && error.code === 'SCOPE_INVALID') {
         setRefused(error.rawDetail as ScopeProblem[])
         setReviewing(false)
+      } else if (error instanceof ApiError && error.status === 409 && error.code === 'CLONE_PATH') {
+        showToast('error', error.message)
+        setReviewing(false)
       } else if (error instanceof ApiError && error.status === 409 && error.code === 'RESCAN_FIRST') {
         setRescanFirst(error.message)
         setReviewing(false)
@@ -239,6 +242,11 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
         {scope.totals.new > 0 && <span className="text-sky-700">{scope.totals.new} new since scope was set</span>}
         {dirty && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">unsaved changes</span>}
       </div>
+      {scope.owner && (
+        <p className="text-xs font-medium text-neutral-600" data-testid="scope-owner">
+          {scope.owner.name ? `${scope.owner.name}'s scope` : 'This owner’s scope'}: each owner of the repository has their own.
+        </p>
+      )}
       <p className="text-xs text-neutral-500" data-testid="scope-saved">
         {scope.saved
           ? `Saved by ${scope.saved.by}${scope.saved.on ? ` on ${scope.saved.on}` : ''}, ${new Date(scope.saved.at).toLocaleString()}${scope.saved.reason ? `: ${scope.saved.reason}` : ''}.`

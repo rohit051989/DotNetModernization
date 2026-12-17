@@ -118,6 +118,9 @@ class People(unittest.TestCase):
         db.add(repo)
         db.flush()
         clones.record_registered(db, repo)
+        from app.repositories import owners
+
+        owners.add_registrant(db, repo)                 # its first owner, as registration makes it
         db.commit()
         self.repositories.append(repo.id)
         return repo
@@ -413,9 +416,13 @@ class Users(People):
         self.assertEqual((refused.status, refused.code), (409, "OWNS_REPOSITORIES"))
         self.assertIn(name, refused.json()["detail"][0]["message"])
 
-        reassigned = self.call(admin, self.admin, "PUT", f"/api/repositories/{repo.id}/owner",
-                               {"owner_user_id": str(self.ids[self.ben[2]])})
-        self.assertEqual(reassigned.status, 200, reassigned.body)
+        with on(self.admin[1], self.admin[0]):
+            added = admin.request("POST", f"/api/repositories/{repo.id}/owners", {"user_id": str(self.ids[self.ben[2]])},
+                                  headers={"If-Match": "0"})
+            self.assertEqual(added.status, 200, added.body)
+            removed = admin.request("DELETE", f"/api/repositories/{repo.id}/owners/{ann_id}", headers={"If-Match": "1"})
+            self.assertEqual(removed.status, 200, removed.body)
+            self.assertEqual([o["name"] for o in removed.json()["owners"]], ["Ben"])
         deleted = self.call(admin, self.admin, "DELETE", f"/api/users/{ann_id}")
         self.assertEqual(deleted.status, 204, deleted.body)
         with SessionLocal() as db:

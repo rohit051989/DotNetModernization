@@ -9,6 +9,7 @@ import type { ConversionEntry, ConversionInstruction, ConversionState, Conversio
 import type { Toolchain } from '../../types/toolchain'
 import { RepositoryConversionSection } from './RepositoryConversionSection'
 import { ModePicker } from './ConversionModeChoice'
+import { useIsAdmin, useMyUserId } from '../../auth/AuthContext'
 import { ExtensionsSection } from './ExtensionsSection'
 import { StagesSection } from './StagesSection'
 import { ToolchainNotice } from './ToolchainNotice'
@@ -216,6 +217,29 @@ function supersededWhy(by: NonNullable<ConversionEntry['superseded_by']>): strin
   return parts.join(' and ') || by.reason
 }
 
+/** Whose conversions a group holds and where: "Ann's conversions on PC-17". */
+function groupLabel(entry: ConversionEntry): string {
+  const who = entry.owner_name ? `${entry.owner_name}'s conversions` : 'Conversions'
+  return entry.machine ? `${who} on ${entry.machine}` : who
+}
+
+/** The acting owner's conversions on this machine first, then each other owner and machine, newest number first. */
+function grouped(entries: ConversionEntry[], actingOwner: string | null | undefined): ConversionEntry[] {
+  const key = (e: ConversionEntry) => `${e.owner_user_id ?? ''}|${e.machine ?? ''}`
+  const newest = new Map<string, number>()
+  for (const e of entries) newest.set(key(e), Math.max(newest.get(key(e)) ?? 0, e.number))
+  const mine = (e: ConversionEntry) => (!e.held_on && !!actingOwner && e.owner_user_id === actingOwner ? 0 : 1)
+  return [...entries].sort((a, b) => mine(a) - mine(b) || (newest.get(key(b)) ?? 0) - (newest.get(key(a)) ?? 0)
+    || key(a).localeCompare(key(b)) || b.number - a.number)
+}
+
+/** The repository's own Claude Code files, named: "CLAUDE.md and its .claude/ folder (settings, commands, agents,
+ * skills)". */
+function ownClaudeContext(found: string[]): string {
+  const named = found.map((p) => (p === '.claude/' ? '.claude/ folder (settings, commands, agents, skills)' : p))
+  return named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : named[0]
+}
+
 /** An extension's conversion mode: anything but both engines' (ai-assistant) and every input set (mixed). */
 function extensionMode(mode: string | undefined): string | null {
   return mode && mode !== 'mixed' && mode !== 'ai-assistant' ? mode : null
@@ -420,8 +444,9 @@ function ConversionCard({
         )}
         {entry.own_claude_context && entry.own_claude_context.length > 0 && (
           <p className="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800" data-testid="own-claude-context">
-            The repository has its own {entry.own_claude_context.join(', ')}: kept unchanged, and Claude Code reads it during the
-            run of {entry.mode_name ?? entry.mode}. Check it says nothing that contradicts the conversion’s inputs.
+            The repository has its own {ownClaudeContext(entry.own_claude_context)}: kept unchanged, and Claude Code reads
+            {entry.own_claude_context.length > 1 ? ' them' : ' it'} during the run of {entry.mode_name ?? entry.mode}. Check
+            {entry.own_claude_context.length > 1 ? ' they say' : ' it says'} nothing that contradicts the conversion’s inputs.
           </p>
         )}
         {entry.one_engine && (
@@ -602,6 +627,8 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
   const [busy, setBusy] = useState(false)
   const [showSuperseded, setShowSuperseded] = useState(false)
   const [removing, setRemoving] = useState<ConversionEntry | null>(null)
+  const isAdmin = useIsAdmin()
+  const me = useMyUserId()
 
   const load = useCallback(() => {
     listConversions(repositoryId)
@@ -677,9 +704,25 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
   // Conversion modes (36-COPILOT-ENHANCED-CONVERSION Part Q): shown when configured; asked with several.
   const modesOn = (data.modes ?? []).length > 0
   const asksMode = (data.modes ?? []).length > 1
-  // A scope change keeps the conversion it supersedes: the current ones first, the superseded ones listed apart.
-  const current = data.conversions.filter((c) => !c.superseded_by)
-  const superseded = data.conversions.filter((c) => !!c.superseded_by)
+  // A scope change keeps the conversion it supersedes: the current ones first, the superseded ones listed apart. Each
+  // is grouped by its owner and machine, the acting owner's on this machine first (app.repositories.owners).
+  const current = grouped(data.conversions.filter((c) => !c.superseded_by), data.acting_owner)
+  const superseded = grouped(data.conversions.filter((c) => !!c.superseded_by), data.acting_owner)
+  // A conversion is its owner's, on its machine: they (or an admin) act on it there, even once no longer an owner.
+  const entryRefusal = (entry: ConversionEntry): string | null => {
+    if (entry.held_on) return `Conversion ${entry.number} is ${entry.held_on}: open it from the platform there to act on it.`
+    if (me === null) return refusal                   // not signed in here (a component test): the repository's rule
+    if (isAdmin || entry.owner_user_id === me) return null
+    return `Conversion ${entry.number} is ${entry.owner_name ? `${entry.owner_name}'s` : 'another owner’s'}: only they or an admin may act on it.`
+  }
+  const heading = (entry: ConversionEntry, i: number, list: ConversionEntry[]) =>
+    (data.conversions.some((c) => c.owner_user_id !== entry.owner_user_id || c.machine !== entry.machine)
+      && (i === 0 || list[i - 1].owner_user_id !== entry.owner_user_id || list[i - 1].machine !== entry.machine)) ? (
+      <p className="pt-1 text-xs font-medium text-neutral-600" data-testid="conversion-group">
+        {groupLabel(entry)}
+        {entry.held_on ? ` — read-only here, as that machine last published them${entry.published_at ? ` (${when(entry.published_at)})` : ''}` : ''}
+      </p>
+    ) : null
   const neverRun = data.superseded?.never_run ?? superseded.filter((c) => c.state === 'prepared').length
   const removed = data.superseded?.removed ?? superseded.filter((c) => c.state === 'removed').length
   // A removal acts on the worktree, which only the repository's machine has.
@@ -741,6 +784,12 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
           Conversion {next.number} would start from <span className="font-mono">{from}</span>
           {subject}, the commit discovery scans first.
         </span>
+        {data.acting_owner && data.has_conversion_here === false && (
+          <span className="text-xs text-neutral-500" data-testid="no-conversion-here">
+            You have no conversion of this repository on this machine: a rescan, a scope change and Start the next
+            conversion each run the full discovery on your clone and prepare the next number.
+          </span>
+        )}
       </div>
       <ToolchainNotice toolchain={toolchain} />
       {message && <p className="text-xs text-neutral-600">{message}</p>}
@@ -753,21 +802,23 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
       >
         {(visible) => (
           <div className="space-y-2">
-            {visible.map((entry) => (
+            {visible.map((entry, i) => (
+              <div key={entry.number} className="space-y-2">
+              {heading(entry, i, visible)}
               <ConversionCard
-                key={entry.number}
                 repositoryId={repositoryId}
                 entry={entry}
                 refreshToken={refreshToken}
                 defaultOpen={entry === current[0]}
                 verifyBusy={busy || running(data.verification_job)}
                 onVerify={onVerify}
-                refusal={refusal}
+                refusal={entryRefusal(entry)}
                 assistants={data.assistants && Object.keys(data.assistants).length > 0 ? data.assistants : ENGINE_NAMES}
                 onChanged={load}
-                older={!!last && last.status === 'failed' && !!last.at && !!entry.prepared_at && new Date(entry.prepared_at) < new Date(last.at)}
+                older={!entry.held_on && !!last && last.status === 'failed' && !!last.at && !!entry.prepared_at && new Date(entry.prepared_at) < new Date(last.at)}
                 modesOn={modesOn}
               />
+              </div>
             ))}
           </div>
         )}
@@ -787,21 +838,23 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
             <LimitedList items={superseded} name={(entry) => [`Conversion ${entry.number}`, entry.branch]} noun="conversions">
               {(visible) => (
                 <div className="space-y-2 opacity-90">
-                  {visible.map((entry) => (
+                  {visible.map((entry, i) => (
+                    <div key={entry.number} className="space-y-2">
+                    {heading(entry, i, visible)}
                     <ConversionCard
-                      key={entry.number}
                       repositoryId={repositoryId}
                       entry={entry}
                       refreshToken={refreshToken}
                       defaultOpen={false}
                       verifyBusy={busy || running(data.verification_job)}
                       onVerify={onVerify}
-                      refusal={refusal}
+                      refusal={entryRefusal(entry)}
                       assistants={data.assistants && Object.keys(data.assistants).length > 0 ? data.assistants : ENGINE_NAMES}
                       onChanged={load}
-                      onRemove={removable ? setRemoving : undefined}
+                      onRemove={removable && !entry.held_on ? setRemoving : undefined}
                       modesOn={modesOn}
                     />
+                    </div>
                   ))}
                 </div>
               )}

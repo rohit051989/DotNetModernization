@@ -1,4 +1,5 @@
 import { api } from './client'
+import type { RepositoryOwnerEntry } from '../types/repositories'
 
 export interface User {
   id: string
@@ -131,10 +132,23 @@ export function listOnline() {
   return api.get<OnlineEntry[]>('/api/platform/online')
 }
 
-/** Admins only. null leaves the repository with no owner (admins only act on it). */
-export function assignOwner(repositoryId: string, ownerUserId: string | null) {
-  return api.put<{ repository_id: string; owner_user_id: string | null; owner_name: string | null }>(
-    `/api/repositories/${encodeURIComponent(repositoryId)}/owner`,
-    { owner_user_id: ownerUserId },
+/** What adding or removing an owner did: the owners after it and the list's version. */
+export interface OwnersChanged {
+  repository_id: string
+  owners: RepositoryOwnerEntry[]
+  version: number
+  changed: boolean
+  note: string
+}
+
+/** Admins only: adds an owner. `version`: the owner list's version as shown. */
+export function addOwner(repositoryId: string, userId: string, version: number) {
+  return api.post<OwnersChanged>(`/api/repositories/${encodeURIComponent(repositoryId)}/owners`, { user_id: userId }, { version })
+}
+
+/** Admins only: removes an owner; the last may go, leaving the repository ownerless and read-only. */
+export function removeOwner(repositoryId: string, userId: string, version: number) {
+  return api.delete<OwnersChanged>(
+    `/api/repositories/${encodeURIComponent(repositoryId)}/owners/${encodeURIComponent(userId)}`, { version },
   )
 }

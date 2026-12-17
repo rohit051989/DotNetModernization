@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.auth import machine
 from app.engine import engines, modes
+from app.repositories import owners
 
 
 def _verification(rec: dict, s: dict) -> dict | None:
@@ -98,7 +99,7 @@ def local_snapshot(repo: models.Repository) -> dict:
     from app.steps.conversion_preparation import LAST_PREPARE
 
     entries = []
-    for rec in reversed(convert.records(repo.engagement_id, repo.slug)):
+    for rec in reversed(convert.here_records(repo.engagement_id, repo.slug)):
         s = convert.status(rec)
         runbook = Path(rec["runbook"])
         entries.append({
@@ -142,6 +143,10 @@ def local_snapshot(repo: models.Repository) -> dict:
             # A superseded conversion nobody ran, removed from the Conversion tab (app.engine.convert.remove_superseded):
             # {by, on, at, worktree, branch}; its record stays.
             "removed": rec.get("removed"),
+            # Whose it is and the machine its files are on (app.repositories.owners): a record from before several
+            # owners belongs to the repository's owner from then, on this machine.
+            "owner_user_id": owners.owner_of(repo, rec), "owner_name": (rec.get("owner") or {}).get("name"),
+            "machine": rec.get("machine") or machine.hostname(),
             # The scope it was prepared with (36-COPILOT-ENHANCED-CONVERSION Part O): kept once it has been run.
             "scope": {"left_out": len((rec.get("scope") or {}).get("excluded") or []),
                       "projects": (rec.get("scope") or {}).get("projects"),
@@ -176,11 +181,19 @@ def check_stages(db: Session, repo: models.Repository) -> None:
 
 
 def publish(db: Session, repo: models.Repository, snapshot: dict | None = None) -> dict:
-    """Stores this machine's view of the repository's conversions, when it differs from what is stored. The caller
+    """Stores this machine's view of the repository's conversions, when it differs from what is stored: one row per
+    machine, so each owner's machine publishes its own. Each conversion here gets its number's row
+    (app.engine.numbers) if it has none yet. A machine with no conversion of the repository stores nothing. The caller
     commits."""
+    from app.engine import convert, numbers
+
     snapshot = snapshot if snapshot is not None else local_snapshot(repo)
-    row = db.get(models.ConversionResult, repo.id)
+    host = machine.hostname()
+    row = db.get(models.ConversionResult, (repo.id, host))
     conversions = {"entries": snapshot["entries"], "next": snapshot["next"]}
+    numbers.register(db, repo, convert.here_records(repo.engagement_id, repo.slug), host)
+    if row is None and not snapshot["entries"]:
+        return snapshot
     if row is None:
         db.add(models.ConversionResult(repository_id=repo.id, conversions=conversions,
                                        last_prepare=snapshot["last_prepare"], published_host=machine.hostname()))
@@ -192,12 +205,22 @@ def publish(db: Session, repo: models.Repository, snapshot: dict | None = None) 
     return snapshot
 
 
-def stored_snapshot(db: Session, repo: models.Repository) -> tuple[dict, models.ConversionResult | None]:
-    """What the owner's machine last published, or nothing yet."""
-    row = db.get(models.ConversionResult, repo.id)
-    if row is None:
-        return {"entries": [], "next": {"starts_from": None, "starts_from_subject": None}, "last_prepare": None}, None
-    return {**row.conversions, "last_prepare": row.last_prepare}, row
+def stored_snapshot(db: Session, repo: models.Repository, *, except_host: str | None = None) -> tuple[dict, list]:
+    """What every machine (but `except_host`) last published, merged: each entry carries the machine it is on
+    (`machine`) and when that machine published it (`published_at`); newest number first. Returns (snapshot, rows)."""
+    rows = [r for r in db.query(models.ConversionResult).filter(models.ConversionResult.repository_id == repo.id)
+            .order_by(models.ConversionResult.published_at.desc())
+            if except_host is None or not machine.same(r.published_host or "", except_host)]
+    entries = []
+    for row in rows:
+        for entry in (row.conversions or {}).get("entries") or []:
+            entries.append({**entry, "machine": entry.get("machine") or row.published_host or None,
+                            "published_at": row.published_at.isoformat() if row.published_at else None})
+    entries.sort(key=lambda e: e["number"], reverse=True)
+    latest = rows[0] if rows else None
+    return {"entries": entries,
+            "next": (latest.conversions or {}).get("next") if latest else {"starts_from": None, "starts_from_subject": None},
+            "last_prepare": latest.last_prepare if latest else None}, rows
 
 
 def publish_after_step(db: Session, repo: models.Repository) -> None:

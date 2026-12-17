@@ -204,8 +204,9 @@ export function RepositoryDetailPage({
       showToast('success', 'Rescan launched.')
       refreshLocal()
       onChanged()
-    } catch {
-      showToast('error', 'Could not launch a rescan.')
+    } catch (err) {
+      // A rescan scans the person's own clone on this machine: without one recorded, the server says how to record it.
+      showToast('error', err instanceof ApiError ? err.message : 'Could not launch a rescan.')
     } finally {
       setBusy(false)
     }
@@ -743,6 +744,9 @@ export function RepositoryDetailPage({
     'rounded border border-neutral-300 px-2.5 py-1 text-xs text-neutral-700 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50'
   // Read-only unless this person owns it (or is an admin), on the machine it was registered on: the backend's words.
   const refusal = repo.can_act === false ? (repo.cannot_act_reason ?? 'Only its owner or an admin may do this.') : null
+  // Deleting is an admin's, and only once the repository has no owner (app.repositories.owners).
+  const deleteRefusal = !isAdmin ? ADMIN_ONLY : (repo.owners ?? []).length > 0
+    ? 'Remove every owner first: a repository with an owner cannot be deleted.' : null
   const ownerRefusal = repo.cannot_edit_reason ?? null
 
   return (
@@ -790,8 +794,8 @@ export function RepositoryDetailPage({
                 <button
                   type="button"
                   onClick={() => setShowDeleteConfirm(true)}
-                  disabled={busy || !!refusal}
-                  title={refusal ?? undefined}
+                  disabled={busy || !!deleteRefusal}
+                  title={deleteRefusal ?? undefined}
                   className="rounded border border-red-300 px-2.5 py-1 text-xs text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Delete

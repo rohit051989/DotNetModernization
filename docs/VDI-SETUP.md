@@ -1278,11 +1278,13 @@ person signs out, or after `SESSION_IDLE_MINUTES` without use (240 by default, "
 | **admin** | Everything: the master catalog, users, engagements, decisions, confirmations, workflow administration, and every repository |
 | **developer** | Register repositories, and act on the ones they own. Everything else is read-only |
 
-**Owners.** Whoever registers a repository owns it. Only its owner, or an admin, may rescan it, edit it, prepare and
-verify its conversions, or delete it, and those that touch its folder only from the machine it was registered on (its
-folder and run output are there). Everyone else sees it read-only: the repository page names the owner and disables
-those actions, saying why. The backend enforces the same rules for every call, whatever the UI shows. A repository
-registered before sign-in existed has **no owner** until an admin assigns one; until then only admins act on it.
+**Owners.** Whoever registers a repository is its first owner; an admin adds more, and removes them ("Owners of a
+repository", below). An owner, or an admin acting as its first owner, may rescan it, edit it, save their own scope and
+start their own conversions, from their own clone on their own machine. A conversion is its owner's: they (or an
+admin) open it, run its stages and verify it from the machine its files are on, even after they stop being an owner.
+Everyone else sees it read-only: the repository page names the owners and disables those actions, saying why. The
+backend enforces the same rules for every call, whatever the UI shows. A repository with **no owner** is read-only for
+everyone until an admin adds one; only then can it be deleted.
 
 **Asking for access.** Someone not registered starts their own platform and, on its sign-in page, chooses **Request
 access**: they give their full name and choose a password (12 characters or more). Their Windows account and machine
@@ -1337,8 +1339,9 @@ cannot be removed: disable them instead.
 
 - **Disable** takes effect at once: their open sessions end, and signing in is refused with "Your account is
   disabled: ask an admin to enable it". Their history and the repositories they own stay; the confirmation lists
-  those, and you may give any of them a new owner at any time (**Assign** on its page). **Enable** restores access.
-- **Delete** is refused while they own a repository: the refusal lists each one, to be given a new owner first.
+  those, and you may add another owner to any of them, or remove them as one, at any time (on its page). **Enable**
+  restores access.
+- **Delete** is refused while they own a repository: the refusal lists each one, to remove them from first.
   Afterwards the activity record still shows their name against everything they did.
 - Nobody disables or deletes themselves, and nobody disables or deletes the last admin.
 
@@ -1352,16 +1355,43 @@ disable and enable.
 Every request, approval, rejection, promotion, disabling, enabling, deletion and removed machine is recorded with who
 and when ("Who did what", below).
 
-**Assigning owners** (admins): on a repository's page, **Assign** (or **Change**) beside its owner; or list the
-repositories and their owners, those with none first, and assign one:
+**Adding and removing owners** (admins): on a repository's page, **Add owner** beside its owners, and **×** on an
+owner to remove them; or list the repositories and their owners, those with none first, and change them:
 
 ```powershell
 cd C:\MP\client\modernization-platform\backend; .venv\Scripts\python.exe -m app.users owners
 ```
 
 ```powershell
-cd C:\MP\client\modernization-platform\backend; .venv\Scripts\python.exe -m app.users assign-owner --engagement client-a --repository orderservice --login asmith
+cd C:\MP\client\modernization-platform\backend; .venv\Scripts\python.exe -m app.users add-owner --engagement client-a --repository orderservice --login asmith
 ```
+
+```powershell
+cd C:\MP\client\modernization-platform\backend; .venv\Scripts\python.exe -m app.users remove-owner --engagement client-a --repository orderservice --login asmith
+```
+
+### Owners of a repository
+
+A repository has a set of owners. Each owner works from their own clone, on their own machine:
+
+- **Their own scope.** Each owner has their own conversion scope (the owner from before several owners keeps the
+  repository's scope; a new owner starts with every project). Saving it works as before, per owner.
+- **Their own conversions.** A rescan, a scope change and **Start the next conversion** act on the acting owner's
+  conversions only: a new conversion supersedes only that owner's previous one, never another owner's. Numbers come
+  from the database, unique across every owner and machine, and each conversion records its owner, machine and the
+  clone it was prepared from. The Conversion tab groups them by owner and machine, yours first; another machine's are
+  shown read-only, as that machine last published them.
+- **Shared discovery.** Discovery results are shared: a rescan scans the acting owner's clone, and the repository's
+  checkout then names that clone. A scope change whose latest discovery came from another clone or commit is refused,
+  with the offer to rescan.
+- **A new owner, or a new machine.** With no conversion of yours on this machine, a rescan, a scope change and **Start
+  the next conversion** each run the full discovery and prepare the next number (asking the conversion mode where
+  several are configured). First record your clone's folder on the repository's page (**Your clone**): without one,
+  each says so and does nothing. Worktrees left on another machine stay there.
+- **A removed owner** can no longer rescan, change their scope or start a conversion; their conversions stay theirs, to
+  open, run the stages of and verify, from their machine.
+- **No owner.** Removing the last owner leaves the repository read-only for everyone; only an admin may add an owner
+  or delete it. Deleting a repository is refused while it has any owner.
 
 **Command-line tools** act as the registered user whose Windows account and machine run them, and refuse otherwise:
 registering and rescanning repositories, creating engagements, deletions, time limits, the engine allowlist and the
@@ -1782,8 +1812,11 @@ there is recorded with the reason, within its own time limit.
 | Catalog page: **"N items edited on this installation"** | Catalog items were edited in the UI here, so they differ from the catalog files the platform was updated with | Nothing is broken. The platform folder changes only through updates, so these are never exported into it or committed. To have them in the platform for everyone, **Download the edited items** (or run the command the page shows) and send the files to us |
 | Sign-in: **"This account is not registered for this machine (...) — ask the admin."** | The machine's name is not among the person's machines | An admin adds it: Users tab, or `python -m app.users set --login <name> --host <machine>` (every machine they use) |
 | Sign-in: **"This account is registered for the Windows account ..., and this platform runs as ..."** | The platform was started under another Windows account than the person's, or someone is signing in on another person's platform | Each person signs in only on the platform running under their own Windows account. If their account changed, an admin updates it ("Users and sign-in") |
-| A button is disabled: **"Only this repository's owner, ..., or an admin may do this."** | The repository is someone else's | Ask its owner, or an admin to change its owner ("Users and sign-in") |
-| **"This repository was registered on ...: its folder and run output are on that machine"** | Rescans, conversions and deletion touch the repository's folder, which is on the machine that registered it | Do it from the platform on that machine |
+| A button is disabled: **"Only this repository's owners (...) or an admin may do this."** | The repository is someone else's | Ask an owner, or an admin to add you as an owner ("Owners of a repository") |
+| **"You have no clone of ... recorded on ..."** | A rescan, a scope change or a new conversion scans your own clone, on your machine | Record your clone's folder on the repository's page (**Your clone**), then try again |
+| **"Conversion N's files are on ...: act on it from the platform there"** | A conversion's worktree is on the machine it was prepared on | Do it from the platform on that machine |
+| **"Not deleted: ... still has owners"** | A repository with an owner cannot be deleted | An admin removes every owner first ("Owners of a repository") |
+| **"This repository was registered on ...: its folder and run output are on that machine"** | Verify path, the npm baseline run and the path classification's LLM steps use the checkout the latest discovery scanned, on its machine | Do it from the platform on that machine |
 | **"Not saved: someone else changed ... first"** | Two people edited the same record; the other saved first | Reload, and make the change again: nothing was overwritten |
 | A command: **"No user is registered for the Windows account ..."** | Command-line tools act as the registered user running them | Register the person ("Users and sign-in"), with this machine |
 | The backend: **"Another Modernization Platform backend is already running on this machine"** | A second backend on the same machine | Use the one running, or stop it first ("More than one person", "A stale heartbeat") |
@@ -1958,6 +1991,16 @@ doing after an update besides bootstrap: a rescan, a package your mirror must ca
 hand. Everything else an update brings, bootstrap applies by itself. Apply every entry newer than the commit you
 had (`previousCommit` in `PLATFORM_SOURCE.json` after the update; in our own installs, the commit before step 5 of
 the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of releases 2 to 7, which are named so.
+
+#### 2026-12-18, (commit "Several owners per repository"): nothing to do
+
+Update, bootstrap and restart the backend. Bootstrap migrates the owners: each repository's owner becomes its first
+owner, keeps the repository's conversion scope as their own, and keeps every conversion, which stays theirs; a
+repository with no owner stays read-only until an admin adds one. Each machine publishes its own conversions from its
+next read; their numbers are then kept in the database, and new ones continue from the highest. From now on an admin
+adds and removes owners ("Owners of a repository"; `add-owner` and `remove-owner` replace `assign-owner`), and deleting
+a repository is an admin's, refused while it has any owner. An owner who works on another machine records their clone
+there first.
 
 #### 2026-12-17, (commit "Conversion modes"): nothing to do; optionally set `CONVERSION_MODES`
 
@@ -2656,7 +2699,8 @@ After updating and running bootstrap, nobody can use the platform until these ar
    also need the person running them to be registered.
 3. **Assign owners to existing repositories.** Repositories registered before this update have no owner, so only
    admins can rescan them, prepare and verify their conversions, or delete them, until an admin assigns one: on each
-   repository's page (**Assign**), or `python -m app.users owners`, then `python -m app.users assign-owner` for each.
+   repository's page (**Add owner**), or `python -m app.users owners`, then `python -m app.users add-owner` for each
+   (`assign-owner` until 2026-12-18).
    Preflight says how many have none.
 
 Nothing else needs doing: existing data is kept, earlier actions are recorded as made "before sign-in", `backend\.env`

@@ -67,6 +67,8 @@ class NextConversionScopeOut(BaseModel):
 
 
 class ScopeOut(BaseModel):
+    owner: dict | None = Field(None, description="Whose scope this is ({userId, name}): each owner has their own; the "
+                                                 "person's own when they own the repository, else its first owner's.")
     version: int = Field(description="0 when no scope was ever saved: every project is in scope.")
     saved: ScopeSavedOut | None = None
     treatment: str
@@ -105,20 +107,45 @@ class ScopeSavedResultOut(BaseModel):
                         "whose tests verification cannot run.")
 
 
+def _acting(db: Session, repository):
+    """(owner, their clone here or None, whether they have a conversion on this machine) for the person acting
+    (app.repositories.owners)."""
+    from app.auth import actor as actors
+    from app.repositories import owners
+
+    person = actors.current()
+    owner = owners.acting(db, repository, person)
+    try:
+        checkout = owners.checkout_here(db, repository, person)
+    except owners.NoCheckout:
+        checkout = None
+    return owner, checkout, owners.has_conversion_here(repository, owner)
+
+
 def _on_save(db: Session, repository) -> NextConversionScopeOut:
-    from app.routers import conversion
+    """What saving the acting owner's changed scope would do: their next conversion, superseding their latest one on
+    this machine, from the latest discovery results; or, with no conversion of theirs here, a full discovery first."""
+    from app.engine import convert, numbers
     from app.scope import change
 
-    snapshot, _ = conversion._snapshot(db, repository)
-    latest = (snapshot.get("entries") or [None])[0]
-    number = latest["number"] + 1 if latest else 1
-    # Only the repository's machine can tell (its checkout, its jobs); elsewhere nobody can save it anyway.
-    refused = change.refusal(db, repository) if conversion._held_on(db, repository) is None else None
-    if latest is None:
-        note = f"Saving a changed scope prepares conversion {number}, the first, with it."
+    owner, checkout, here = _acting(db, repository)
+    local = max((r["number"] for r in convert.records(repository.engagement_id, repository.slug)), default=0)
+    number = numbers.next_number(db, repository.id, local)
+    latest = (convert.owner_records(repository, owner) or [None])[-1] if owner else None
+    if checkout is None:
+        refused = ("Not saved: you have no clone of this repository recorded on this machine. Record your clone's folder "
+                   "on the repository's page (Your clone) first.")
+    elif here:
+        refused = change.refusal(db, repository, checkout=checkout)
+    else:
+        refused = (f"Not saved: Discovery of this repository is running. Save the scope once it ends."
+                   if change._running(db, repository.id) else None)
+    if not here:
+        note = (f"You have no conversion of this repository on this machine: saving a changed scope runs the full "
+                f"discovery on your clone, then prepares conversion {number} with it.")
     else:
         note = (f"Saving a changed scope prepares conversion {number}, on its own branch and worktree, from the latest "
-                f"discovery results; conversion {latest['number']} is kept as it is, marked superseded.")
+                f"discovery results; your conversion {latest['number']} is kept as it is, marked superseded.")
     return NextConversionScopeOut(prepares=number, supersedes=latest["number"] if latest else None, refused=refused,
                                   note=note + (f" {refused}" if refused else ""))
 
@@ -166,20 +193,43 @@ def save_scope(
     except modes.Unavailable as unavailable:
         raise error(422, f"Not saved: {unavailable}.", field="mode", code="MODE") from None
 
+    owner, checkout, here = _acting(db, repository)
+    if checkout is None:
+        raise error(409, "Not saved: you have no clone of this repository recorded on this machine. Record your clone's "
+                         "folder on the repository's page (Your clone), then save again: your conversions are prepared "
+                         "from it.", code="CLONE_PATH")
+
     def guard():
         # Checked again under the save's lock, before anything is written: a changed scope is never saved without
-        # the conversion it prepares.
-        if refused := change.refusal(db, repository):
+        # the conversion it prepares. With no conversion of the owner's here, a full discovery runs first: only a
+        # running job refuses.
+        refused = change.refusal(db, repository, checkout=checkout) if here else (
+            "Not saved: Discovery of this repository is running. Save the scope once it ends."
+            if change._running(db, repository.id) else None)
+        if refused:
             db.rollback()
             raise error(409, refused, code=change.REFUSED)
 
     then = f"conversion {on_save.prepares} to be prepared" + (
         f", superseding conversion {on_save.supersedes}" if on_save.supersedes is not None else "")
-    saved = service.save(db, repository, payload.excluded, payload.reason, if_match, guard=guard, then=then)
+    saved = service.save(db, repository, payload.excluded, payload.reason, if_match, guard=guard, then=then,
+                         owner_user_id=owner)
     if saved["unchanged"]:
         return ScopeSavedResultOut(**saved, note="Nothing saved: the same projects as the current scope, so no "
                                                  "conversion is created.")
     modes.remember(db, repository, mode, why="for a scope change")
+    if not here:
+        # No conversion of the owner's on this machine: the full discovery on their clone, then their next conversion.
+        from app.repositories import service as repositories
+
+        conversion.discover_from_own_clone(db, repository)
+        token = repositories.start_rescan(repository)
+        job = conversion._launch(db, background_tasks, conversion._DISCOVERY_JOB, {
+            "engagement_id": repository.engagement_id, "repository_id": str(repository.id), "ingest_token": token,
+            "prepare_conversion": True, "new_conversion": True})
+        return ScopeSavedResultOut(**saved, conversion=on_save.prepares, supersedes=None, prepare_job_execution_id=job,
+                                   note=f"Saved. Discovery runs on your clone, then conversion {on_save.prepares} is "
+                                        "prepared with this scope.")
     job = conversion._launch(db, background_tasks, change.JOB, {
         "engagement_id": repository.engagement_id, "repository_id": str(repository.id),
         "scope_version": str(saved["version"]), "run_token": str(uuid.uuid4())})

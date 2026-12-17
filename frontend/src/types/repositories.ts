@@ -43,12 +43,19 @@ export interface RepositorySummary {
   /** git's latest progress line while the repository is cloned or fetched (ingest_status 'cloning'). */
   clone_progress: string | null
   ingest_error: string | null
-  /** Who registered it, and so owns it; null for one registered before sign-in existed, until an admin assigns one. */
+  /** Its first owner; null for a repository with no owner (read-only until an admin adds one). */
   owner_user_id?: string | null
+  /** Its owners' names, joined. */
   owner_name?: string | null
-  /** The machine it was registered on: its folder and run output are there. */
+  /** Its owners, first added first. */
+  owners?: RepositoryOwnerEntry[]
+  /** The owner list's version, for adding and removing an owner. */
+  owners_version?: number
+  /** The owner the signed-in person acts as: themselves when they own it, an admin its first owner. */
+  acting_owner_id?: string | null
+  /** The machine of the checkout the latest discovery scanned: its raw output is there. */
   registered_host?: string | null
-  /** Whether the signed-in person may rescan it, prepare and verify its conversions, or delete it. */
+  /** Whether the signed-in person may rescan it, save their scope and start their conversions. */
   can_act?: boolean
   /** Why not, in the backend's words, shown on the disabled actions. */
   cannot_act_reason?: string | null
@@ -208,4 +215,15 @@ export interface WorkflowCapabilities {
     test_coverage: boolean
     risk_tier: boolean
   }
+}
+
+/** One owner of a repository: an owner rescans it, saves their own scope and prepares their own conversions, from their
+ * own clone on their own machine. */
+export interface RepositoryOwnerEntry {
+  user_id: string
+  name: string | null
+  login: string | null
+  added_by: string | null
+  added_on: string | null
+  added_at: string | null
 }

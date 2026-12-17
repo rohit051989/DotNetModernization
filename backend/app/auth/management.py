@@ -29,7 +29,8 @@ def owned_repositories(db: Session, user: models.User) -> list[tuple[models.Repo
     """The repositories the user owns (not deleted), each with its engagement's name, by engagement and name."""
     rows = (db.query(models.Repository, models.Engagement.client_name)
             .join(models.Engagement, models.Engagement.id == models.Repository.engagement_id)
-            .filter(models.Repository.owner_user_id == user.id, models.Repository.deleted_at.is_(None))
+            .join(models.RepositoryOwner, models.RepositoryOwner.repository_id == models.Repository.id)
+            .filter(models.RepositoryOwner.user_id == user.id, models.Repository.deleted_at.is_(None))
             .order_by(models.Engagement.client_name, models.Repository.name).all())
     return [(repository, engagement) for repository, engagement in rows]
 
@@ -80,8 +81,8 @@ def delete(db: Session, user: models.User, admin: actors.Actor) -> None:
     _check(db, user, admin, "delete")
     owned = owned_repositories(db, user)
     if owned:
-        raise Refused(f"{user.name} owns {len(owned)} repositor{'y' if len(owned) == 1 else 'ies'}: assign each a new "
-                      f"owner first: {describe_owned(owned)}.", "OWNS_REPOSITORIES")
+        raise Refused(f"{user.name} owns {len(owned)} repositor{'y' if len(owned) == 1 else 'ies'}: remove them as an "
+                      f"owner of each first: {describe_owned(owned)}.", "OWNS_REPOSITORIES")
     activity.record(db, "delete_user", "user", str(user.id),
                     f"Deleted {user.name} ({user.login}, {user.windows_account})", actor=admin)
     db.delete(user)

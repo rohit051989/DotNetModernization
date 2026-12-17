@@ -288,12 +288,10 @@ class TwoMachines(unittest.TestCase):
                                 ("PUT", f"/api/repositories/{repository_id}")):
                 refused = bob.request(method, url, {"confirm": "x"} if method != "DELETE" else None)
                 self.assertEqual((refused.status, refused.code), (403, "NOT_ALLOWED"), (method, url, refused.body))
-        # Bob on his own machine is told it is the owner's: the same reason the UI shows on the disabled actions.
-        self.assertEqual(refused.message, "Only this repository's owner, Alice, or an admin may do this.")
+        # Bob is told it is its owners': the same reason the UI shows on the disabled actions. Deleting is an admin's.
+        self.assertEqual(refused.message, "Only this repository's owners (Alice) or an admin may do this.")
         with self.as_("bob", MACHINE_B):
-            self.assertEqual(seen.json()["cannot_act_reason"],
-                             f"This repository was registered on {MACHINE_A}: its folder and run output are on that "
-                             "machine, so do this from the platform there.")
+            self.assertEqual(seen.json()["cannot_act_reason"], "Only this repository's owners (Alice) or an admin may do this.")
         # Recorded: who registered and rescanned it, from which machine.
         with SessionLocal() as db:
             done = {(r.action, r.actor, r.hostname) for r in db.query(models.ActivityRecord)
@@ -309,28 +307,31 @@ class TwoMachines(unittest.TestCase):
             self.assertEqual(carol_here.post(f"/api/repositories/{repository_id}/rescan").status, 202)
         carol_there = self.signed_in("carol", MACHINE_C)
         with self.as_("carol", MACHINE_C):
+            # Elsewhere, a rescan scans the person's own clone on that machine: without one recorded there, it says so.
             refused = carol_there.post(f"/api/repositories/{repository_id}/rescan")
-            self.assertEqual(refused.code, "NOT_ALLOWED")
-            self.assertIn(f"registered on {MACHINE_A}", refused.message)
-            # Ownership is the admin's to assign, from any machine.
-            moved = carol_there.put(f"/api/repositories/{repository_id}/owner", {"owner_user_id": str(self.bob.id)})
-            self.assertEqual(moved.json()["owner_name"], "Bob")
+            self.assertEqual((refused.status, refused.code), (409, "CLONE_PATH"), refused.body)
+            self.assertIn(f"no clone of", refused.message)
+            # Owners are the admin's to add and remove, from any machine, version-checked.
+            version = carol_there.get(f"/api/repositories/{repository_id}").json()["owners_version"]
+            added = carol_there.request("POST", f"/api/repositories/{repository_id}/owners", {"user_id": str(self.bob.id)},
+                                        headers={"If-Match": str(version)})
+            self.assertEqual([o["name"] for o in added.json()["owners"]], ["Alice", "Bob"])
 
     def test_a_repository_from_before_sign_in_is_the_admins_until_one_assigns_an_owner(self):
         alice = self.signed_in("alice", MACHINE_A)
         repository_id = self.register(alice, "alice", MACHINE_A)
-        with SessionLocal() as db:                        # as the migration leaves an existing repository
-            repo = db.get(models.Repository, uuid.UUID(repository_id))
-            repo.owner_user_id, repo.registered_host = None, None
+        with SessionLocal() as db:                        # a repository with no owner, as before sign-in existed
+            db.query(models.RepositoryOwner).filter_by(repository_id=uuid.UUID(repository_id)).delete()
             db.commit()
         with self.as_("alice", MACHINE_A):
             refused = alice.post(f"/api/repositories/{repository_id}/rescan")
         self.assertEqual(refused.code, "NOT_ALLOWED")
-        self.assertIn("no owner yet", refused.message)
+        self.assertIn("has no owner", refused.message)
         carol = self.signed_in("carol", MACHINE_A)
         with self.as_("carol", MACHINE_A):
-            self.assertEqual(carol.put(f"/api/repositories/{repository_id}/owner",
-                                       {"owner_user_id": str(self.alice.id)}).status, 200)
+            self.assertEqual(carol.post(f"/api/repositories/{repository_id}/rescan").code, "NOT_ALLOWED")   # read-only
+            self.assertEqual(carol.request("POST", f"/api/repositories/{repository_id}/owners",
+                                           {"user_id": str(self.alice.id)}, headers={"If-Match": "0"}).status, 200)
         with self.as_("alice", MACHINE_A):
             self.assertEqual(alice.post(f"/api/repositories/{repository_id}/rescan").status, 202)
 
@@ -458,7 +459,8 @@ class TwoMachines(unittest.TestCase):
         with SessionLocal() as db:
             open_to_developers = {key for key in routes if policy.refusal(db, developer, key[0], key[1], {}) is None}
         # Without a repository to look at, an owner's route is not refused here: the guard checks the repository named.
-        self.assertEqual(open_to_developers, {k for k, rule in policy.RULES.items() if rule in (policy.ANY, policy.OWNER)})
+        self.assertEqual(open_to_developers, {k for k, rule in policy.RULES.items()
+                                              if rule in (policy.ANY, policy.OWNER, policy.CONVERSION_OWNER)})
 
 
 class CommandLineIdentity(unittest.TestCase):

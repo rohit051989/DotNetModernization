@@ -44,9 +44,12 @@ def _running(db: Session, repository_id) -> str | None:
     return None
 
 
-def refusal(db: Session, repository: models.Repository, *, running_ok: bool = False) -> str | None:
+def refusal(db: Session, repository: models.Repository, *, running_ok: bool = False, checkout: str | None = None,
+            host: str | None = None) -> str | None:
     """Why a new conversion must not be prepared from the latest discovery results now, ending with the offer of a
-    rescan; None when it may. `running_ok`: the caller is the preparation job itself."""
+    rescan; None when it may. `running_ok`: the caller is the preparation job itself. `checkout` and `host`: the acting
+    owner's clone and machine (app.repositories.owners): discovery results are shared per repository, so results that
+    came from another clone or machine are refused too."""
     from app.conversion import gitops
     from app.results import last_scan
 
@@ -60,6 +63,15 @@ def refusal(db: Session, repository: models.Repository, *, running_ok: bool = Fa
         return f"Not saved: {what} of this repository is running. Save the scope once it ends."
     if not repository.ingest_commit_sha or repository.last_scanned_at is None:
         return "Not saved: no discovery of this repository has completed, so there are no results to prepare from." + OFFER
+    if checkout is not None:
+        from app.auth import machine
+
+        here = host or machine.hostname()
+        same_host = bool(repository.registered_host) and machine.same(repository.registered_host, here)
+        if not same_host or Path(repository.local_path or "").resolve() != Path(checkout).resolve():
+            return (f"Not saved: the latest discovery scanned another clone ({repository.local_path} on "
+                    f"{repository.registered_host or 'another machine'}), not yours ({checkout} on {here}), so its results "
+                    "are not about the code your next conversion would start from." + OFFER)
     root = Path(repository.local_path or "")
     if not root.is_dir():
         return f"Not saved: the repository's folder {root} is not on this machine." + OFFER
@@ -81,10 +93,12 @@ def describe(change: dict) -> str:
     return f"scope changed on {day} by {change.get('by') or 'someone'}"
 
 
-def of_scope(db: Session, repository: models.Repository) -> dict:
+def of_scope(db: Session, repository: models.Repository, owner_user_id=None) -> dict:
     """The scope change a new conversion records: the saved scope's version, who saved it, from which machine, when
     and why, and how many projects it leaves out."""
-    scope = db.get(models.ConversionScope, repository.id)
+    from app.scope import service
+
+    scope = service.row(db, repository, owner_user_id)
     if scope is None:
         return {"version": 0, "by": None, "on": None, "at": None, "reason": None, "excluded": 0}
     return {"version": scope.version, "by": scope.saved_by_name, "on": scope.saved_on,

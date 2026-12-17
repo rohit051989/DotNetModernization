@@ -212,15 +212,19 @@ class CentralResults(unittest.TestCase):
             "verification": {"verdict": "PROVEN", "reasons": ["ok"], "verifiedAt": "2026-10-01", "tip": "def456",
                              "markdown": "# VERIFICATION", "current": True}}],
             "next": {"starts_from": "def456", "starts_from_subject": "work"}, "last_prepare": {"status": "prepared"}}
-        with mock.patch.object(conversions, "local_snapshot", return_value=snapshot):
-            with on(HOST_A):
-                here = conversion_router.list_conversions(self.repo.id, self.db)
-            with on(HOST_B):
-                there = conversion_router.list_conversions(self.repo.id, self.db)
-                current = conversion_router.get_current_conversion(self.repo.id, self.db)
+        nothing = {"entries": [], "next": {"starts_from": None, "starts_from_subject": None}, "last_prepare": None}
+        with on(HOST_A), mock.patch.object(conversions, "local_snapshot", return_value=snapshot):
+            here = conversion_router.list_conversions(self.repo.id, self.db)
+        with on(HOST_B), mock.patch.object(conversions, "local_snapshot", return_value=nothing):   # none of its own
+            there = conversion_router.list_conversions(self.repo.id, self.db)
+            current = conversion_router.get_current_conversion(self.repo.id, self.db)
         self.assertIsNone(here.held)
         self.assertEqual(there.held.held_on, "on Ann's machine (DEVBOX-A)")
-        self.assertEqual([e.model_dump() for e in there.conversions], [e.model_dump() for e in here.conversions])
+        # The same conversions, each marked with the machine it is on and when that machine published it: read-only there.
+        self.assertEqual(there.conversions[0].held_on, "on Ann's machine (DEVBOX-A)")
+        where = {"held_on", "machine", "published_at", "owner_name", "owner_user_id"}
+        self.assertEqual([e.model_dump(exclude=where) for e in there.conversions],
+                         [e.model_dump(exclude=where) for e in here.conversions])
         self.assertEqual(there.conversions[0].verification.markdown, "# VERIFICATION")
         self.assertEqual(current.runbook, "# Runbook")
 

@@ -330,6 +330,14 @@ export interface ConversionEntry {
   own_claude_context?: string[]
   /** {assistant: name} Verify offers for this conversion: its mode's, and the external tool's while enabled. */
   assistants?: Record<string, string>
+  /** Whose it is, and the machine its files are on. */
+  owner_user_id?: string | null
+  owner_name?: string | null
+  machine?: string | null
+  /** Set for a conversion on another machine ("on Ann's machine (PC-17)"): shown as that machine last published it,
+   * read-only here. */
+  held_on?: string | null
+  published_at?: string | null
 }
 
 /** One installation-specific extension's path of a conversion. */
@@ -489,4 +497,9 @@ export interface Conversions {
   modes?: ConversionMode[]
   /** The repository's last chosen mode, offered first; null when none was chosen. */
   mode_choice?: ConversionModeChoice | null
+  /** The owner the reader acts as, this machine, and whether that owner has a conversion on it: without one, a rescan,
+   * a scope change and Start the next conversion all run discovery and prepare the next number. */
+  acting_owner?: string | null
+  here?: string | null
+  has_conversion_here?: boolean
 }

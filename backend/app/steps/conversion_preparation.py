@@ -142,6 +142,26 @@ def _superseded(repository, number: int) -> dict | None:
     return None
 
 
+def acting_owner(db, repository, job_execution_id) -> str | None:
+    """The owner the person who queued this job acts as (app.repositories.owners): themselves when they own the
+    repository, an admin's the first owner; the repository's owner from before when the job names no one."""
+    import uuid
+
+    from app.auth import actor as actors
+    from app.repositories import owners
+
+    try:
+        execution = db.get(models.WfJobExecution, uuid.UUID(str(job_execution_id))) if job_execution_id else None
+    except ValueError:
+        execution = None
+    user = db.get(models.User, execution.queued_by_user_id) if execution is not None and execution.queued_by_user_id else None
+    person = actors.Actor(user_id=user.id, login=user.login, name=user.name, role=user.role,
+                          hostname=execution.queued_by_host) if user is not None else None
+    owner = owners.acting(db, repository, person) if person is not None else None
+    owner = owner or owners.legacy_owner(repository)
+    return str(owner) if owner else None
+
+
 def run(context: StepContext) -> StepResult:
     params = context.parameters
     if params.get("prepare_conversion", True) in (False, "false", "False", 0):
@@ -163,15 +183,18 @@ def run(context: StepContext) -> StepResult:
         if repository is None:
             return StepResult(exit_status="NOOP", exit_message=f"repository '{repository_id}' does not exist")
         change, previous = None, None
+        owner = acting_owner(db, repository, context.job_execution_id)
+        attempt["owner"] = owner
         if rescope:
             from app.scope import change as scope_change
 
             # The save checked this; the checkout may have moved since. Prepared from results about other code, never.
             if refused := scope_change.refusal(db, repository, running_ok=True):
                 raise scope_change_refused(refused.replace("Not saved: ", "Not prepared: ", 1))
-            change = scope_change.of_scope(db, repository)
+            change = scope_change.of_scope(db, repository, owner)
             attempt["scopeChange"] = change
-            previous = (convert.records(repository.engagement_id, repository.slug) or [{}])[-1].get("number")
+            # The owner's own latest conversion on this machine: a scope change never supersedes another owner's.
+            previous = (convert.owner_records(repository, owner) or [{}])[-1].get("number")
         _check_toolchain(db, repository)
         # A rescan's preparation refreshes an unrun conversion (keep); "Start the next conversion" and a scope change
         # always make a new one (next). A scope change reuses the latest discovery's package lookups, as it reuses the
@@ -179,7 +202,8 @@ def run(context: StepContext) -> StepResult:
         result = convert.prepare(db, repository.engagement_id, repository.slug,
                                  when_run="next" if attempt["newConversion"] else "keep",
                                  lookups_from_discovery=True,
-                                 cause="scope" if rescope else "next" if attempt["newConversion"] else "rescan")
+                                 cause="scope" if rescope else "next" if attempt["newConversion"] else "rescan",
+                                 owner_user_id=owner)
         step = result.get("packageStep") or {}
         attempt.update(status=result["action"], number=result.get("number"), branch=result.get("branch"),
                        message=result.get("reason") or (

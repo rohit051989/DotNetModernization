@@ -1047,6 +1047,33 @@ enabled; the backend leaves such a value out.
 - This replaces the per-repository conversion option of 2026-12-16, which no installation received. Its migration
   (`a3c5e7f9b2d4`) was applied, so it stays; its columns hold the last chosen mode.
 
+**Owners and machines (2026-12-18).** A repository has a set of owners (`app.repositories.owners`), each working from
+their own clone on their own machine.
+
+- **Whose conversion.** A preparation is for the acting owner: the person who started it when they own the repository,
+  else (an admin) its first owner. Only that owner's conversions on this machine are refreshed or superseded
+  (`convert.owner_records`); a new conversion supersedes only that owner's previous one. A record names its `owner`
+  {userId, name}, its `machine` and the `checkout` its worktree belongs to; one from before names none and is the
+  repository's owner's from then (`repositories.owner_user_id`, kept unchanged), on this machine.
+- **Numbers.** A new number is allocated from the database (`app.engine.numbers`, table `repository_conversions`):
+  the highest row, published entry or local record, plus one, taken under a lock on the repository's row and committed
+  at once, so numbers are unique across owners and machines, also when two prepare at once.
+- **Scope.** Each owner has their own (`conversion_scopes` gets `owner_user_id`; the owner from before keeps the
+  repository's scope, a new owner starts with every project). A preparation, a re-render and a verification read the
+  scope of the conversion's owner (`scope.service.as_owner`).
+- **Discovery.** Discovery results stay shared per repository. Before a discovery the acting owner starts, the
+  repository's checkout (`local_path`, `registered_host`) is pointed at their clone on this machine (`owners.point_at`),
+  so every step, the C# programs included, scans it; without a clone recorded there, a rescan, a scope change and
+  Start the next conversion stop with `409 CLONE_PATH`, saying how to record it. A scope change is refused when the
+  latest discovery came from another clone or commit, with the offer to rescan. With no conversion of the owner's on
+  this machine, all three run the full discovery and prepare the next number.
+- **Publishing.** Each machine publishes its own conversions (`conversion_results` is one row per repository and
+  machine); the Conversion tab shows this machine's from its files and every other machine's as last published,
+  marked with its owner and machine and read-only here.
+- **Rule 20, per engine.** GitHub Copilot: applied: its inputs say what they said, with the scope of the conversion's
+  owner. Claude Code: applied, the same. An extension's set: applied, the same; it is still built from GitHub Copilot's
+  rendering. Only whose scope is read changed; the content model and the parity test are unchanged.
+
 **Everything that holds for Copilot's inputs holds for Claude Code's:** the self-containedness and secret checks, the
 inputs manifest (`.claude/conversion/inputs-manifest.json`), exclusion from the diff, impact comparison and
 re-discovery (`.claude/` is engine state, like `.github/upgrades/`), and the attribution of changed files to the

@@ -228,13 +228,16 @@ describe('RepositoryDetailPage tabs', () => {
 
   it('someone else\'s repository is read-only, and every action says why', async () => {
     const why = "Only this repository's owner, Alice, or an admin may do this."
-    ownership.current = { owner_name: 'Alice', owner_user_id: 'u1', registered_host: 'DEVBOX-A', can_act: false, cannot_act_reason: why, cannot_edit_reason: why }
+    ownership.current = { owner_name: 'Alice', owner_user_id: 'u1', registered_host: 'DEVBOX-A', can_act: false, cannot_act_reason: why, cannot_edit_reason: why,
+      owners: [{ user_id: 'u1', name: 'Alice', login: 'alice', added_by: null, added_on: null, added_at: null }] }
     await open('/repositories/r')
-    for (const name of ['Rescan', 'Verify path', 'Edit', 'Delete']) {
+    for (const name of ['Rescan', 'Verify path', 'Edit']) {
       const button = screen.getByRole('button', { name })
       expect(button.hasAttribute('disabled')).toBe(true)
       expect(button.getAttribute('title')).toBe(why)
     }
+    // Deleting waits until it has no owner.
+    expect(screen.getByRole('button', { name: 'Delete' }).getAttribute('title')).toContain('Remove every owner first')
     expect(screen.getByTestId('read-only-note').textContent).toBe(`Read-only for you: ${why}`)
     expect(screen.getByText('Owner: Alice')).toBeTruthy()
     ownership.current = {}

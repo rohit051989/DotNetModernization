@@ -14,6 +14,7 @@ repository is converted yet: the engine (GitHub Copilot or Claude Code) does tha
 | What | Where |
 |---|---|
 | The conversion's mode | the Conversion tab (each conversion's mode, where modes are configured); `conversion.json` (`mode`, `modeName`, `modeChange`, `scopeChange`, `supersededBy`); no `mode`: "mixed" |
+| Whose conversion, and where | the Conversion tab (grouped by owner and machine); `conversion.json` (`owner`, `machine`, `checkout`): its owner, the machine its files are on, and the clone its worktree belongs to; none: the repository's owner from before several owners, on its machine |
 | The worktree and its branch | the Conversion tab, or `conversion.json` (`worktree`, `branch`) in the folder below |
 | The conversion's folder | `<RUNS_DIR>/<engagement>/<repository>/conversions/<number>/`: `conversion.json`, `RUNBOOK.md` |
 | What the last preparation did | `<RUNS_DIR>/<engagement>/<repository>/conversions/last-prepare.json`, shown on the Conversion tab |
@@ -50,6 +51,12 @@ GitHub Copilot and for Claude Code from one content model. The work items, the a
 same things in both; only where each engine reads them differs. A difference in content between the two is a gap. The
 Conversion tab says if one engine could not be prepared (Claude Code under a repository's own `CLAUDE.md` or `.claude`
 folder, named) and why.
+
+**Its owner's scope and conversions.** A repository may have several owners (from 2026-12-18), each with their own
+scope and their own conversions. Judge a conversion against its own owner's scope, as recorded (`scope` in
+`conversion.json`), never another owner's. A conversion supersedes only an earlier one of the same owner: another
+owner's conversion with a lower number is not superseded by it, and that is not a gap. Numbers are unique across owners,
+so they need not follow each other within one owner.
 
 **A superseded conversion.** A conversion is only ever refreshed in its own mode. A rescan in another mode, a scope
 change (always) and Start the next conversion prepare the next number; the previous conversion keeps its own mode's
