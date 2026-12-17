@@ -259,5 +259,46 @@ class SeveralOwners(ModeRepositories, unittest.TestCase):
         self.assertEqual(gone.status, 200, gone.body)
 
 
+class TheFirstOwnerOfAnOwnerlessRepository(unittest.TestCase):
+    """A repository with no owner (registered before sign-in existed) keeps the scope saved for it: the first owner an
+    admin adds takes it as their own; a later owner starts with every project (quick)."""
+
+    def test_the_first_owner_takes_the_scope_saved_without_one(self):
+        from app.db import SessionLocal
+        from app.repositories import owners
+        from app.scope import service as scope_service
+        from tests.support import TEST_ENGAGEMENT_ID, CommittedTestEngagement
+
+        db = SessionLocal()
+        self.addCleanup(db.close)
+        engagement = CommittedTestEngagement(db)
+        self.addCleanup(engagement.remove)
+        tag = uuid.uuid4().hex[:6]
+        people = [service.create_user(db, login=f"{n}-{tag}", name=n, windows_account=rf"CORP\{n}{tag}", role="developer",
+                                      host_names=[f"HOST-{tag}"], password=PASSWORD, must_change_password=False)
+                  for n in ("Ann", "Ben")]
+        repo = models.Repository(engagement_id=TEST_ENGAGEMENT_ID, name=f"Old-{tag}", slug=f"old-{tag}", source_type="local_path",
+                                 local_path=f"C:\\old-{tag}", local_path_normalised=f"c:\\old-{tag}", root_folder_name="old",
+                                 ingest_status="scanned")
+        db.add(repo)
+        db.flush()
+        db.add(models.ConversionScope(repository_id=repo.id, owner_user_id=None, excluded_projects=["Lib/Lib.csproj"],
+                                      saved_by_name="before owners", version=1))
+        db.commit()
+
+        def cleanup():
+            db.rollback()
+            db.query(models.Repository).filter_by(id=repo.id).delete()
+            for person in people:
+                db.query(models.User).filter_by(id=person.id).delete()
+            db.commit()
+        self.addCleanup(cleanup)
+        owners.add(db, repo, people[0])
+        owners.add(db, repo, people[1])
+        db.commit()
+        self.assertEqual(scope_service.row(db, repo, people[0].id).excluded_projects, ["Lib/Lib.csproj"])
+        self.assertIsNone(scope_service.row(db, repo, people[1].id))          # every project
+
+
 if __name__ == "__main__":
     unittest.main()

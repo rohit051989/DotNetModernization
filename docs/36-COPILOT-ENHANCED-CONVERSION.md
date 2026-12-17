@@ -1059,7 +1059,8 @@ their own clone on their own machine.
   the highest row, published entry or local record, plus one, taken under a lock on the repository's row and committed
   at once, so numbers are unique across owners and machines, also when two prepare at once.
 - **Scope.** Each owner has their own (`conversion_scopes` gets `owner_user_id`; the owner from before keeps the
-  repository's scope, a new owner starts with every project). A preparation, a re-render and a verification read the
+  repository's scope, a new owner starts with every project; the first owner added to a repository that had none
+takes the scope saved for it). A preparation, a re-render and a verification read the
   scope of the conversion's owner (`scope.service.as_owner`).
 - **Discovery.** Discovery results stay shared per repository. Before a discovery the acting owner starts, the
   repository's checkout (`local_path`, `registered_host`) is pointed at their clone on this machine (`owners.point_at`),

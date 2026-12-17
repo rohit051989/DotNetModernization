@@ -1996,7 +1996,8 @@ the appendix), oldest of them first. Entries up to 2026-10-23 were the notes of 
 
 Update, bootstrap and restart the backend. Bootstrap migrates the owners: each repository's owner becomes its first
 owner, keeps the repository's conversion scope as their own, and keeps every conversion, which stays theirs; a
-repository with no owner stays read-only until an admin adds one. Each machine publishes its own conversions from its
+repository with no owner stays read-only until an admin adds one; the first owner added takes the scope saved for it.
+Each machine publishes its own conversions from its
 next read; their numbers are then kept in the database, and new ones continue from the highest. From now on an admin
 adds and removes owners ("Owners of a repository"; `add-owner` and `remove-owner` replace `assign-owner`), and deleting
 a repository is an admin's, refused while it has any owner. An owner who works on another machine records their clone

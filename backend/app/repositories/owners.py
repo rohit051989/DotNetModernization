@@ -154,11 +154,21 @@ def add(db: Session, repository: models.Repository, user: models.User) -> bool:
     if user.deactivated_at is not None:
         raise OwnersRefused(f"{user.name} is not an active user")
     who = actors.current()
+    first_one = not ids(db, repository)
     db.add(models.RepositoryOwner(repository_id=repository.id, user_id=user.id, added_by=who.label() if who else None,
                                   added_on=who.hostname if who else None,
                                   added_at=datetime.datetime.now(datetime.timezone.utc)))
     _touch(repository)
     db.flush()
+    if first_one:
+        # A repository that had no owner keeps the scope saved for it then: its first owner takes it as their own.
+        orphan = (db.query(models.ConversionScope).filter(models.ConversionScope.repository_id == repository.id,
+                                                          models.ConversionScope.owner_user_id.is_(None)).one_or_none())
+        if orphan is not None and not db.query(models.ConversionScope).filter(
+                models.ConversionScope.repository_id == repository.id,
+                models.ConversionScope.owner_user_id == user.id).first():
+            orphan.owner_user_id = user.id
+            db.flush()
     activity.record(db, "add repository owner", "repository", str(repository.id),
                     summary=f"{user.name} added as an owner of {repository.name}")
     return True
