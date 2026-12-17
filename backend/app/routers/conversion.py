@@ -503,8 +503,8 @@ ConversionsOut.model_rebuild()
 def _snapshot(db: Session, repo: models.Repository) -> tuple[dict, ConversionsHeldOut | None]:
     """The repository's conversions (app.repositories.owners): this machine's from its files (published for everyone
     else as they are read), and every other machine's as that machine last published them, each marked with the
-    machine it is on (`held_on`): read-only here. Newest number first. `held` is set only when there is nothing on
-    this machine and the conversions are on one other machine."""
+    machine it is on (`held_on`): read-only here. Newest number first. `held` is set when there is nothing on this
+    machine and the repository's latest scan was on another: whose machine has its files."""
     from app.repositories import owners
 
     here = machine.hostname()
@@ -525,9 +525,10 @@ def _snapshot(db: Session, repo: models.Repository) -> tuple[dict, ConversionsHe
         entries.append({**entry, "owner_name": owner_name, "held_on": where})
     entries.sort(key=lambda e: e["number"], reverse=True)
     held_out = None
-    if not local["entries"] and rows and len({r.published_host for r in rows}) == 1:
-        held_out = ConversionsHeldOut(held_on=entries[0]["held_on"] if entries else rows[0].published_host,
-                                      as_of=rows[0].published_at.isoformat())
+    if not local["entries"] and held.elsewhere(repo.registered_host):
+        # Nothing of it on this machine, and its latest scan was on another: whose machine has its files.
+        held_out = ConversionsHeldOut(held_on=held.repository_where(db, repo),
+                                      as_of=rows[0].published_at.isoformat() if rows else None)
     return {"entries": entries, "next": local["next"], "last_prepare": local["last_prepare"]}, held_out
 
 

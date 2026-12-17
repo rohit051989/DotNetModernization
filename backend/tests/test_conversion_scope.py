@@ -148,8 +148,12 @@ class ConversionScopeAtScale(unittest.TestCase):
         cls.repo = repositories_service.register_local_path(
             cls.db, cls.db.get(models.Engagement, ENGAGEMENT), RegisterLocalPathRequest(source_type="local_path", local_path=str(cls.root)))
         cls.repo.owner_user_id, cls.repo.registered_host = cls.users[cls.ann[2]], cls.ann[1]
+        from app.repositories import owners
+
+        owners.add_registrant(cls.db, cls.repo)          # its first owner, as registering by the API makes it
         cls.db.commit()
-        cls.discovery = discover(cls.db, cls.repo)
+        with on(cls.ann[1], cls.ann[0]):                 # on Ann's machine, as her registration runs it
+            cls.discovery = discover(cls.db, cls.repo)
         cls.db.refresh(cls.repo)
         cls.url = f"/api/repositories/{cls.repo.id}/scope"
         cls.projects = scope._projects(cls.db, cls.repo.id)
@@ -305,7 +309,8 @@ class ConversionScopeAtScale(unittest.TestCase):
         self.assertEqual(planner._unit_test_projects(self.db, self.repo.id, excluded), [self.LOOSE])
         builds, tests = [], []
         with mock.patch.object(convert, "check_advisories", return_value=[]), \
-                mock.patch.object(siblings, "detect", return_value=[]), stand_in_dotnet(builds, tests):
+                mock.patch.object(siblings, "detect", return_value=[]), stand_in_dotnet(builds, tests), \
+                on(self.ann[1], self.ann[0]):                    # on Ann's machine, where her conversions are
             done = convert.prepare(self.db, ENGAGEMENT, self.repo.slug, when_run="new", lookups_from_discovery=True)
         self.assertEqual((done["action"], done["number"]), ("prepared", 1))
         record, wt = done["scope"], Path(done["worktree"])
@@ -428,7 +433,8 @@ class ConversionScopeAtScale(unittest.TestCase):
         context = type("Context", (), {"parameters": launched, "database_url": settings.database_url,
                                        "job_execution_id": str(uuid.uuid4())})()
         with mock.patch.object(convert, "check_advisories", return_value=[]), \
-                mock.patch.object(siblings, "detect", return_value=[]), stand_in_dotnet([], []):
+                mock.patch.object(siblings, "detect", return_value=[]), stand_in_dotnet([], []), \
+                on(self.ann[1], self.ann[0]):                    # the job runs on Ann's machine, where it was queued
             result = conversion_preparation.run(context)
         self.assertEqual(result.exit_status, "COMPLETED", result.exit_message)
         attempt = json.loads((convert.conversions_dir(ENGAGEMENT, self.repo.slug) / conversion_preparation.LAST_PREPARE)
@@ -565,7 +571,8 @@ class ConversionScopeAtScale(unittest.TestCase):
 
         self.db.expire_all()
         with mock.patch.object(convert, "check_advisories", return_value=[]),                 mock.patch.object(siblings, "detect", return_value=[]), stand_in_dotnet([], []):
-            done = convert.prepare(self.db, ENGAGEMENT, self.repo.slug, when_run="next", lookups_from_discovery=True)
+            with on(self.ann[1], self.ann[0]):                   # on Ann's machine, where her conversions are
+                done = convert.prepare(self.db, ENGAGEMENT, self.repo.slug, when_run="next", lookups_from_discovery=True)
         n = done["number"]
         both = done["engines"]
         self.assertEqual((n, both["claude-code"]["instructions"]), (4, claude.INSTRUCTIONS))

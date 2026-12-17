@@ -149,6 +149,9 @@ class SharedResults(unittest.TestCase):
         repo = repositories_service.register_local_path(cls.db, engagement, RegisterLocalPathRequest(
             source_type="local_path", local_path=str(folder)))
         repo.owner_user_id, repo.registered_host = cls.users[who].id, cls.hosts[who]
+        from app.repositories import owners
+
+        owners.add_registrant(cls.db, repo)              # its first owner, as the register endpoint makes it
         cls.db.commit()
         return repo
 
@@ -294,8 +297,19 @@ class SharedResults(unittest.TestCase):
             ben = self.crawl("ben", repo.id)
             self.assertEqual(sorted(ben), sorted(ann))
             for key in ann:
-                self.assertEqual(ben[key], ann[key], key)
+                self.assertEqual(self.same_anywhere(ben[key]), self.same_anywhere(ann[key]), key)
             self.where_only_a_has_it(repo, stored, content)
+
+    @staticmethod
+    def same_anywhere(page):
+        """A page without what says which machine reads it (the Conversion tab's `here`, and each conversion's machine
+        and whether it is held elsewhere): the rest must be the same on every machine."""
+        if isinstance(page, dict) and "conversions" in page and "here" in page:
+            where = ("here", "has_conversion_here", "acting_owner")
+            per = ("held_on", "machine", "published_at", "owner_name", "owner_user_id")
+            return {**{k: v for k, v in page.items() if k not in where},
+                    "conversions": [{k: v for k, v in c.items() if k not in per} for c in page["conversions"]]}
+        return page
 
     @contextlib.contextmanager
     def not_on_this_machine(self, *folders: Path):

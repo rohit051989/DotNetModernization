@@ -130,14 +130,18 @@ class ScopeChangePreparesANewConversion(unittest.TestCase):
         cls.repo = repositories_service.register_local_path(
             cls.db, cls.db.get(models.Engagement, ENGAGEMENT), RegisterLocalPathRequest(source_type="local_path", local_path=str(cls.root)))
         cls.repo.owner_user_id, cls.repo.registered_host = cls.user_id, cls.ann[1]
+        from app.repositories import owners
+
+        owners.add_registrant(cls.db, cls.repo)          # its first owner, as registering by the API makes it
         cls.db.commit()
         cls.slug = cls.repo.slug
         # The first discovery, as registering starts it: it ends by preparing conversion 1.
         token = repositories_service.start_rescan(cls.repo)
         cls.db.commit()
-        first = runtime.launch_job(cls.db, DISCOVERY, {"engagement_id": ENGAGEMENT, "repository_id": str(cls.repo.id),
-                                                       "ingest_token": token}, triggered_by="manual")
-        cls.db.commit()
+        with on(cls.ann[1], cls.ann[0]):                 # on Ann's machine, as her registration runs it
+            first = runtime.launch_job(cls.db, DISCOVERY, {"engagement_id": ENGAGEMENT, "repository_id": str(cls.repo.id),
+                                                           "ingest_token": token}, triggered_by="manual")
+            cls.db.commit()
         assert first.batch_status == "COMPLETED", first.exit_message
         cls.url = f"/api/repositories/{cls.repo.id}"
 
@@ -372,8 +376,9 @@ class ScopeChangePreparesANewConversion(unittest.TestCase):
         with mock.patch.object(runtime, "list_executions", return_value=[busy]):
             running = self.remove(3)
         self.assertEqual((running.status, running.code), (409, "JOB_RUNNING"), running.body)
-        # Not its owner; and an admin, from a machine that is not the repository's.
-        for person, why in ((self.other, "Only this repository's owner"), (self.admin, "registered on")):
+        # Not the conversion's owner; and an admin, from a machine that is not the one its files are on.
+        for person, why in ((self.other, "Conversion 3 is Ann's: only they or an admin may act on it"),
+                            (self.admin, f"Conversion 3's files are on {self.ann[1]}")):
             refused = self.remove(3, person=person)
             self.assertEqual(refused.status, 403, refused.body)
             self.assertIn(why, refused.message)
