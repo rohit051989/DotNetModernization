@@ -150,7 +150,8 @@ class ConversionScopeAtScale(unittest.TestCase):
         cls.repo.owner_user_id, cls.repo.registered_host = cls.users[cls.ann[2]], cls.ann[1]
         from app.repositories import owners
 
-        owners.add_registrant(cls.db, cls.repo)          # its first owner, as registering by the API makes it
+        cls.db.query(models.RepositoryOwner).filter_by(repository_id=cls.repo.id).delete()
+        owners.add_registrant(cls.db, cls.repo)          # its one owner, as registering by the API makes it
         cls.db.commit()
         with on(cls.ann[1], cls.ann[0]):                 # on Ann's machine, as her registration runs it
             cls.discovery = discover(cls.db, cls.repo)

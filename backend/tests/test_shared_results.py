@@ -151,7 +151,8 @@ class SharedResults(unittest.TestCase):
         repo.owner_user_id, repo.registered_host = cls.users[who].id, cls.hosts[who]
         from app.repositories import owners
 
-        owners.add_registrant(cls.db, repo)              # its first owner, as the register endpoint makes it
+        cls.db.query(models.RepositoryOwner).filter_by(repository_id=repo.id).delete()
+        owners.add_registrant(cls.db, repo)              # its one owner, as the register endpoint makes it
         cls.db.commit()
         return repo
 

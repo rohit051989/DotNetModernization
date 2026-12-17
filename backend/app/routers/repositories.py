@@ -121,7 +121,7 @@ def _ownership(db: Session, repo: models.Repository, *, clone_paths: dict[uuid.U
     from app.results import held
 
     acting = owners.acting_of(listed, person)
-    return {"owner_user_id": listed[0]["user_id"] if listed else None,
+    return {"owner_user_id": uuid.UUID(listed[0]["user_id"]) if listed else None,
             "owner_name": ", ".join(o["name"] or o["login"] or o["user_id"] for o in listed) or None,
             "owners": listed, "owners_version": repo.owners_version or 0,
             "acting_owner_id": acting,

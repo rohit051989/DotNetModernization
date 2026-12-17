@@ -132,7 +132,8 @@ class ScopeChangePreparesANewConversion(unittest.TestCase):
         cls.repo.owner_user_id, cls.repo.registered_host = cls.user_id, cls.ann[1]
         from app.repositories import owners
 
-        owners.add_registrant(cls.db, cls.repo)          # its first owner, as registering by the API makes it
+        cls.db.query(models.RepositoryOwner).filter_by(repository_id=cls.repo.id).delete()
+        owners.add_registrant(cls.db, cls.repo)          # its one owner, as registering by the API makes it
         cls.db.commit()
         cls.slug = cls.repo.slug
         # The first discovery, as registering starts it: it ends by preparing conversion 1.

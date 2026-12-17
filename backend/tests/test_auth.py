@@ -464,6 +464,11 @@ class TwoMachines(unittest.TestCase):
 
 
 class CommandLineIdentity(unittest.TestCase):
+    def setUp(self):
+        # cli_actor sets the person a command acts as for the rest of the process: not for the tests that follow.
+        token = service.actors.set_current(None)
+        self.addCleanup(service.actors.reset, token)
+
     def test_a_command_acts_as_the_registered_user_of_this_account_and_machine_and_refuses_otherwise(self):
         with SessionLocal() as db:
             with on("NOWHERE-1", r"CORP\nobody"):
