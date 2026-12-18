@@ -36,8 +36,9 @@ class Prepare(unittest.TestCase):
         self.repository = SimpleNamespace(engagement_id="client-a", slug="shop", local_path=str(self.root), ingest_commit_sha=self.commit,
                                           last_scanned_at=None)
         self.model = model()
-        convert.planner.RUNS = self.tmp / "runs"
-        self.patches = [mock.patch.object(selfcontained, "vocabulary", lambda db: self.model["vocabulary"]),
+        # Patched, so later tests in the same process see the real runs folder again (as the verifier's own RUNS does).
+        self.patches = [mock.patch.object(convert.planner, "RUNS", self.tmp / "runs"),
+                        mock.patch.object(selfcontained, "vocabulary", lambda db: self.model["vocabulary"]),
                         mock.patch.object(convert.siblings, "detect", lambda root: [])]
         for p in self.patches:
             p.start()

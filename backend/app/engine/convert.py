@@ -1606,7 +1606,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{report['label']}: {report['verdict']}")
             for reason in report["reasons"]:
                 print(f"  - {reason}")
-            print(f"  {verifier.RUNS / args.engagement / args.repository / 'verification' / report['label'] / 'VERIFICATION.md'}")
+            print(f"  {planner.RUNS / args.engagement / args.repository / 'verification' / report['label'] / 'VERIFICATION.md'}")
     finally:
         db.close()
     return 0

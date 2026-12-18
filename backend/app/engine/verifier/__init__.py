@@ -63,7 +63,6 @@ from app.experiment import instrument, lookups
 from app.scope import service as scope_service
 
 VERIFIER_VERSION = "1.6.0"
-RUNS = planner.RUNS          # the same runs folder as the conversion runner, whatever the working directory
 
 RULES = [
     "NOT PROVEN when any check fails: nothing converted; the build fails; a test project fails to run or no test "
@@ -724,7 +723,8 @@ def verify(db, *, engagement_id: str, slug: str, base: str, ref: str, label: str
     root = Path((config or {}).get("checkout") or repository.local_path)
     base_sha = gitops.git(root, "rev-parse", base).strip()
     tip_sha = gitops.git(root, "rev-parse", ref).strip()
-    home = RUNS / engagement_id / slug / "verification"
+    # The conversion runner's runs folder, read when used: a copy taken at import keeps whatever it was then.
+    home = planner.RUNS / engagement_id / slug / "verification"
     out = home / label
     config = config or {}
     siblings_needed = config.get("sibling_links") or []
@@ -1291,5 +1291,5 @@ def main(argv: list[str] | None = None) -> int:
     print(f"{report['label']}: {report['verdict']}")
     for reason in report["reasons"]:
         print(f"  - {reason}")
-    print(f"  {RUNS / args.engagement / args.repository / 'verification' / args.label / 'VERIFICATION.md'}")
+    print(f"  {planner.RUNS / args.engagement / args.repository / 'verification' / args.label / 'VERIFICATION.md'}")
     return 0
