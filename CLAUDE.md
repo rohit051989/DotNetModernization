@@ -214,7 +214,8 @@ modernization-platform/
 
 17. **master is always deployable.** Every installation follows master (`scripts/update-platform.ps1` pulls it),
     so the tip of master passes the full suites before every push: backend, frontend and C#
-    (`scripts/run-suites.ps1 -Full`, once, on the tip). Individual commits use the quick tier while working
+    (`scripts/run-suites.ps1 -Full`, once, on the tip; it runs the delivery-tooling tests only when a script they test
+    or the module changed since origin/master, and lists them as skipped otherwise). Individual commits use the quick tier while working
     (`scripts/run-suites.ps1`, the suites the change can affect, without the tests marked slow). The quick tier
     skips the slow tests, so before a full run, run every slow-marked test module the change touches on its own
     (`@slow` in `backend/tests/`: `python scripts\backend_shards.py --tier full --modules tests.test_a tests.test_b`),

@@ -6,7 +6,11 @@
       quick (the default, while working): only the suites the change can affect (-Since, or -Paths), leaving out the
             backend tests marked slow (backend\tests\tiers.py). With neither, the change is what this checkout has
             beyond its upstream branch, uncommitted and untracked files included (HEAD when it has no upstream).
-      full  (-Full): every suite and every test, once, on the tip of master before a push (CLAUDE.md rule 17).
+      full  (-Full): every suite and every test, once, on the tip of master before a push (CLAUDE.md rule 17),
+            except the tests of our delivery tooling (test_import_client_changes, test_update_platform: the modules
+            SCRIPT_TESTS in scripts\select_suites.py names and scripts\our-side-only.txt lists). Each runs only when
+            a script it tests, or the module itself, changed since origin/master (uncommitted and untracked files
+            included); otherwise it is listed as skipped, with why, before the run and in its summary.
 
 .DESCRIPTION
     The suites: backend; the seed and registration tests and the reproduce check; frontend tests and type check; the
@@ -115,6 +119,20 @@ if ($Since) {
     $changed = $Paths
     $why = 'the paths given'
 }
+if ($Full) {
+    # The delivery-tooling tests run only if what they test changed since origin/master (scripts\select_suites.py).
+    $base = 'origin/master'
+    & git -C $root rev-parse --verify --quiet "$base^{commit}" 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) {
+        $sinceBase = @(& git -C $root -c core.quotepath=false diff --relative --name-only --no-renames $base) +
+                     @(& git -C $root -c core.quotepath=false ls-files --others --exclude-standard)
+        $changedFile = Join-Path $scratch 'changed-since-base.txt'
+        [IO.File]::WriteAllLines($changedFile, [string[]]@($sinceBase | ForEach-Object { "$_" } | Select-Object -Unique), (New-Object Text.UTF8Encoding($false)))
+        $selector += @('--changed-file', $changedFile, '--base', $base)
+    } else {
+        Write-Host "No $base here: the delivery-tooling tests run too."
+    }
+}
 if ($Since -or $Paths.Count -gt 0) {
     $pathsFile = Join-Path $scratch 'paths.txt'
     [IO.File]::WriteAllLines($pathsFile, [string[]]@($changed | ForEach-Object { "$_" } | Select-Object -Unique), (New-Object Text.UTF8Encoding($false)))
@@ -133,6 +151,8 @@ if ($chosen.Count -eq 0) {
 }
 Write-Host "Suites to run ($($chosen.Count)):"
 foreach ($s in $chosen) { Write-Host "  $($s.name): $($s.why)" }
+$skipped = @($selection.skipped | Where-Object { $_ })
+foreach ($k in $skipped) { Write-Host "  skipped: $($k.module): $($k.why)" }
 if ($List) {
     Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
     exit 0
@@ -163,7 +183,10 @@ function Get-Command-For([string]$name, [string[]]$modules) {
     switch -Regex ($name) {
         # A full run records each module's time (backend\tests\durations.json), so the next run's shards are planned from
         # times measured, never from a median for the modules added since (2026-12-03: an 85-minute module planned as 4 s).
-        '^backend$' { return @{ Exe = $python; Args = @($shardsScript, '--shards', "$Shards", '--tier', $Tier) + $(if ($Tier -eq 'full') { @('--record') } else { @() }); Dir = $backend; Lane = 'backend' } }
+        '^backend$' {
+            $skip = @($skipped | ForEach-Object { '--skip'; "$($_.module): $($_.why)" })
+            return @{ Exe = $python; Args = @($shardsScript, '--shards', "$Shards", '--tier', $Tier) + $(if ($Tier -eq 'full') { @('--record') } else { @() }) + $skip; Dir = $backend; Lane = 'backend' }
+        }
         '^backend tests$' { return @{ Exe = $python; Args = @($shardsScript, '--shards', "$Shards", '--tier', $Tier, '--modules') + $modules; Dir = $backend; Lane = 'backend tests' } }
         '^seed and registrations$' {
             $modules = @(& $python -c "import sys; sys.path.insert(0, r'$root\scripts'); import select_suites; print(' '.join(select_suites.SEED_TESTS))") -split ' '
@@ -245,8 +268,10 @@ Write-Host ''
 $total = [Math]::Round(((Get-Date) - $started).TotalMinutes, 1)
 if ($failed.Count -gt 0) {
     Write-Host "Failed: $($failed -join ', ') ($total min; logs kept in $scratch)" -ForegroundColor Red
+    foreach ($k in $skipped) { Write-Host "Skipped: $($k.module): $($k.why)" }
     exit 1
 }
 Remove-Item -LiteralPath $scratch -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "All suites passed ($($chosen.Count), $total min)." -ForegroundColor Green
+foreach ($k in $skipped) { Write-Host "Skipped: $($k.module): $($k.why)" }
 exit 0

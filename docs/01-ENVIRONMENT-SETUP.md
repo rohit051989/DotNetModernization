@@ -219,7 +219,12 @@ discovery jobs on it, with the published step programs (stage 6 of `scripts/boot
 **Two tiers, sharded** (2026-11-24). `scripts\run-suites.ps1` runs the quick tier by default while working: the suites
 the change can affect, leaving out the backend tests marked slow (`from tests.tiers import slow`, on a test class or
 method that takes a minute or more; none is deleted for being slow). `-Full` runs every suite and every test, once, on
-the tip of master before a push (CLAUDE.md rule 17). The backend tests run split across processes
+the tip of master before a push (CLAUDE.md rule 17), except the tests of our delivery tooling
+(`test_import_client_changes`, `test_update_platform`: the modules `SCRIPT_TESTS` in `scripts\select_suites.py` names
+that `scripts\our-side-only.txt` lists). Each of those runs only when a script it tests, or the module itself, changed
+since `origin/master` (uncommitted and untracked files included); otherwise the run lists it as skipped, with why, before
+it starts and in its summary, and `durations.json` keeps its last measured time (2026-12-18: together they were about
+110 of a full run's 324 module-minutes, for scripts that seldom change). The backend tests run split across processes
 (`scripts\backend_shards.py`, `-Shards`, default 6), spread by last measured duration (`backend\tests\durations.json`,
 rewritten by `python ..\scripts\backend_shards.py --record` from a full run); each shard imports `backend\tests` on its
 own, so each has its own schema and scratch folders. `--report 30` prints the slowest modules and tests.

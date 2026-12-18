@@ -2,13 +2,16 @@
 this way.
 
     python scripts\\backend_shards.py [--shards N] [--tier quick|full] [--modules tests.test_a tests.test_b ...]
-                                      [--timings FILE] [--report N] [--log-dir DIR]
+                                      [--timings FILE] [--report N] [--log-dir DIR] [--skip "MODULE: why" ...]
 
 Each shard is its own Python process running some of the backend test modules with the standard library's unittest.
 Each one imports backend\\tests first, which gives it a database schema and folders of its own (backend\\tests\\
 __init__.py), so shards never share data. The modules are spread over the shards by how long each took last time
 (backend\\tests\\durations.json), longest first, onto the shard with the least so far; a module not listed there
 counts as the median.
+
+--skip "tests.test_x: why" leaves a module out (run-suites.ps1 -Full: the delivery-tooling tests nothing they test
+changed for, scripts\\select_suites.py); the summary lists each, with why.
 
 --tier quick leaves out the tests marked slow (backend\\tests\\tiers.py); --tier full (the default) runs them all.
 Each test has a time limit (--time-limit-minutes, else PLATFORM_TEST_TIME_LIMIT_MINUTES, else 10; backend\\tests\\
@@ -379,11 +382,16 @@ def run(shards: int, tier: str, modules: list[str], log_dir: Path) -> tuple[int,
     return (1 if failed else 0), merged
 
 
-def record(data: dict) -> None:
+def record(data: dict, kept: set[str] = frozenset()) -> None:
     """Rewrites durations.json from a full run: every module's seconds, the splittable modules (kept as they were) and
-    their tests' seconds, which a split module's parts are assigned by. Stable key order, so it diffs well."""
+    their tests' seconds, which a split module's parts are assigned by. Stable key order, so it diffs well. `kept`:
+    modules the run left out (--skip), whose times and tests' times stay as last measured."""
     split = sorted(splittable())
+    before = _durations_file()
     tests = {t: round(s, 1) for t, s in sorted(data["tests"].items()) if t.rsplit(".", 2)[0] in split}
+    tests.update({t: s for t, s in (before.get("tests") or {}).items() if t.rsplit(".", 2)[0] in kept})
+    data = {**data, "modules": {**{m: s for m, s in (before.get("modules") or {}).items() if m in kept},
+                                **data["modules"]}}
     DURATIONS.write_text(json.dumps({"modules": {m: round(s, 1) for m, s in sorted(data["modules"].items())},
                                      "split": split, "tests": tests}, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -410,6 +418,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--time-limit-minutes", type=float,
                         help="each test's time limit, in minutes of awake time (default PLATFORM_TEST_TIME_LIMIT_MINUTES, "
                              "else 10; backend/tests/limits.py)")
+    parser.add_argument("--skip", action="append", default=[], metavar="MODULE: why",
+                        help="leave this module out, saying why (repeatable)")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--out", help=argparse.SUPPRESS)
     parser.add_argument("names", nargs="*", help=argparse.SUPPRESS)
@@ -423,7 +433,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.time_limit_minutes:
         os.environ["PLATFORM_TEST_TIME_LIMIT_MINUTES"] = str(args.time_limit_minutes)
     every = modules_of_suite()
-    modules = args.modules or every
+    skipped = dict(entry.split(": ", 1) if ": " in entry else (entry, "skipped") for entry in args.skip)
+    modules = [m for m in (args.modules or every) if m not in skipped]
     log_dir = Path(args.log_dir) if args.log_dir else Path(tempfile.mkdtemp(prefix="mp-backend-shards-"))
     log_dir.mkdir(parents=True, exist_ok=True)
     began = time.monotonic()
@@ -432,8 +443,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.timings:
         Path(args.timings).write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
     shard_count = len(plan(modules, args.shards, known_durations(), splittable()))
-    if args.record and sorted(modules) == every and args.tier == "full":
-        record(data)
+    if args.record and sorted(set(modules) | set(skipped)) == every and args.tier == "full":
+        record(data, set(skipped))
     if args.report:
         report(data, args.report)
     problems = data["failures"] + data["errors"]
@@ -441,6 +452,8 @@ def main(argv: list[str] | None = None) -> int:
           f"shard(s), {seconds / 60:.1f} min: {'OK' if code == 0 and not problems else 'FAILED'}")
     for name in problems[:30]:
         print(f"  failed: {name}")
+    for module, why in sorted(skipped.items()):
+        print(f"  skipped: {module}: {why}")
     if code != 0 or problems:
         print(f"Shard logs: {log_dir}")
         return 1

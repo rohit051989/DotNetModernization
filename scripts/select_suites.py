@@ -3,9 +3,20 @@ scripts\\import-client-changes.ps1 for the paths a merge changed.
 
     python scripts\\select_suites.py --root <repository> --paths-file <file>    one changed path per line
     python scripts\\select_suites.py --root <repository> --all                  every suite
+    python scripts\\select_suites.py --root <repository> --all --changed-file <file> --base <ref>
+                                                   every suite, but the delivery-tooling tests only if what they
+                                                   test changed since <ref> (the full tier)
 
-Prints JSON: {"suites": [{"name", "why", "modules"?}], "none": why nothing runs, or null}, in the order
-run-suites.ps1 runs them. "modules": for "backend tests", the backend test modules to run.
+Prints JSON: {"suites": [{"name", "why", "modules"?, "skip"?}], "none": why nothing runs, or null, "skipped"?}, in
+the order run-suites.ps1 runs them. "modules": for "backend tests", the backend test modules to run. "skip" (the
+backend suite) and "skipped": [{"module", "why"}], the delivery-tooling tests the full tier leaves out.
+
+The full tier (--all with --changed-file) runs every suite and every test, except the tests of our delivery tooling: a
+test module SCRIPT_TESTS names that scripts/our-side-only.txt lists (today test_import_client_changes and
+test_update_platform). Each runs only when a script it tests, or the module itself, changed since --base
+(run-suites.ps1 gives origin/master and what this checkout has beyond it, uncommitted and untracked files included);
+otherwise it is listed as skipped, with that reason. They are long (git and PowerShell runs) and test only those
+scripts, which change seldom. Without --changed-file (no such ref here) every one runs.
 
 The rules, by each changed path (relative to the repository, forward slashes):
 
@@ -187,10 +198,57 @@ def select(paths: list[str], root: Path) -> dict:
     return {"suites": [], "none": f"only documentation changed ({_named(paths)}), or steps without tests of their own"}
 
 
-def select_all(root: Path) -> dict:
+def _ours_alone(root: Path) -> set[str]:
+    """The paths scripts/our-side-only.txt lists ({} where it is not: an installation)."""
+    try:
+        text = (root / "scripts" / "our-side-only.txt").read_text(encoding="utf-8-sig")
+    except OSError:
+        return set()
+    return {line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")}
+
+
+def delivery_tooling(root: Path) -> dict[str, list[str]]:
+    """{test module: [the scripts it tests]} for each test of our delivery tooling here: a module SCRIPT_TESTS names
+    whose file scripts/our-side-only.txt lists."""
+    ours = _ours_alone(root)
+    out: dict[str, list[str]] = {}
+    for script, modules in SCRIPT_TESTS.items():
+        for module in modules:
+            path = "backend/" + module.replace(".", "/") + ".py"
+            if path in ours and (root / path).is_file():
+                out.setdefault(module, []).append(script)
+    return dict(sorted(out.items()))
+
+
+def delivery_skips(root: Path, changed: list[str], base: str) -> list[dict]:
+    """[{module, why}]: the delivery-tooling tests the full tier leaves out, because neither a script they test nor
+    the module itself is among the paths changed since `base`."""
+    changed_set = {p.strip().replace("\\", "/").removeprefix("./") for p in changed if p.strip()}
+    out = []
+    for module, scripts in delivery_tooling(root).items():
+        own = "backend/" + module.replace(".", "/") + ".py"
+        if changed_set & {own, *scripts}:
+            continue
+        out.append({"module": module,
+                    "why": f"delivery tooling: neither the scripts it tests ({', '.join(scripts)}) nor the module "
+                           f"itself changed since {base}"})
+    return out
+
+
+def select_all(root: Path, changed: list[str] | None = None, base: str = "origin/master") -> dict:
+    """Every suite. With `changed` (the full tier: the paths changed since `base`), the backend suite leaves out the
+    delivery-tooling tests nothing they test changed for (delivery_skips), listed in "skip" and "skipped"."""
     # The backend suite holds the seed and registration tests and every backend test module.
-    return {"suites": [{"name": s["name"], "why": "every suite"} for s in suites(root)
-                       if s["kind"] not in ("seed", "backend-tests")], "none": None}
+    chosen = [{"name": s["name"], "why": "every suite"} for s in suites(root) if s["kind"] not in ("seed", "backend-tests")]
+    result = {"suites": chosen, "none": None}
+    if changed is not None:
+        skipped = delivery_skips(root, changed, base)
+        for entry in chosen:
+            if entry["name"] == "backend" and skipped:
+                entry["skip"] = skipped
+                entry["why"] = f"every suite, but {len(skipped)} delivery-tooling test module(s) (below)"
+        result["skipped"] = skipped
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,10 +256,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", required=True, help="the repository")
     parser.add_argument("--paths-file", help="the changed paths, one per line (UTF-8)")
     parser.add_argument("--all", action="store_true", help="every suite")
+    parser.add_argument("--changed-file", help="with --all: the paths changed since --base, one per line (UTF-8); the "
+                                               "delivery-tooling tests run only if what they test is among them")
+    parser.add_argument("--base", default="origin/master", help="with --changed-file: what the paths changed since")
     args = parser.parse_args(argv)
     root = Path(args.root)
     if args.all:
-        result = select_all(root)
+        changed = None
+        if args.changed_file:
+            changed = Path(args.changed_file).read_text(encoding="utf-8-sig").splitlines()
+        result = select_all(root, changed, args.base)
     else:
         text = Path(args.paths_file).read_text(encoding="utf-8-sig") if args.paths_file else ""
         result = select(text.splitlines(), root)

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("select_suites", ROOT / "scripts" / "select_suites.py")
@@ -126,6 +127,39 @@ class Selection(unittest.TestCase):
                 if not ours and path in OURS_ALONE:
                     continue
                 self.assertTrue((ROOT / path).is_file(), module)
+
+    def test_the_full_tier_runs_the_delivery_tooling_tests_only_when_what_they_test_changed(self):
+        """--all with the paths changed since origin/master: the tests of our delivery tooling (a module SCRIPT_TESTS
+        names that scripts/our-side-only.txt lists) run only when a script they test, or the module itself, changed;
+        otherwise they are skipped, with why. Every other test module and suite runs as before."""
+        (self.root / "scripts").mkdir(exist_ok=True)
+        (self.root / "scripts" / "our-side-only.txt").write_text("# ours\n" + "\n".join(sorted(OURS_ALONE)) + "\n")
+        both = ["tests.test_import_client_changes", "tests.test_update_platform"]
+        self.assertEqual(list(select_suites.delivery_tooling(self.root)), both)
+
+        def skipped(*changed):
+            return [k["module"] for k in select_suites.select_all(self.root, list(changed))["skipped"]]
+
+        self.assertEqual(skipped(), both)
+        self.assertEqual(skipped("backend/app/main.py", "scripts/run-suites.ps1", "docs/VDI-SETUP.md"), both)
+        self.assertEqual(skipped("scripts/import-client-changes.ps1"), ["tests.test_update_platform"])
+        self.assertEqual(skipped("scripts/update-platform.ps1"), [])                 # both test it
+        self.assertEqual(skipped("scripts\\our-side-only.txt"), [])
+        self.assertEqual(skipped("backend/tests/test_update_platform.py"), ["tests.test_import_client_changes"])
+
+        result = select_suites.select_all(self.root, [], "origin/master")
+        backend = result["suites"][0]
+        self.assertEqual(backend["name"], "backend")
+        self.assertEqual([k["module"] for k in backend["skip"]], both)
+        self.assertEqual(result["skipped"][1]["why"],
+                         "delivery tooling: neither the scripts it tests (scripts/update-platform.ps1, "
+                         "scripts/write-platform-source.ps1, scripts/our-side-only.txt) nor the module itself changed "
+                         "since origin/master")
+        self.assertEqual([s["name"] for s in result["suites"]], self.names(".gitignore"))   # every suite still runs
+        # No ref to compare with (none given): everything runs. An installation has neither the list nor the modules.
+        self.assertNotIn("skipped", select_suites.select_all(self.root))
+        (self.root / "scripts" / "our-side-only.txt").unlink()
+        self.assertEqual(skipped(), [])
 
     def test_a_path_no_rule_knows_runs_everything(self):
         self.assertEqual(self.names(".gitignore"),
@@ -254,6 +288,30 @@ class ShardPlan(unittest.TestCase):
                 schemas.add(data["schema"])
         self.assertEqual(len(schemas), 2, schemas)
         self.assertNotIn(os.environ.get("PLATFORM_TEST_SCHEMA"), schemas)
+
+    def test_a_skipped_module_does_not_run_and_the_summary_says_why(self):
+        with tempfile.TemporaryDirectory() as logs:
+            done = subprocess.run([sys.executable, str(ROOT / "scripts" / "backend_shards.py"), "--shards", "2",
+                                   "--tier", "quick", "--log-dir", logs, "--modules", "tests.test_json_mutation",
+                                   "tests.test_reset_demo_guard", "--skip", "tests.test_reset_demo_guard: not this time"],
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=900)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("1 module(s) in 1 shard(s), tier quick", done.stdout)
+        self.assertIn("  skipped: tests.test_reset_demo_guard: not this time", done.stdout)
+
+    def test_a_recorded_run_keeps_the_times_of_the_modules_it_skipped(self):
+        """The next full run's shards are planned with the skipped modules' last measured times, not lost ones."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "durations.json"
+            path.write_text(json.dumps({"modules": {"tests.a": 10, "tests.long": 900, "tests.gone": 5},
+                                        "split": ["tests.long"], "tests": {"tests.long.C.test_1": 450.0}}),
+                            encoding="utf-8")
+            with mock.patch.object(backend_shards, "DURATIONS", path):
+                backend_shards.record({"modules": {"tests.a": 12.04}, "tests": {}}, {"tests.long"})
+            data = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(data["modules"], {"tests.a": 12.0, "tests.long": 900})
+        self.assertEqual(data["tests"], {"tests.long.C.test_1": 450.0})
+        self.assertEqual(data["split"], ["tests.long"])
 
     def test_a_failure_printing_characters_the_console_cannot_show_is_reported_not_a_crash(self):
         """A shard's log can hold any character; a cp1252 console once crashed the runner printing its tail."""

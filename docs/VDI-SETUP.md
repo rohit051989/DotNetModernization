@@ -1245,7 +1245,9 @@ whom, and why. Any other branch is pushed once the scan passes. Without `-Push` 
 `scripts\run-suites.ps1` makes the same choice on its own, for anyone, in one of two tiers. **Quick**, the default while
 working: the suites the change can affect (`-Since <commit>`, uncommitted ones included; `-Paths a,b`; with neither,
 what the checkout has beyond its upstream branch), leaving out the backend tests marked slow
-(`backend\tests\tiers.py`). **Full** (`-Full`): every suite and every test, once, on the tip of master before a push.
+(`backend\tests\tiers.py`). **Full** (`-Full`): every suite and every test, once, on the tip of master before a push;
+on our side, the tests of our delivery tooling run only when what they test changed since `origin/master`, and are
+otherwise listed as skipped, with why (an installation does not have them).
 `-List` only prints the choice. The backend tests run split across processes (`-Shards`, default 6), each in a
 schema of its own. Before running any, it checks that the C# step programs are built and current for the checkout,
 as bootstrap stage 6 decides; when one is not, it runs nothing and says which and how to build them
