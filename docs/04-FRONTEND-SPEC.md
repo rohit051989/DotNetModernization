@@ -681,6 +681,16 @@ the backend would refuse.
   conversions on PC-17"; another machine's are read-only there ("read-only here, as that machine last published
   them"), and each conversion's actions are its owner's (or an admin's), from its machine. With no conversion of the
   reader's on this machine, a line says the next rescan, scope change or new conversion runs the full discovery.
+- **Picked by owners** (2026-12-19; `PickedByOwnersSection.tsx`, `GET /api/repositories/{id}/scope/picked`,
+  `app.results.picked`). Under the Scope tab's tree, for every signed-in person, from the database alone: one row per
+  conversion, grouped by owner and machine, with its number (a link to it on the Conversion tab,
+  `/repositories/<id>/conversion#conversion-<n>`, which opens it, showing the superseded list if it is there), mode,
+  status in plain words (prepared (not run), in progress, converted, verified with its verdict, superseded by which and
+  why, removed), stage statuses (an extension's mode: its card's status), verdict, the projects in its scope (a count
+  that expands; excluded projects are not listed), created and "as of" (when its owner's machine last published it).
+  Superseded and removed rows are hidden until "Show N superseded or removed conversions". In the tree, a project in
+  another owner's current conversion (their newest, neither superseded nor removed) says "picked by Bob in conversion
+  4", every such owner; the reader's own are not marked. Information only: it never stops a selection.
 - **A stale copy.** Edits of shared records send the version of the copy shown in `If-Match`: catalog items
   (`edit_version`) and their resolutions, item decisions, and an engagement's estate settings. A 409 `STALE_COPY`
   shows the backend's message: who changed it first, and that nothing was overwritten.

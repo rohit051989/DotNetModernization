@@ -90,6 +90,9 @@ class Selection(unittest.TestCase):
         found = self.suite("scripts/update-platform.ps1", "scripts/import-client-changes.ps1")
         self.assertEqual(found["modules"], ["tests.test_update_platform", "tests.test_import_client_changes"])
         self.assertEqual(self.suite("scripts/preflight.py")["modules"], ["tests.test_client_install"])
+        # The shard runner: its selection tests and the time-limit tests, which run it.
+        self.assertEqual(self.suite("scripts/backend_shards.py")["modules"],
+                         ["tests.test_suite_selection", "tests.test_test_time_limit"])
         # A script no test is named for: the whole backend suite.
         self.assertEqual(self.names("scripts/bootstrap.ps1"), ["backend"])
 

@@ -36,6 +36,7 @@ const server = vi.hoisted(() => ({ scope: null as unknown, save: vi.fn(), rescan
 vi.mock('../../api/scope', () => ({
   getConversionScope: () => Promise.resolve(server.scope),
   saveConversionScope: (...args: unknown[]) => server.save(...args),
+  getPickedByOwners: () => Promise.resolve({ owners: [], current: [], viewer_user_id: null }),
 }))
 vi.mock('../../api/repositories', () => ({
   rescanRepository: (...args: unknown[]) => server.rescan(...args),

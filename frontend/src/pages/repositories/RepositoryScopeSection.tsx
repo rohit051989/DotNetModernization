@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import { rescanRepository } from '../../api/repositories'
-import { getConversionScope, saveConversionScope } from '../../api/scope'
+import { getConversionScope, getPickedByOwners, saveConversionScope } from '../../api/scope'
 import { LimitedList } from '../../components/LimitedList'
 import { useToast } from '../../components/Toast'
-import type { ConversionScope, ScopeProblem, ScopeProject, ScopeSolution } from '../../types/scope'
+import type { ConversionScope, PickedByOwners, ScopeProblem, ScopeProject, ScopeSolution } from '../../types/scope'
+import { PickedByOwnersSection, pickedMarks } from './PickedByOwnersSection'
 import { counted } from './repositoryTabs'
 import { ModePicker } from './ConversionModeChoice'
 import { preselected, useConversionModes } from './conversionModes'
@@ -65,6 +66,25 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
       live = false
     }
   }, [repositoryId, refreshToken, loads])
+
+  // What each owner has picked (the database alone): its own section, and the tree's "picked by" marks.
+  const [picked, setPicked] = useState<PickedByOwners | null>(null)
+  const [pickedFailed, setPickedFailed] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    getPickedByOwners(repositoryId).then(
+      (result) => {
+        if (!live) return
+        setPicked(result)
+        setPickedFailed(null)
+      },
+      (error) => live && setPickedFailed(error instanceof ApiError ? error.message : 'Could not load what the owners have picked.'),
+    )
+    return () => {
+      live = false
+    }
+  }, [repositoryId, refreshToken, loads])
+  const marks = useMemo(() => pickedMarks(picked), [picked])
 
   const saved = useMemo<Draft>(() => new Set(scope?.projects.filter((p) => p.excluded).map((p) => p.path) ?? []), [scope])
   const dirty = scope !== null && !sameDraft(saved, draft)
@@ -387,6 +407,7 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
                   projects={projects}
                   draft={draft}
                   keptBy={keptBy}
+                  marks={marks}
                   standalone={group.path === NOT_IN_A_SOLUTION}
                   solutionNames={new Map(scope.solutions.map((s) => [s.path, s.name]))}
                   onSolution={() => toggleSolution(group)}
@@ -398,6 +419,8 @@ export function RepositoryScopeSection({ repositoryId, refreshToken, refusal, on
           )}
         </LimitedList>
       )}
+
+      <PickedByOwnersSection repositoryId={repositoryId} picked={picked} failed={pickedFailed} />
     </div>
   )
 }
@@ -471,6 +494,7 @@ function SolutionRow({
   projects,
   draft,
   keptBy,
+  marks,
   standalone,
   solutionNames,
   onSolution,
@@ -481,6 +505,8 @@ function SolutionRow({
   projects: ScopeProject[]
   draft: Draft
   keptBy: Map<string, string>
+  /** Projects in another owner's current conversion: "picked by <owner> in conversion N", each. */
+  marks: Map<string, string[]>
   standalone: boolean
   solutionNames: Map<string, string>
   onSolution: () => void
@@ -542,6 +568,12 @@ function SolutionRow({
                         </span>
                       )}
                       {p.new && <span className="rounded bg-sky-100 px-1.5 text-xs text-sky-800">new since scope was set</span>}
+                      {(marks.get(p.path) ?? []).map((mark) => (
+                        <span key={mark} className="rounded bg-amber-50 px-1.5 text-xs text-amber-800" data-testid="picked-by"
+                          title="Information only: selecting it is still up to you">
+                          {mark}
+                        </span>
+                      ))}
                     </li>
                   )
                 })}

@@ -131,7 +131,9 @@ def _on_save(db: Session, repository) -> NextConversionScopeOut:
     owner, checkout, here = _acting(db, repository)
     local = max((r["number"] for r in convert.records(repository.engagement_id, repository.slug)), default=0)
     number = numbers.next_number(db, repository.id, local)
-    latest = (convert.owner_records(repository, owner) or [None])[-1] if owner else None
+    # The same records `here` was told from: with no owner, the conversions from before owners (an ownerless
+    # repository's Scope tab failed on them, 2026-12-19).
+    latest = (convert.owner_records(repository, owner) or [None])[-1]
     if checkout is None:
         refused = ("Not saved: you have no clone of this repository recorded on this machine. Record your clone's folder "
                    "on the repository's page (Your clone) first.")
@@ -160,6 +162,75 @@ def _on_save(db: Session, repository) -> NextConversionScopeOut:
 def get_scope(repository_id: uuid.UUID, db: Session = Depends(get_db)):
     repository = service.repository_or_404(db, repository_id)
     return ScopeOut(**service.tree(db, repository), on_save=_on_save(db, repository))
+
+
+class PickedStatusOut(BaseModel):
+    key: str = Field(description="prepared, in_progress, converted, verified, superseded, removed or unpublished.")
+    label: str = Field(description="In plain words: 'prepared (not run)', 'verified: pass', 'superseded by conversion 4'.")
+    detail: str | None = Field(None, description="Why: the commits beyond its inputs, the reason it was superseded, ...")
+    by: int | None = Field(None, description="Superseded: the conversion that superseded it.")
+
+
+class PickedStageOut(BaseModel):
+    stage: str
+    name: str
+    status: str
+
+
+class PickedConversionOut(BaseModel):
+    number: int
+    owner_user_id: str | None = None
+    owner_name: str | None = None
+    machine: str | None = None
+    mode: str | None = None
+    mode_name: str | None = None
+    status: PickedStatusOut
+    stages: list[PickedStageOut] = Field(description="An ai-assistant (or mixed) conversion's stages; [] for an "
+                                                     "extension's mode, whose card status is `card_status`.")
+    card_status: str | None = None
+    verdict: str | None = None
+    projects: list[str] = Field(description="The projects in its scope, by path; its excluded projects are not listed.")
+    created_at: str | None = None
+    as_of: str | None = Field(None, description="When the platform last learned its status from its owner's machine.")
+
+
+class PickedGroupOut(BaseModel):
+    owner_user_id: str | None = None
+    owner_name: str | None = None
+    machine: str | None = None
+    conversions: list[PickedConversionOut]
+
+
+class PickedCurrentOut(BaseModel):
+    owner_user_id: str
+    owner_name: str | None = None
+    number: int
+    projects: list[str]
+
+
+class PickedOut(BaseModel):
+    owners: list[PickedGroupOut]
+    current: list[PickedCurrentOut] = Field(description="Each owner's current conversion (newest, neither superseded "
+                                                        "nor removed) and its projects: the scope tree's 'picked by'.")
+    viewer_user_id: str | None = Field(None, description="The signed-in person: the tree marks other owners' picks.")
+
+
+@router.get(
+    "/repositories/{repository_id}/scope/picked",
+    response_model=PickedOut,
+    summary="What each owner has picked: every conversion of the repository by owner and machine, from the database",
+    operation_id="get_picked_by_owners",
+    responses={404: _NOT_FOUND},
+)
+def get_picked(repository_id: uuid.UUID, db: Session = Depends(get_db)):
+    """Reads only the database (app.results.picked): readable by every signed-in person, on any machine."""
+    from app.auth import actor as actors
+    from app.results import picked
+
+    repository = service.repository_or_404(db, repository_id)
+    person = actors.current()
+    return PickedOut(**picked.picked(db, repository),
+                     viewer_user_id=str(person.user_id) if person is not None and person.user_id else None)
 
 
 @router.put(

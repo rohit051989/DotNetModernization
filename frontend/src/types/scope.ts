@@ -64,3 +64,34 @@ export interface ScopeProblem {
   dependency?: string
   through?: string[]
 }
+
+/** What each owner has picked (the Scope tab's "Picked by owners"): every conversion of the repository, grouped by owner
+ * and machine, from the database alone. */
+export interface PickedConversion {
+  number: number
+  owner_user_id: string | null
+  owner_name: string | null
+  machine: string | null
+  mode: string | null
+  mode_name: string | null
+  /** In plain words: prepared (not run), in progress, converted, verified (with its verdict), superseded (by which, and
+   * why), removed; or not published yet. */
+  status: { key: 'prepared' | 'in_progress' | 'converted' | 'verified' | 'superseded' | 'removed' | 'unpublished'; label: string; detail?: string | null; by?: number | null }
+  /** An ai-assistant (or mixed) conversion's stages; [] for an extension's mode, whose card status is card_status. */
+  stages: { stage: string; name: string; status: string }[]
+  card_status: string | null
+  verdict: string | null
+  /** The projects in its scope, by path; excluded projects are not listed. */
+  projects: string[]
+  created_at: string | null
+  /** When the platform last learned its status from its owner's machine. */
+  as_of: string | null
+}
+
+export interface PickedByOwners {
+  owners: { owner_user_id: string | null; owner_name: string | null; machine: string | null; conversions: PickedConversion[] }[]
+  /** Each owner's current conversion (newest, neither superseded nor removed) and its projects: the tree's "picked by". */
+  current: { owner_user_id: string; owner_name: string | null; number: number; projects: string[] }[]
+  /** The signed-in person: the tree marks the other owners' picks. */
+  viewer_user_id: string | null
+}

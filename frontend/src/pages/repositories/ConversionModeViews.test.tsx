@@ -210,3 +210,18 @@ describe('a "mixed" conversion, from before modes', () => {
     expect(screen.queryByTestId('extension-mode-card')).toBeNull()
   })
 })
+
+describe('a link to one conversion (#conversion-<n>, from the Scope tab)', () => {
+  it('opens that conversion, showing the superseded list when it is there', async () => {
+    window.history.replaceState({}, '', '/repositories/r/conversion#conversion-2')
+    try {
+      await shown({ ...AI_ASSISTANT, number: 3, branch: 'conversion/3' },
+        { ...AI_ASSISTANT, superseded_by: { number: 3, reason: 'scope changed' } as ConversionEntry['superseded_by'] })
+      expect(screen.getByTestId('superseded-conversions').textContent).toContain('Hide 1 superseded conversion')
+      expect((screen.getByTestId('conversion-2') as HTMLDetailsElement).open).toBe(true)
+      expect((screen.getByTestId('conversion-3') as HTMLDetailsElement).open).toBe(false)
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+})

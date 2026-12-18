@@ -90,6 +90,16 @@ def _one_engine(rec: dict, s: dict) -> dict | None:
     return {"engine": only, "missing": missing, "how": how}
 
 
+def included_projects(rec: dict) -> list[str]:
+    """Every project in the conversion's scope, by path: as its record lists them; for a record prepared before it
+    did (2026-12-19), the projects its own solution builds and those this track does not convert."""
+    scope = rec.get("scope") or {}
+    if scope.get("included") is not None:
+        return list(scope["included"])
+    return sorted({*(p["path"] for p in scope.get("keptProjects") or []), *(p["path"] for p in scope.get("notConverted") or [])},
+                  key=str.lower)
+
+
 def local_snapshot(repo: models.Repository) -> dict:
     """The conversions as this machine's files and git have them: one entry per conversion record, newest first, with
     its runbook and VERIFICATION.md; the last preparation attempt; and the commit the next conversion would start
@@ -153,7 +163,9 @@ def local_snapshot(repo: models.Repository) -> dict:
                       # A conversion prepared before its own solution was built built a solution filter.
                       "build": (rec.get("scope") or {}).get("build") or (rec.get("scope") or {}).get("filter"),
                       # Projects this track does not convert (an SSIS .dtproj, ...): never in in-scope.sln.
-                      "not_converted": [p["path"] for p in (rec.get("scope") or {}).get("notConverted") or []]},
+                      "not_converted": [p["path"] for p in (rec.get("scope") or {}).get("notConverted") or []],
+                      # Every project in its scope, by path (app.results.picked): the Scope tab's "Picked by owners".
+                      "included": included_projects(rec)},
         })
     root = Path(repo.local_path)
     head = gitops.git(root, "rev-parse", "HEAD", check=False).strip() if root.exists() else ""

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../api/client'
 import { listConversionInstructions, listConversions, removeSupersededConversion, startNextConversion, verifyConversion } from '../../api/conversion'
 import { CopyButton } from '../../components/CopyButton'
@@ -623,6 +623,12 @@ function ConversionCard({
 
 /** `refusal`: why the signed-in person may not prepare or verify this repository's conversions (only its owner or an
  * admin, on the machine it was registered on), shown on the disabled buttons; null when they may. */
+/** The conversion a link names (#conversion-<n>), or null. */
+export function linkedConversion(hash: string): number | null {
+  const m = /^#conversion-(\d+)$/.exec(hash)
+  return m ? Number(m[1]) : null
+}
+
 export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, toolchain = null }: {
   repositoryId: string
   refreshToken: number
@@ -639,6 +645,8 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
   const [removing, setRemoving] = useState<ConversionEntry | null>(null)
   const isAdmin = useIsAdmin()
   const me = useMyUserId()
+  // A link to one conversion (#conversion-<n>, from the Scope tab's "Picked by owners"): opened, shown and scrolled to.
+  const linked = linkedConversion(window.location.hash)
 
   const load = useCallback(() => {
     listConversions(repositoryId)
@@ -652,6 +660,18 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
   useEffect(() => {
     load()
   }, [load, refreshToken])
+
+  // Once per link: a reload every few seconds while a job runs does not scroll again.
+  const shownLink = useRef<number | null>(null)
+  const loaded = data !== null
+  const linkedSuperseded = !!data?.conversions.some((c) => c.number === linked && c.superseded_by)
+  useEffect(() => {
+    if (linked === null || !loaded || shownLink.current === linked) return
+    shownLink.current = linked
+    if (linkedSuperseded) setShowSuperseded(true)
+    const timer = setTimeout(() => document.querySelector(`[data-testid="conversion-${linked}"]`)?.scrollIntoView?.({ block: 'start' }), 0)
+    return () => clearTimeout(timer)
+  }, [linked, loaded, linkedSuperseded])
 
   const active = running(data?.discovery_job ?? null) || running(data?.preparation_job ?? null) || running(data?.verification_job ?? null)
   useEffect(() => {
@@ -819,7 +839,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
                 repositoryId={repositoryId}
                 entry={entry}
                 refreshToken={refreshToken}
-                defaultOpen={entry === current[0]}
+                defaultOpen={linked === null ? entry === current[0] : entry.number === linked}
                 verifyBusy={busy || running(data.verification_job)}
                 onVerify={onVerify}
                 refusal={entryRefusal(entry)}
@@ -855,7 +875,7 @@ export function ConversionsPanel({ repositoryId, refreshToken, refusal = null, t
                       repositoryId={repositoryId}
                       entry={entry}
                       refreshToken={refreshToken}
-                      defaultOpen={false}
+                      defaultOpen={entry.number === linked}
                       verifyBusy={busy || running(data.verification_job)}
                       onVerify={onVerify}
                       refusal={entryRefusal(entry)}

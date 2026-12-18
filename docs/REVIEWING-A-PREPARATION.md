@@ -65,7 +65,10 @@ folder, named) and why.
 scope and their own conversions. Judge a conversion against its own owner's scope, as recorded (`scope` in
 `conversion.json`), never another owner's. A conversion supersedes only an earlier one of the same owner: another
 owner's conversion with a lower number is not superseded by it, and that is not a gap. Numbers are unique across owners,
-so they need not follow each other within one owner.
+so they need not follow each other within one owner. From 2026-12-19 the record's `scope.included` lists every project
+in that conversion's scope, by path (the Scope tab's "Picked by owners" shows it); it must be exactly the projects not in
+`scope.excluded`. Another owner's current conversion marking a project "picked by" them in the scope tree is
+information only, never a gap.
 
 **A superseded conversion.** A conversion is only ever refreshed in its own mode. A rescan in another mode, a scope
 change (always) and Start the next conversion prepare the next number; the previous conversion keeps its own mode's

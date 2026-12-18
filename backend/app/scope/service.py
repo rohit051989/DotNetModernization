@@ -263,6 +263,8 @@ def for_conversion(db: Session, repository: models.Repository, owner_user_id=Non
                    reason=scope.reason, left=[{"path": p["path"], "name": p["name"]} for p in projects if p["path"] in excluded])
     out["testsLeftOut"] = tests_left_out(repository, projects, excluded)
     entries = _entries(db, repository.id)
+    # Every project in the conversion's scope, by path (2026-12-19): what the Scope tab's "Picked by owners" lists.
+    out["included"] = [p["path"] for p in projects if p["path"] not in excluded]
     out["keptProjects"] = [{"path": p["path"], "name": p["name"], "guid": None, "type": None, "solution": None,
                             **entries.get(p["path"], {})} for p in projects
                            if p["path"] not in excluded and convertible(p["path"])]

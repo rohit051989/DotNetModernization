@@ -1,5 +1,5 @@
 import { api } from './client'
-import type { ConversionScope, ScopeSaved } from '../types/scope'
+import type { ConversionScope, PickedByOwners, ScopeSaved } from '../types/scope'
 
 /** The repository's conversion scope: its solutions and projects, which are excluded, and the totals. */
 export function getConversionScope(repositoryId: string) {
@@ -13,4 +13,9 @@ export function saveConversionScope(repositoryId: string, excluded: string[], re
   mode?: string | null) {
   return api.put<ScopeSaved>(`/api/repositories/${encodeURIComponent(repositoryId)}/scope`,
     { excluded, reason, ...(mode ? { mode } : {}) }, { version })
+}
+
+/** What each owner has picked: every conversion of the repository by owner and machine, from the database. */
+export function getPickedByOwners(repositoryId: string) {
+  return api.get<PickedByOwners>(`/api/repositories/${encodeURIComponent(repositoryId)}/scope/picked`)
 }
