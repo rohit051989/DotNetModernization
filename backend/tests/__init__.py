@@ -138,4 +138,25 @@ def _start() -> None:
         db.commit()
 
 
+def _no_acting_user_after_a_test_class() -> None:
+    """The person a test acts as (app.auth.actor, set by service.cli_actor or a test) is set for the rest of the
+    process, so a test class that leaves one set hands it to every class after it in the same shard: a repository
+    registered there gets that person as its first owner, whose scope (empty) is then read instead of the one the test
+    saved. After each class's own teardown nobody is acting, as when the class runs alone. Within a class a person set
+    in setUpClass stays for its tests. (2026-12-18: test_framework_only_apis failed in a full run after test_auth,
+    test_dashboard_performance and test_engagements; 2026-12-17 the same for one test, fixed there.)"""
+    import unittest
+
+    original = unittest.TestCase.doClassCleanups.__func__
+
+    def do_class_cleanups(cls) -> None:
+        original(cls)
+        from app.auth import actor
+
+        actor.set_current(None)
+
+    unittest.TestCase.doClassCleanups = classmethod(do_class_cleanups)
+
+
 _start()
+_no_acting_user_after_a_test_class()
